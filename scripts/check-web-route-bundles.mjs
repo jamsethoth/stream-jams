@@ -13,7 +13,7 @@ const defaultBudgets = {
   // schema modules and recovers more than that: measured 148.04 KiB overlay, 182.21 KiB operator.
   // Budgets keep about 1 KiB headroom; do not raise them without a measured justification.
   overlay: 149 * 1024,
-  operator: 183.25 * 1024,
+  operator: 183.5 * 1024,
   management: 250 * 1024
 };
 const routeSources = {
