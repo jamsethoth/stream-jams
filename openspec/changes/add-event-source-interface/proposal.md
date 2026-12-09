@@ -5,7 +5,7 @@ Twitch and Streamer.bot both deliver events through one shared intake module tha
 ## What Changes
 
 - Each event source reports only its own intake: its own counts and its own intake problem. The shared intake module keeps no status.
-- One rule for when an intake problem clears, for both sources: on that source's next accepted event or its next reconnect. Today a Twitch intake problem survives a reconnect.
+- One rule for when an intake problem clears, for both sources: on that source's next accepted event, or when Stream Jams next connects or disconnects that source. Today a Twitch intake problem survives being connected again.
 - One event-source interface (bring in line with the active registration, disconnect, status) that the Twitch and Streamer.bot event sources both satisfy. The coordinator and the kind-branches in runtime composition become loops over event sources.
 - Twitch normalization moves from the shared intake module into the Twitch event source, where Streamer.bot's already is.
 - Code names follow `GLOSSARY.md`: the two runtime services become "event source" modules and "ingestion" becomes "intake". The `ingestProvider` field on events is unchanged.

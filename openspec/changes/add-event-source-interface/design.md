@@ -33,7 +33,7 @@ Decisions below were made with the maintainer on 2026-12-09.
 
 1. **The shared intake module keeps no status; each event source counts its own outcomes from the result each intake call returns.** Streamer.bot already works this way, so Twitch copies an existing pattern. Alternative considered: keep the status in the shared module, keyed by source kind. Rejected: it keeps source-specific state in the source-agnostic module and leaves two patterns.
 
-2. **One clearing rule: an intake problem clears on that source's next accepted event or its next reconnect.** This is Streamer.bot's rule today. A duplicate does not clear it. It changes Twitch, whose intake problem currently survives a reconnect.
+2. **One clearing rule: an intake problem clears on that source's next accepted event, or when Stream Jams next connects or disconnects the source.** This is Streamer.bot's rule today (it clears in its sync and disconnect). A duplicate does not clear it, and neither does an automatic socket reconnect. It changes Twitch, whose intake problem currently survives being connected again.
 
 3. **The interface sits at the source kind, not at each registration.** At most one registration per kind is active, and both runtimes already keep "their" active registration connected. It has three operations: bring in line with the active registration, disconnect, and status.
 

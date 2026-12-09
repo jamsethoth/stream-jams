@@ -1,13 +1,13 @@
 import { InMemorySecretStore } from "@stream-jams/test-support";
 import { describe, expect, it } from "vitest";
-import type { EventIngestionStatus } from "../events/event-ingestion-service.js";
+import type { EventIngestionResult } from "../events/event-ingestion-service.js";
 import type { TwitchAccount, TwitchAccountRepository } from "./twitch-account-repository.js";
 import { createTwitchTokenSecretRef } from "./twitch-oauth-service.js";
 import type { TwitchEventSubConnectionInput, TwitchEventSubStatus } from "./twitch-eventsub-client.js";
 import { TwitchEventSubRuntimeService } from "./twitch-eventsub-runtime-service.js";
 
 describe("TwitchEventSubRuntimeService", () => {
-  it("connects the stored broadcaster with the access token and reports connection plus ingestion status", async () => {
+  it("connects the stored broadcaster with the access token and reports connection plus its own intake counts", async () => {
     const repository = new InMemoryTwitchAccountRepository(connectedAccount);
     const secretStore = new InMemorySecretStore();
     await secretStore.setSecret(createTwitchTokenSecretRef("141981764", "access_token"), "access-token-1");
@@ -26,21 +26,13 @@ describe("TwitchEventSubRuntimeService", () => {
       accountRepository: repository,
       clientId: "client-id",
       eventSubClient,
-      ingestionService: new StaticIngestionStatusService({
-        state: "ready",
-        acceptedCount: 3,
-        duplicateCount: 1,
-        rejectedCount: 0,
-        lastEventAt: "2026-05-31T12:00:02.000Z",
-        lastErrorAt: null,
-        message: null,
-        referenceId: null
-      }),
+      ingest: scriptedIngest([accepted, accepted, duplicate, accepted]),
       secretStore,
       async validateConnectedAccount() {
         validationCount += 1;
       }
     });
+    for (let delivery = 0; delivery < 4; delivery += 1) await service.handleNotification({});
 
     await expect(service.connectStoredAccount()).resolves.toMatchObject({
       state: "connected",
@@ -80,7 +72,7 @@ describe("TwitchEventSubRuntimeService", () => {
       accountRepository: new InMemoryTwitchAccountRepository(connectedAccount),
       clientId: "client-id",
       eventSubClient,
-      ingestionService: new StaticIngestionStatusService(),
+      ingest: unusedIngest,
       generateReferenceId: () => "ref-twitch-auth",
       onDiagnostic(entry) {
         diagnostics.push(entry);
@@ -115,7 +107,7 @@ describe("TwitchEventSubRuntimeService", () => {
       accountRepository: new InMemoryTwitchAccountRepository({ ...connectedAccount, scopes: ["bits:read"] }),
       clientId: "client-id",
       eventSubClient,
-      ingestionService: new StaticIngestionStatusService(),
+      ingest: unusedIngest,
       generateReferenceId: () => "ref-twitch-scopes",
       onDiagnostic(entry) {
         diagnostics.push(entry);
@@ -142,7 +134,7 @@ describe("TwitchEventSubRuntimeService", () => {
       accountRepository: new InMemoryTwitchAccountRepository(null),
       clientId: "client-id",
       eventSubClient,
-      ingestionService: new StaticIngestionStatusService(),
+      ingest: unusedIngest,
       generateReferenceId: () => "ref-missing-account",
       onDiagnostic(entry) {
         diagnostics.push(entry);
@@ -163,29 +155,100 @@ describe("TwitchEventSubRuntimeService", () => {
     }]);
   });
 
-  it("does not inherit another provider's ingestion failure while Twitch is idle", () => {
+  it("is degraded by its own rejected notification until its next accepted one; a duplicate does not clear it", async () => {
+    const service = new TwitchEventSubRuntimeService({
+      accountRepository: new InMemoryTwitchAccountRepository(connectedAccount),
+      clientId: "client-id",
+      eventSubClient: new RecordingEventSubClient(connectedClientStatus),
+      ingest: scriptedIngest([rejected, duplicate, accepted]),
+      now: () => new Date("2026-05-31T13:00:00.000Z"),
+      secretStore: new InMemorySecretStore()
+    });
+
+    await service.handleNotification({});
+    const degraded = {
+      state: "degraded",
+      rejectedCount: 1,
+      lastErrorAt: "2026-05-31T13:00:00.000Z",
+      message: "Twitch EventSub notification was invalid",
+      referenceId: "ref-twitch-intake"
+    };
+    expect(service.getStatus()).toMatchObject(degraded);
+
+    await service.handleNotification({});
+    expect(service.getStatus()).toMatchObject({ ...degraded, duplicateCount: 1 });
+
+    await service.handleNotification({});
+    expect(service.getStatus()).toMatchObject({
+      state: "connected",
+      acceptedCount: 1,
+      duplicateCount: 1,
+      rejectedCount: 1,
+      lastEventAt: "2026-05-31T13:00:00.000Z",
+      lastErrorAt: null,
+      message: null,
+      referenceId: null
+    });
+  });
+
+  it("clears its intake problem when Stream Jams connects it again or disconnects it", async () => {
+    const secretStore = new InMemorySecretStore();
+    await secretStore.setSecret(createTwitchTokenSecretRef("141981764", "access_token"), "access-token-1");
+    const service = new TwitchEventSubRuntimeService({
+      accountRepository: new InMemoryTwitchAccountRepository(connectedAccount),
+      clientId: "client-id",
+      eventSubClient: new RecordingEventSubClient(connectedClientStatus),
+      ingest: scriptedIngest([rejected, rejected]),
+      secretStore
+    });
+
+    await service.handleNotification({});
+    expect(service.getStatus().state).toBe("degraded");
+    await expect(service.connectStoredAccount()).resolves.toMatchObject({ state: "connected", message: null, rejectedCount: 1 });
+
+    await service.handleNotification({});
+    expect(service.getStatus().state).toBe("degraded");
+    service.disconnect();
+    expect(service.getStatus()).toMatchObject({ state: "idle", message: null, referenceId: null, rejectedCount: 2 });
+  });
+
+  it("does not report its intake problem while Twitch is not connected", async () => {
     const service = new TwitchEventSubRuntimeService({
       accountRepository: new InMemoryTwitchAccountRepository(null),
       clientId: "client-id",
       eventSubClient: new RecordingEventSubClient(),
-      ingestionService: new StaticIngestionStatusService({
-        state: "degraded",
-        acceptedCount: 0,
-        duplicateCount: 0,
-        rejectedCount: 1,
-        lastEventAt: null,
-        lastErrorAt: "2026-05-31T13:00:00.000Z",
-        message: "Streamer.bot event ingestion failed",
-        referenceId: "ref-streamerbot-ingestion"
-      }),
+      ingest: scriptedIngest([rejected]),
       secretStore: new InMemorySecretStore()
     });
+
+    await service.handleNotification({});
 
     expect(service.getStatus()).toMatchObject({
       state: "idle",
       connectionState: "idle",
+      rejectedCount: 1,
       lastErrorAt: null,
       message: null,
+      referenceId: null
+    });
+  });
+
+  it("counts an intake call that throws as rejected and rethrows it", async () => {
+    const service = new TwitchEventSubRuntimeService({
+      accountRepository: new InMemoryTwitchAccountRepository(connectedAccount),
+      clientId: "client-id",
+      eventSubClient: new RecordingEventSubClient(connectedClientStatus),
+      ingest: async () => {
+        throw new Error("diagnostic log unavailable");
+      },
+      secretStore: new InMemorySecretStore()
+    });
+
+    await expect(service.handleNotification({})).rejects.toThrow("diagnostic log unavailable");
+    expect(service.getStatus()).toMatchObject({
+      state: "degraded",
+      rejectedCount: 1,
+      message: "Event ingestion diagnostics logging failed",
       referenceId: null
     });
   });
@@ -200,7 +263,7 @@ describe("TwitchEventSubRuntimeService", () => {
       accountRepository: new InMemoryTwitchAccountRepository(connectedAccount),
       clientId: "client-id",
       eventSubClient,
-      ingestionService: new StaticIngestionStatusService(),
+      ingest: unusedIngest,
       generateReferenceId: () => "ref-twitch-runtime-1",
       onDiagnostic(entry) {
         diagnostics.push(entry);
@@ -290,13 +353,39 @@ class RecordingEventSubClient {
   }
 }
 
-class StaticIngestionStatusService {
-  constructor(private readonly status: EventIngestionStatus = idleIngestionStatus) {}
+const accepted: EventIngestionResult = { status: "accepted", event: {} as never };
+const duplicate: EventIngestionResult = { status: "duplicate", messageId: "message-1" };
+const rejected: EventIngestionResult = {
+  status: "rejected",
+  message: "Twitch EventSub notification was invalid",
+  referenceId: "ref-twitch-intake"
+};
 
-  getStatus(): EventIngestionStatus {
-    return this.status;
-  }
+/** Intake that returns the given outcomes in order, one per notification. */
+function scriptedIngest(results: readonly EventIngestionResult[]): () => Promise<EventIngestionResult> {
+  let next = 0;
+  return async () => {
+    const result = results[next];
+    next += 1;
+    if (result === undefined) throw new Error("No scripted intake result is left");
+    return result;
+  };
 }
+
+async function unusedIngest(): Promise<EventIngestionResult> {
+  throw new Error("This test delivers no notifications");
+}
+
+const connectedClientStatus: TwitchEventSubStatus = {
+  state: "connected",
+  sessionId: "session-1",
+  message: null,
+  connectedAt: "2026-05-31T12:00:00.000Z",
+  lastMessageAt: "2026-05-31T12:00:01.000Z",
+  lastErrorAt: null,
+  subscriptionTypes: ["channel.follow"],
+  referenceId: null
+};
 
 class InMemoryTwitchAccountRepository implements Pick<TwitchAccountRepository, "findConnectedAccount"> {
   constructor(private readonly account: TwitchAccount | null) {}
@@ -305,14 +394,3 @@ class InMemoryTwitchAccountRepository implements Pick<TwitchAccountRepository, "
     return this.account;
   }
 }
-
-const idleIngestionStatus: EventIngestionStatus = {
-  state: "idle",
-  acceptedCount: 0,
-  duplicateCount: 0,
-  rejectedCount: 0,
-  lastEventAt: null,
-  lastErrorAt: null,
-  message: null,
-  referenceId: null
-};

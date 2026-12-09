@@ -382,7 +382,6 @@ describe("EventBus", () => {
 
     const afterRestart = new EventIngestionService({ sink: createBus(database, [consumer], options) });
     await expect(afterRestart.ingestNormalizedEvent(follow("follow-1"))).resolves.toEqual({ status: "duplicate", messageId: "follow-1" });
-    expect(afterRestart.getStatus()).toMatchObject({ state: "ready", duplicateCount: 1, acceptedCount: 0 });
     expect(consumer.events).toHaveLength(1);
   });
 });
@@ -500,7 +499,6 @@ describe("EventBus cross-source correlation", () => {
     await ingestion.ingestNormalizedEvent(follow("eventsub-1"));
     await expect(ingestion.ingestNormalizedEvent(follow("streamerbot-1", "streamerbot")))
       .resolves.toEqual({ status: "duplicate", messageId: "streamerbot-1" });
-    expect(ingestion.getStatus()).toMatchObject({ acceptedCount: 1, duplicateCount: 1, message: "Event already received from another source; merged" });
   });
 
   it("removes merge records with the journal rows they belong to", async () => {

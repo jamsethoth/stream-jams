@@ -1098,7 +1098,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
       if (await providerRegistrationRepository.findActiveByKind("twitch") === null) {
         return;
       }
-      await maintenanceGate.runIntake(() => eventIngestionService.ingestTwitchEventSubNotification(message));
+      await twitchEventSubRuntimeService.handleNotification(message);
     },
     onAuthorizationFailure: async () => {
       const authService = twitchAuthServiceRef.current;
@@ -1113,7 +1113,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     accountRepository: twitchAccountRepository,
     clientId: twitchClientId,
     eventSubClient: twitchEventSubClient,
-    ingestionService: eventIngestionService,
+    ingest: (message) => maintenanceGate.runIntake(() => eventIngestionService.ingestTwitchEventSubNotification(message)),
     generateReferenceId: generateEventSourceReferenceId,
     onDiagnostic: (entry) => writeEventSourceFailureDiagnostic(runtimeLogger, "twitch", "twitch.runtime", entry),
     now,

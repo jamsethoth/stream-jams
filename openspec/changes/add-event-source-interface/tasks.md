@@ -1,11 +1,12 @@
 ## 1. Pull request 1: each event source owns its intake status
 
-- [ ] 1.1 Add a failing regression test: with Twitch connected, a rejected Streamer.bot event leaves the Twitch status healthy and its counts unchanged
-- [ ] 1.2 Add failing Twitch tests for the clearing rule: next accepted event clears, reconnect clears, duplicate does not
-- [ ] 1.3 Make the Twitch event source count outcomes and track its intake problem from each returned intake result
-- [ ] 1.4 Remove the status from the shared intake module and from its tests; replace shared-status assertions with per-source ones
-- [ ] 1.5 Confirm the Twitch EventSub status route keeps its response shape (existing route test)
-- [ ] 1.6 Run lint, typecheck and the server test suite; rebuild, restart and check the provider screen and Diagnostics against the live service
+- [x] 1.1 Add a failing regression test: with Twitch connected, a rejected event that Twitch did not deliver leaves the Twitch status healthy and its counts unchanged
+- [x] 1.2 Add Twitch tests for the clearing rule: next accepted event clears, connecting again clears, duplicate does not
+- [x] 1.3 Make the Twitch event source count outcomes and track its intake problem from each returned intake result
+- [x] 1.4 Remove the status from the shared intake module and from its tests; replace shared-status assertions with per-source ones
+- [x] 1.5 Confirm the Twitch EventSub status route keeps its response shape (existing route test)
+- [x] 1.6 Run lint, typecheck and the server test suite
+- [ ] 1.7 Rebuild, restart and check the provider screen and Diagnostics against the live service (needs a connected Twitch account and a rejected Streamer.bot event)
 
 ## 2. Pull request 2: event-source interface (no behaviour change)
 
