@@ -1,5 +1,27 @@
 ## MODIFIED Requirements
 
+### Requirement: Supported Event Discovery And Subscription
+
+The runtime SHALL discover Streamer.bot event categories and subscribe only to the supported Twitch parity event names using the exact discovered category key.
+
+#### Scenario: Twitch category uses different casing
+
+- **WHEN** `GetEvents` returns a category key whose case-insensitive value is `twitch`
+- **THEN** the runtime subscribes using the exact returned key
+- **AND** it requests only available names from `Follow`, `Sub`, `ReSub`, `Cheer`, `Raid`, and `RewardRedemption`
+
+#### Scenario: Supported event name is unavailable
+
+- **WHEN** the discovered Twitch category omits one or more supported event names
+- **THEN** the runtime subscribes to the available supported names
+- **AND** the runtime stays connected and ready, and the event source shows a warning with a safe message naming the missing event types
+
+#### Scenario: Reconnect restores subscriptions
+
+- **WHEN** the Streamer.bot socket reconnects after an unexpected close
+- **THEN** the existing protocol client restores the selected subscriptions
+- **AND** intake resumes without a provider reconfiguration
+
 ### Requirement: Streamer.bot Runtime Diagnostics
 
 The diagnostics workspace SHALL expose Streamer.bot live runtime state separately from last validation state. A rejected event SHALL NOT change the runtime state; rejected events are listed in Diagnostics, Event intake.

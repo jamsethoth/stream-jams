@@ -23,14 +23,14 @@
 
 ## 3. Pull request 3: live status reflects only the connection
 
-- [ ] 3.1 Add failing tests: a rejected event leaves the source's live status `Healthy` and Diagnostics runtime state ready, for both sources; a failing connection is still `Error`
-- [ ] 3.2 Stop deriving any runtime state from the intake summary (both sources, Diagnostics, Home, provider views)
-- [ ] 3.3 Add the intake summary to the management provider view contract
-- [ ] 3.4 Show the warning notice on the source and its Event Sources row (pending the open questions on wording, placement and when it disappears), with stories and Playwright coverage
-- [ ] 3.5 Add the `management-ui-ux` requirement for the notice once its open questions are settled
+- [ ] 3.1 Add failing tests: a rejected event or a missing provider event leaves the source's live status `Healthy` and Diagnostics runtime state ready, for both sources; a failing connection is still `Error`
+- [ ] 3.2 Stop deriving any runtime state from the intake summary or from missing provider events (both sources, Diagnostics, Home, provider views)
+- [ ] 3.3 Reset the intake summary when Stream Jams connects or disconnects the source, not on an automatic socket reconnect
+- [ ] 3.4 Add warnings (rejected-event count, last rejection, missing events) to the management provider view contract
+- [ ] 3.5 Show the warning marker on the Event Sources row and the warning notice in the source detail; Home shows nothing; add stories and Playwright coverage
 - [ ] 3.6 Run lint, typecheck, tests, build, Storybook gates and Playwright; rebuild, restart and verify live with a rejected Streamer.bot event
 
 ## 4. Close out
 
-- [ ] 4.1 Sync the `central-event-bus` and `streamerbot-live-ingestion` specs and archive this change
+- [ ] 4.1 Sync the `central-event-bus`, `streamerbot-live-ingestion`, `streamerbot-event-source` and `management-ui-ux` specs and archive this change
 - [ ] 4.2 Note in `add-event-source-maintenance` that the coordinator is now a loop over event sources

@@ -13,7 +13,7 @@ The system SHALL keep each event source's intake outcomes (accepted, duplicate a
 - **THEN** the Twitch event source's accepted, duplicate and rejected counts do not change
 
 ### Requirement: Live Status Reflects Only The Connection
-An event source's live status SHALL be derived only from the state of its connection and its setup (credentials, authorization, secret retrieval, connection and subscription). A rejected event SHALL NOT change the live status of any event source, and SHALL NOT make Diagnostics report any event source as degraded.
+An event source's live status SHALL be derived only from the state of its connection and its setup (credentials, authorization, secret retrieval, connection and subscription requests). A rejected event, or an event the provider does not offer, SHALL NOT change the live status of any event source, and SHALL NOT make Diagnostics report any event source as degraded.
 
 #### Scenario: A rejected event leaves the source healthy
 - **WHEN** an event source is connected and one of its events is rejected at intake
