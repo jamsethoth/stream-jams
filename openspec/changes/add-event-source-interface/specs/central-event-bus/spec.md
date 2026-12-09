@@ -20,6 +20,10 @@ The system SHALL derive each event source's status, intake counts and intake pro
 - **WHEN** an event source is degraded by an intake rejection and Stream Jams connects it again
 - **THEN** that event source reports its connection state with no intake message
 
+#### Scenario: An automatic reconnect does not clear the problem
+- **WHEN** an event source is degraded by an intake rejection and its connection drops and reconnects on its own
+- **THEN** that event source is degraded again with the same message and reference ID once it is connected
+
 #### Scenario: A duplicate does not clear the problem
 - **WHEN** an event source is degraded by an intake rejection and its next delivery is a duplicate
 - **THEN** that event source stays degraded

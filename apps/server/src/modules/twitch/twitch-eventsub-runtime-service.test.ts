@@ -234,6 +234,28 @@ describe("TwitchEventSubRuntimeService", () => {
     expect(service.getStatus()).toMatchObject({ state: "connected", message: null, referenceId: null, rejectedCount: 1 });
   });
 
+  it("keeps its intake problem across an automatic socket reconnect", async () => {
+    const eventSubClient = new RecordingEventSubClient(connectedClientStatus);
+    const service = new TwitchEventSubRuntimeService({
+      accountRepository: new InMemoryTwitchAccountRepository(connectedAccount),
+      clientId: "client-id",
+      eventSubClient,
+      ingest: scriptedIngest([rejected]),
+      secretStore: new InMemorySecretStore()
+    });
+    await service.handleNotification({});
+
+    eventSubClient.setStatus({ ...connectedClientStatus, state: "reconnecting", sessionId: null });
+    expect(service.getStatus()).toMatchObject({ state: "reconnecting", message: null, referenceId: null });
+
+    eventSubClient.setStatus({ ...connectedClientStatus, sessionId: "session-2" });
+    expect(service.getStatus()).toMatchObject({
+      state: "degraded",
+      message: "Twitch EventSub notification was invalid",
+      referenceId: "ref-twitch-intake"
+    });
+  });
+
   it("does not report its intake problem while Twitch is not connected", async () => {
     const service = new TwitchEventSubRuntimeService({
       accountRepository: new InMemoryTwitchAccountRepository(null),
@@ -372,6 +394,11 @@ class RecordingEventSubClient {
 
   getStatus(): TwitchEventSubStatus {
     return this.#status;
+  }
+
+  /** Simulates the client changing state on its own, as in an automatic socket reconnect. */
+  setStatus(status: TwitchEventSubStatus): void {
+    this.#status = status;
   }
 }
 
