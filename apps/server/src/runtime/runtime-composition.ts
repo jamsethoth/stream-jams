@@ -106,9 +106,9 @@ import { RuntimeJsonlLogger } from "../modules/diagnostics/runtime-jsonl-logger.
 import { SqliteDiagnosticsLogRepository } from "../modules/diagnostics/sqlite-log-repository.js";
 import { SqliteModerationSettingsRepository } from "../modules/moderation/sqlite-moderation-settings-repository.js";
 import {
-  EventIngestionService,
-  type EventIngestionDiagnostic
-} from "../modules/events/event-ingestion-service.js";
+  EventIntakeService,
+  type EventIntakeDiagnostic
+} from "../modules/events/event-intake-service.js";
 import { EventBus } from "../modules/events/event-bus.js";
 import { EventBusSettingsService } from "../modules/events/event-bus-settings-service.js";
 import { hasExternalSimulationConsumer, ManualEventService } from "../modules/events/manual-event-service.js";
@@ -169,9 +169,9 @@ import { LocalMaintenanceService, createPlatformPathOpener } from "../modules/se
 import { StreamerBotClient, type StreamerBotSocket } from "../modules/streamerbot/streamerbot-client.js";
 import { createNodeStreamerBotSocket } from "../modules/streamerbot/node-streamerbot-socket.js";
 import {
-  StreamerBotRuntimeService,
-  type StreamerBotRuntimeDiagnostic
-} from "../modules/streamerbot/streamerbot-runtime-service.js";
+  StreamerBotEventSource,
+  type StreamerBotEventSourceDiagnostic
+} from "../modules/streamerbot/streamerbot-event-source.js";
 import {
   DefaultTwitchApiClient,
   type TwitchApiClient,
@@ -186,9 +186,9 @@ import {
 } from "../modules/twitch/twitch-eventsub-client.js";
 import {
   ingestTwitchEventSubNotification,
-  TwitchEventSubRuntimeService,
-  type TwitchEventSubRuntimeDiagnostic
-} from "../modules/twitch/twitch-eventsub-runtime-service.js";
+  TwitchEventSource,
+  type TwitchEventSourceDiagnostic
+} from "../modules/twitch/twitch-event-source.js";
 import {
   createTwitchTokenSecretRef,
   defaultTwitchClientId,
@@ -276,9 +276,9 @@ export interface RuntimeAppComposition {
   readonly managementSessionService: LocalManagementSessionService;
   readonly overlayAccessService: LocalOverlayAccessService;
   readonly runtimeSecretStoreStatus: RuntimeSecretStoreStatus;
-  readonly twitchEventSubRuntimeService: TwitchEventSubRuntimeService;
-  readonly streamerBotRuntimeService: StreamerBotRuntimeService;
-  readonly eventIngestionService: EventIngestionService;
+  readonly twitchEventSource: TwitchEventSource;
+  readonly streamerBotEventSource: StreamerBotEventSource;
+  readonly eventIntakeService: EventIntakeService;
   recordDesktopDiagnostic(report: RuntimeDesktopDiagnostic): Promise<void>;
   syncEventSourceRuntime(kinds?: readonly ProviderKind[]): Promise<void>;
   /**
@@ -1063,12 +1063,12 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     eventReplayTimer = setTimeout(() => { void trackRuntimeWork(() => eventBus.resume()); }, options.eventReplayDelayMs ?? defaultEventReplayDelayMs);
   };
   cleanups.push(() => clearTimeout(eventReplayTimer));
-  const eventIngestionService = new EventIngestionService({
+  const eventIntakeService = new EventIntakeService({
     sink: eventBus,
     generateReferenceId: generateEventSourceReferenceId,
     onDiagnostic: (entry) => writeEventSourceFailureDiagnostic(runtimeLogger, "events", "event-intake", entry)
   });
-  const streamerBotRuntimeService = new StreamerBotRuntimeService({
+  const streamerBotEventSource = new StreamerBotEventSource({
     repository: providerRegistrationRepository,
     secretStore,
     createClient(onEvent) {
@@ -1076,19 +1076,19 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
         socketFactory: options.streamerBotSocketFactory ?? createNodeStreamerBotSocket,
         onEvent,
         generateReferenceId: generateEventSourceReferenceId,
-        onDiagnostic: (entry) => writeStreamerBotRuntimeDiagnostic(runtimeLogger, entry),
+        onDiagnostic: (entry) => writeStreamerBotEventSourceDiagnostic(runtimeLogger, entry),
         now
       });
     },
-    ingestionService: {
+    intake: {
       ingestNormalizedEvent: (event, effectTriggers) =>
-        maintenanceGate.runIntake(() => eventIngestionService.ingestNormalizedEvent(event, effectTriggers)),
+        maintenanceGate.runIntake(() => eventIntakeService.ingestNormalizedEvent(event, effectTriggers)),
       ingestEffectTriggers: (eventId, triggers, payload) =>
-        maintenanceGate.runIntake(() => eventIngestionService.ingestEffectTriggers(eventId, triggers, payload))
+        maintenanceGate.runIntake(() => eventIntakeService.ingestEffectTriggers(eventId, triggers, payload))
     },
     generateReferenceId: generateEventSourceReferenceId,
     consumerExternalEvents: eventBus.externalPayloadIdentities(),
-    onDiagnostic: (entry) => writeStreamerBotRuntimeDiagnostic(runtimeLogger, entry),
+    onDiagnostic: (entry) => writeStreamerBotEventSourceDiagnostic(runtimeLogger, entry),
     now
   });
   const twitchAuthServiceRef: { current: TwitchOAuthService | null } = { current: null };
@@ -1100,7 +1100,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
         return;
       }
       // The gate refuses intake during maintenance before the source sees the notification, so a refusal is not an intake outcome.
-      await maintenanceGate.runIntake(() => twitchEventSubRuntimeService.handleNotification(message));
+      await maintenanceGate.runIntake(() => twitchEventSource.handleNotification(message));
     },
     onAuthorizationFailure: async () => {
       const authService = twitchAuthServiceRef.current;
@@ -1111,12 +1111,12 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     onDiagnostic: (entry) => writeEventSourceFailureDiagnostic(runtimeLogger, "twitch", "twitch.eventsub", entry),
     now
   });
-  const twitchEventSubRuntimeService = new TwitchEventSubRuntimeService({
+  const twitchEventSource = new TwitchEventSource({
     accountRepository: twitchAccountRepository,
     registrations: providerRegistrationRepository,
     clientId: twitchClientId,
     eventSubClient: twitchEventSubClient,
-    ingest: (message) => ingestTwitchEventSubNotification(eventIngestionService, message),
+    ingest: (message) => ingestTwitchEventSubNotification(eventIntakeService, message),
     generateReferenceId: generateEventSourceReferenceId,
     onDiagnostic: (entry) => writeEventSourceFailureDiagnostic(runtimeLogger, "twitch", "twitch.runtime", entry),
     now,
@@ -1127,7 +1127,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
       await authService.validateConnectedAccount({ notifyConnectionChanged: false });
     }
   });
-  const eventSources: readonly EventSource[] = [twitchEventSubRuntimeService, streamerBotRuntimeService];
+  const eventSources: readonly EventSource[] = [twitchEventSource, streamerBotEventSource];
   const syncEventSourceRuntime = (kinds?: readonly ProviderKind[]) => trackRuntimeWork(() => syncEventSourceRuntimes({
     sources: eventSources,
     kinds
@@ -1156,7 +1156,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     // error-provenance: allow expected -- failure is intentionally converted to the bounded fallback at this boundary
     async () => {
       if (closing) return;
-      await twitchEventSubRuntimeService.reportAuthorizationFailure();
+      await twitchEventSource.reportAuthorizationFailure();
     });
   }, 60 * 60 * 1_000);
   if (typeof twitchValidationInterval === "object" && twitchValidationInterval !== null && "unref" in twitchValidationInterval) {
@@ -1219,7 +1219,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     repository: providerRegistrationRepository,
     adapters: createProviderManagementAdapters({
       twitchOAuthService: twitchAuthService,
-      twitchEventSubRuntimeService,
+      twitchEventSource,
       streamerBotSocketFactory: options.streamerBotSocketFactory ?? createNodeStreamerBotSocket,
       speakerBotSocketFactory,
       ttsService,
@@ -1268,7 +1268,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     generateId: () => `provider_${randomBytes(16).toString("base64url")}`,
     generateReferenceId: () => `ref_${randomBytes(12).toString("base64url")}`,
     logger: runtimeLogger,
-    streamerBotSubscriptions: streamerBotRuntimeService,
+    streamerBotSubscriptions: streamerBotEventSource,
     getVerifiedTwitchBroadcasterId: async () =>
       (await twitchAccountRepository.findConnectedAccount())?.accountId ?? null,
     onEventSourceChanged: (kind) => syncEventSourceRuntime([kind]),
@@ -1893,7 +1893,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     twitchAuthService,
     twitchRewardCatalogService,
     streamerBotSubscriptionService: providerManagementService,
-    twitchEventSubStatusService: twitchEventSubRuntimeService,
+    twitchEventSubStatusService: twitchEventSource,
     diagnosticsService,
     configurationBackupService,
     managementOverviewService,
@@ -2027,9 +2027,9 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     managementSessionService,
     overlayAccessService,
     runtimeSecretStoreStatus: runtimeSecretStore.status,
-    twitchEventSubRuntimeService,
-    streamerBotRuntimeService,
-    eventIngestionService,
+    twitchEventSource,
+    streamerBotEventSource,
+    eventIntakeService,
     recordDesktopDiagnostic,
     syncEventSourceRuntime,
     scheduleEventReplay,
@@ -2103,9 +2103,9 @@ export function toEventSourceRuntimeError(
   };
 }
 
-async function writeStreamerBotRuntimeDiagnostic(
+async function writeStreamerBotEventSourceDiagnostic(
   logger: RuntimeJsonlLogger,
-  entry: StreamerBotRuntimeDiagnostic
+  entry: StreamerBotEventSourceDiagnostic
 ): Promise<void> {
   const context = {
     module: "streamerbot",
@@ -2134,7 +2134,7 @@ async function writeEventSourceFailureDiagnostic(
   logger: RuntimeJsonlLogger,
   module: string,
   source: string,
-  entry: EventIngestionDiagnostic | TwitchEventSubDiagnostic | TwitchEventSubRuntimeDiagnostic
+  entry: EventIntakeDiagnostic | TwitchEventSubDiagnostic | TwitchEventSourceDiagnostic
 ): Promise<void> {
   const diagnosticContext = "code" in entry ? {
     code: entry.code,

@@ -1,10 +1,10 @@
 import { InMemorySecretStore } from "@stream-jams/test-support";
 import { describe, expect, it } from "vitest";
-import type { EventIngestionResult } from "../events/event-ingestion-service.js";
+import type { EventIntakeResult } from "../events/event-intake-service.js";
 import type { TwitchAccount, TwitchAccountRepository } from "./twitch-account-repository.js";
 import { createTwitchTokenSecretRef } from "./twitch-oauth-service.js";
 import type { TwitchEventSubConnectionInput, TwitchEventSubStatus } from "./twitch-eventsub-client.js";
-import { TwitchEventSubRuntimeService, type TwitchEventSubRuntimeServiceOptions } from "./twitch-eventsub-runtime-service.js";
+import { TwitchEventSource, type TwitchEventSourceOptions } from "./twitch-event-source.js";
 import type { ProviderRegistrationRecord } from "../providers/sqlite-provider-registration-repository.js";
 import { describeEventSourceContract } from "../events/event-source.contract.js";
 
@@ -18,7 +18,7 @@ describeEventSourceContract("Twitch EventSub", async () => {
     connect(input);
     eventSubClient.setStatus(connectedClientStatus);
   };
-  const source = new TwitchEventSubRuntimeService({
+  const source = new TwitchEventSource({
     registrations: { findActiveByKind: async (kind) => (active && kind === "twitch" ? twitchRegistrationRecord : null) },
     accountRepository: new InMemoryTwitchAccountRepository(connectedAccount),
     clientId: "client-id",
@@ -30,7 +30,7 @@ describeEventSourceContract("Twitch EventSub", async () => {
   return { source, setActive: (next) => { active = next; } };
 });
 
-describe("TwitchEventSubRuntimeService", () => {
+describe("TwitchEventSource", () => {
   it("connects the stored broadcaster with the access token and reports connection plus its own intake counts", async () => {
     const repository = new InMemoryTwitchAccountRepository(connectedAccount);
     const secretStore = new InMemorySecretStore();
@@ -46,7 +46,7 @@ describe("TwitchEventSubRuntimeService", () => {
       referenceId: null
     });
     let validationCount = 0;
-    const service = new TwitchEventSubRuntimeService({
+    const service = new TwitchEventSource({
       registrations: twitchRegistrations(true),
       accountRepository: repository,
       clientId: "client-id",
@@ -93,7 +93,7 @@ describe("TwitchEventSubRuntimeService", () => {
     const eventSubClient = new RecordingEventSubClient();
     const diagnostics: { readonly message: string; readonly referenceId: string; readonly exception?: unknown }[] = [];
     const authorizationError = new Error("expired access token");
-    const service = new TwitchEventSubRuntimeService({
+    const service = new TwitchEventSource({
       registrations: twitchRegistrations(true),
       accountRepository: new InMemoryTwitchAccountRepository(connectedAccount),
       clientId: "client-id",
@@ -129,7 +129,7 @@ describe("TwitchEventSubRuntimeService", () => {
     const eventSubClient = new RecordingEventSubClient();
     const diagnostics: { readonly message: string; readonly referenceId: string; readonly exception?: unknown }[] = [];
     await secretStore.setSecret(createTwitchTokenSecretRef("141981764", "access_token"), "access-token-1");
-    const service = new TwitchEventSubRuntimeService({
+    const service = new TwitchEventSource({
       registrations: twitchRegistrations(true),
       accountRepository: new InMemoryTwitchAccountRepository({ ...connectedAccount, scopes: ["bits:read"] }),
       clientId: "client-id",
@@ -157,7 +157,7 @@ describe("TwitchEventSubRuntimeService", () => {
   it("reports an actionable failure when the active Twitch source has no connected account", async () => {
     const eventSubClient = new RecordingEventSubClient();
     const diagnostics: { readonly message: string; readonly referenceId: string }[] = [];
-    const service = new TwitchEventSubRuntimeService({
+    const service = new TwitchEventSource({
       registrations: twitchRegistrations(true),
       accountRepository: new InMemoryTwitchAccountRepository(null),
       clientId: "client-id",
@@ -184,7 +184,7 @@ describe("TwitchEventSubRuntimeService", () => {
   });
 
   it("is degraded by its own rejected notification until its next accepted one; a duplicate does not clear it", async () => {
-    const service = new TwitchEventSubRuntimeService({
+    const service = new TwitchEventSource({
       registrations: twitchRegistrations(true),
       accountRepository: new InMemoryTwitchAccountRepository(connectedAccount),
       clientId: "client-id",
@@ -223,7 +223,7 @@ describe("TwitchEventSubRuntimeService", () => {
   it("clears its intake problem when Stream Jams connects it again or disconnects it", async () => {
     const secretStore = new InMemorySecretStore();
     await secretStore.setSecret(createTwitchTokenSecretRef("141981764", "access_token"), "access-token-1");
-    const service = new TwitchEventSubRuntimeService({
+    const service = new TwitchEventSource({
       registrations: twitchRegistrations(true),
       accountRepository: new InMemoryTwitchAccountRepository(connectedAccount),
       clientId: "client-id",
@@ -245,8 +245,8 @@ describe("TwitchEventSubRuntimeService", () => {
   it("does not bring back a cleared problem when a notification finishes after Twitch was connected again", async () => {
     const secretStore = new InMemorySecretStore();
     await secretStore.setSecret(createTwitchTokenSecretRef("141981764", "access_token"), "access-token-1");
-    let finishIntake: (result: EventIngestionResult) => void = () => {};
-    const service = new TwitchEventSubRuntimeService({
+    let finishIntake: (result: EventIntakeResult) => void = () => {};
+    const service = new TwitchEventSource({
       registrations: twitchRegistrations(true),
       accountRepository: new InMemoryTwitchAccountRepository(connectedAccount),
       clientId: "client-id",
@@ -267,7 +267,7 @@ describe("TwitchEventSubRuntimeService", () => {
 
   it("keeps its intake problem across an automatic socket reconnect", async () => {
     const eventSubClient = new RecordingEventSubClient(connectedClientStatus);
-    const service = new TwitchEventSubRuntimeService({
+    const service = new TwitchEventSource({
       registrations: twitchRegistrations(true),
       accountRepository: new InMemoryTwitchAccountRepository(connectedAccount),
       clientId: "client-id",
@@ -289,7 +289,7 @@ describe("TwitchEventSubRuntimeService", () => {
   });
 
   it("does not report its intake problem while Twitch is not connected", async () => {
-    const service = new TwitchEventSubRuntimeService({
+    const service = new TwitchEventSource({
       registrations: twitchRegistrations(true),
       accountRepository: new InMemoryTwitchAccountRepository(null),
       clientId: "client-id",
@@ -311,7 +311,7 @@ describe("TwitchEventSubRuntimeService", () => {
   });
 
   it("counts an intake call that throws as rejected and rethrows it", async () => {
-    const service = new TwitchEventSubRuntimeService({
+    const service = new TwitchEventSource({
       registrations: twitchRegistrations(true),
       accountRepository: new InMemoryTwitchAccountRepository(connectedAccount),
       clientId: "client-id",
@@ -338,7 +338,7 @@ describe("TwitchEventSubRuntimeService", () => {
     const secretStore = new InMemorySecretStore();
     await secretStore.setSecret(createTwitchTokenSecretRef("141981764", "access_token"), "access-token-1");
     const eventSubClient = new RecordingEventSubClient();
-    const service = new TwitchEventSubRuntimeService({
+    const service = new TwitchEventSource({
       registrations: twitchRegistrations(active),
       accountRepository: new InMemoryTwitchAccountRepository(connectedAccount),
       clientId: "client-id",
@@ -360,7 +360,7 @@ describe("TwitchEventSubRuntimeService", () => {
     const startupError = new Error("access-token-secret leaked by runtime");
     const eventSubClient = new RecordingEventSubClient(undefined, startupError);
     const diagnostics: { readonly message: string; readonly referenceId: string }[] = [];
-    const service = new TwitchEventSubRuntimeService({
+    const service = new TwitchEventSource({
       registrations: twitchRegistrations(true),
       accountRepository: new InMemoryTwitchAccountRepository(connectedAccount),
       clientId: "client-id",
@@ -411,7 +411,7 @@ const connectedAccount: TwitchAccount = {
 
 const twitchRegistrationRecord = { provider: { id: "provider-twitch", kind: "twitch" } } as ProviderRegistrationRecord;
 
-function twitchRegistrations(active: boolean): TwitchEventSubRuntimeServiceOptions["registrations"] {
+function twitchRegistrations(active: boolean): TwitchEventSourceOptions["registrations"] {
   return { findActiveByKind: async (kind) => (active && kind === "twitch" ? twitchRegistrationRecord : null) };
 }
 
@@ -466,16 +466,16 @@ class RecordingEventSubClient {
   }
 }
 
-const accepted: EventIngestionResult = { status: "accepted", event: {} as never };
-const duplicate: EventIngestionResult = { status: "duplicate", messageId: "message-1" };
-const rejected: EventIngestionResult = {
+const accepted: EventIntakeResult = { status: "accepted", event: {} as never };
+const duplicate: EventIntakeResult = { status: "duplicate", messageId: "message-1" };
+const rejected: EventIntakeResult = {
   status: "rejected",
   message: "Twitch EventSub notification was invalid",
   referenceId: "ref-twitch-intake"
 };
 
 /** Intake that returns the given outcomes in order, one per notification. */
-function scriptedIngest(results: readonly EventIngestionResult[]): () => Promise<EventIngestionResult> {
+function scriptedIngest(results: readonly EventIntakeResult[]): () => Promise<EventIntakeResult> {
   let next = 0;
   return async () => {
     const result = results[next];
@@ -485,7 +485,7 @@ function scriptedIngest(results: readonly EventIngestionResult[]): () => Promise
   };
 }
 
-async function unusedIngest(): Promise<EventIngestionResult> {
+async function unusedIngest(): Promise<EventIntakeResult> {
   throw new Error("This test delivers no notifications");
 }
 

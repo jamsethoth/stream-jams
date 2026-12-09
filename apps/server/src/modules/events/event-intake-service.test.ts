@@ -1,13 +1,13 @@
 import type { EffectTrigger, NormalizedStreamEvent } from "@stream-jams/core";
 import { describe, expect, it } from "vitest";
 import { normalizeStreamerBotEvent } from "../streamerbot/streamerbot-event-normalizer.js";
-import { EventIngestionService } from "./event-ingestion-service.js";
-import { ingestTwitchEventSubNotification } from "../twitch/twitch-eventsub-runtime-service.js";
+import { EventIntakeService } from "./event-intake-service.js";
+import { ingestTwitchEventSubNotification } from "../twitch/twitch-event-source.js";
 
-describe("EventIngestionService", () => {
+describe("EventIntakeService", () => {
   it("ingests expanded direct Twitch events through the existing normalized path", async () => {
     const events: NormalizedStreamEvent[] = [];
-    const service = new EventIngestionService({ sink: { handleEvent(event) { events.push(event); } } });
+    const service = new EventIntakeService({ sink: { handleEvent(event) { events.push(event); } } });
     const event: NormalizedStreamEvent = {
       id: "message-poll-end",
       providerId: "twitch",
@@ -34,7 +34,7 @@ describe("EventIngestionService", () => {
 
   it("forwards pre-normalized events once per deterministic event ID", async () => {
     const events: NormalizedStreamEvent[] = [];
-    const service = new EventIngestionService({
+    const service = new EventIntakeService({
       sink: {
         handleEvent(event) {
           events.push(event);
@@ -65,7 +65,7 @@ describe("EventIngestionService", () => {
 
   it("normalizes and forwards Twitch EventSub messages once per message ID", async () => {
     const events: NormalizedStreamEvent[] = [];
-    const service = new EventIngestionService({
+    const service = new EventIntakeService({
       sink: {
         handleEvent(event) {
           events.push(event);
@@ -92,7 +92,7 @@ describe("EventIngestionService", () => {
   it("records malformed payloads without throwing or forwarding", async () => {
     const events: NormalizedStreamEvent[] = [];
     const diagnostics: { readonly message: string; readonly referenceId: string }[] = [];
-    const service = new EventIngestionService({
+    const service = new EventIntakeService({
       sink: {
         handleEvent(event) {
           events.push(event);
@@ -124,7 +124,7 @@ describe("EventIngestionService", () => {
   it("rejects malformed direct Twitch and Streamer.bot outputs before the sink and continues intake", async () => {
     const events: NormalizedStreamEvent[] = [];
     const diagnostics: unknown[] = [];
-    const service = new EventIngestionService({
+    const service = new EventIntakeService({
       sink: { handleEvent(event) { events.push(event); } },
       generateReferenceId: (() => {
         let sequence = 0;
@@ -182,7 +182,7 @@ describe("EventIngestionService", () => {
 
   it("allows a failed event delivery to be retried with the same event ID", async () => {
     let attempt = 0;
-    const service = new EventIngestionService({
+    const service = new EventIntakeService({
       sink: {
         handleEvent() {
           attempt += 1;
@@ -216,7 +216,7 @@ describe("EventIngestionService", () => {
 
   it("derives trusted direct Twitch reward triggers after normalization", async () => {
     const delivered: { event: NormalizedStreamEvent; triggers: readonly EffectTrigger[] }[] = [];
-    const service = new EventIngestionService({
+    const service = new EventIntakeService({
       sink: {
         handleEvent(event, triggers) {
           delivered.push({ event, triggers });
@@ -247,7 +247,7 @@ describe("EventIngestionService", () => {
       eventType: "SceneChanged",
       summary: "Scene changed"
     };
-    const service = new EventIngestionService({
+    const service = new EventIntakeService({
       sink: {
         handleEvent() {},
         async handleTriggers(triggers) { batches.push([...triggers]); }
@@ -271,7 +271,7 @@ describe("EventIngestionService", () => {
       kind: "streamerbot-event", eventId: "scene-1", occurredAt: "2026-05-30T12:00:00.000Z",
       providerId: "provider-streamerbot", sourceKey: "OBS", eventType: "SceneChanged", summary: "Scene changed"
     };
-    const service = new EventIngestionService({
+    const service = new EventIntakeService({
       generateReferenceId: () => "ref-rejected",
       sink: {
         handleEvent() {},
