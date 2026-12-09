@@ -1,29 +1,25 @@
 ## ADDED Requirements
 
 ### Requirement: Each Event Source Reports Only Its Own Intake
-The system SHALL derive each event source's status, intake counts and intake problem only from events that source delivered. An intake rejection SHALL mark only the delivering event source as degraded, with that rejection's safe message and reference ID. An event source's intake problem SHALL clear when that source next has an event accepted, or when Stream Jams next connects or disconnects that source (for example after its registration changes), and SHALL NOT clear because of a duplicate or because of another source's intake. An automatic socket reconnect SHALL NOT clear it.
+The system SHALL keep each event source's intake outcomes (accepted, duplicate and rejected counts, and its most recent rejection's time, safe message and reference ID) separate from every other source's, and SHALL derive them only from events that source delivered.
 
-#### Scenario: A rejected Streamer.bot event leaves Twitch healthy
+#### Scenario: A rejected Streamer.bot event does not touch Twitch
 - **WHEN** Twitch and Streamer.bot are both connected and an event delivered by Streamer.bot is rejected at intake
-- **THEN** the Streamer.bot event source is degraded with that rejection's message and reference ID
-- **AND** the Twitch event source stays healthy with no message, and its rejected count is unchanged
+- **THEN** Streamer.bot's rejected count and most recent rejection change
+- **AND** Twitch's counts and most recent rejection do not change
 
 #### Scenario: Counts are per source
 - **WHEN** Streamer.bot has events accepted, merged as duplicates or rejected
 - **THEN** the Twitch event source's accepted, duplicate and rejected counts do not change
 
-#### Scenario: The next accepted event clears the problem
-- **WHEN** an event source is degraded by an intake rejection and its next event is accepted
-- **THEN** that event source is healthy again with no message
+### Requirement: Live Status Reflects Only The Connection
+An event source's live status SHALL be derived only from the state of its connection and its setup (credentials, authorization, secret retrieval, connection and subscription). A rejected event SHALL NOT change the live status of any event source, and SHALL NOT make Diagnostics report any event source as degraded.
 
-#### Scenario: Connecting the source again clears the problem
-- **WHEN** an event source is degraded by an intake rejection and Stream Jams connects it again
-- **THEN** that event source reports its connection state with no intake message
+#### Scenario: A rejected event leaves the source healthy
+- **WHEN** an event source is connected and one of its events is rejected at intake
+- **THEN** its live status stays `Healthy`
+- **AND** the rejection remains listed in Diagnostics, Event intake, with its reference ID
 
-#### Scenario: An automatic reconnect does not clear the problem
-- **WHEN** an event source is degraded by an intake rejection and its connection drops and reconnects on its own
-- **THEN** that event source is degraded again with the same message and reference ID once it is connected
-
-#### Scenario: A duplicate does not clear the problem
-- **WHEN** an event source is degraded by an intake rejection and its next delivery is a duplicate
-- **THEN** that event source stays degraded
+#### Scenario: A failing connection is still an error
+- **WHEN** an event source's connection or authorization fails
+- **THEN** its live status is `Error` with the connection failure's cause, next step and reference ID

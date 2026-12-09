@@ -21,6 +21,14 @@ _Avoid_: Ingest provider, event provider
 The arrival of one event from an event source, ending in one outcome: accepted, merged, duplicate or rejected.
 _Avoid_: Ingestion, ingest
 
+**Live status**:
+The state of an event source's connection as shown to the user: Starting, Healthy, Reconnecting or Error. It describes the connection, never individual events.
+_Avoid_: Runtime status, health
+
+**Rejected event**:
+An event from an event source that failed intake. It is recorded in Diagnostics and is not a connection problem.
+_Avoid_: Ingestion failure, degraded
+
 **Event bus**:
 The single journaled stream of accepted events, from every active event source and from manual events, that every consumer reads.
 

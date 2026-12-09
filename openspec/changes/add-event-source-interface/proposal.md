@@ -9,9 +9,10 @@ Twitch and Streamer.bot both deliver events through one shared intake module tha
 - One event-source interface (bring in line with the active registration, disconnect, status) that the Twitch and Streamer.bot event sources both satisfy. The coordinator and the kind-branches in runtime composition become loops over event sources.
 - Twitch normalization moves from the shared intake module into the Twitch event source, where Streamer.bot's already is.
 - Code names follow `GLOSSARY.md`: the two runtime services become "event source" modules and "ingestion" becomes "intake". The `ingestProvider` field on events is unchanged.
-- No public route, response shape, database schema, event bus or journal behaviour changes. The Twitch EventSub status route keeps its shape; its counts and intake problem become Twitch-only.
+- A rejected event stops being shown as a connection problem. Live status (Starting, Healthy, Reconnecting, Error) and the Diagnostics runtime state come only from the connection and its setup. Rejected events stay listed in Diagnostics, Event intake, and the event source shows a warning notice with their count, the time of the last one and a link to Diagnostics. Decided by the maintainer on 2026-12-09, after research showed that Kafka Connect, Prometheus, OpenShift, GitHub and Stripe webhooks, AWS dead-letter queues and Home Assistant all keep connection health separate from per-message failures.
+- No database schema, event bus or journal behaviour changes. The Twitch EventSub status route keeps its shape; its counts become Twitch-only. Management provider views gain the intake summary needed for the warning notice.
 
-Delivered as two pull requests: the status fix first, then the behaviour-preserving interface and renames.
+Delivered as three pull requests: the per-source status fix, then the behaviour-preserving interface and renames (whose status separates connection state from the intake summary), then the live-status and warning-notice change in server and web.
 
 ## Capabilities
 
@@ -21,10 +22,13 @@ None.
 
 ### Modified Capabilities
 
-- `central-event-bus`: adds a requirement that each event source's status reflects only its own intake, with one clearing rule.
+- `central-event-bus`: adds requirements that each event source keeps only its own intake outcomes, and that live status reflects only the connection.
+- `streamerbot-live-ingestion`: a normalization failure no longer makes Diagnostics report the Streamer.bot runtime as degraded.
+- `management-ui-ux`: the warning notice for rejected events (requirement to be added once its open questions are settled).
 
 ## Impact
 
 - `apps/server/src/modules/events/event-ingestion-service.ts` (status removed; renamed to intake), `apps/server/src/modules/twitch/twitch-eventsub-runtime-service.ts`, `apps/server/src/modules/streamerbot/streamerbot-runtime-service.ts`, `apps/server/src/runtime/event-source-runtime-coordinator.ts`, `apps/server/src/runtime/runtime-composition.ts`, and their tests.
 - `add-event-source-maintenance` (not yet implemented) lists the coordinator in its impact; it will build on the interface.
-- No dependency, migration, backup or web changes.
+- Pull request 3: `packages/core/src/management/contracts.ts` (provider view intake summary), `apps/web/src/management/providers/ProviderPage.tsx`, stories and Playwright coverage.
+- No dependency, migration or backup changes.

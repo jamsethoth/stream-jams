@@ -10,7 +10,8 @@
 
 ## 2. Pull request 2: event-source interface (no behaviour change)
 
-- [ ] 2.1 Add the event-source interface (bring in line with the active registration, disconnect, status with state, last error time, message, reference ID)
+- [ ] 2.1 Add the event-source interface (bring in line with the active registration, disconnect, status with a connection part and an intake summary part); still derive today's degraded state from the intake summary
+- [ ] 2.1a Give the Streamer.bot event source an intake summary (counts and last rejection) like Twitch's
 - [ ] 2.2 Make the Twitch event source satisfy it: move the "active registration, then connect or disconnect" step out of the coordinator
 - [ ] 2.3 Make the Streamer.bot event source satisfy it
 - [ ] 2.4 Move Twitch normalization from the shared intake module into the Twitch event source; the shared module no longer imports from the Twitch module
@@ -20,7 +21,16 @@
 - [ ] 2.8 Rename to glossary terms in one mechanical commit: the two runtime services to event-source modules, ingestion to intake; leave log diagnostic codes, user-visible messages and the `ingestProvider` field unchanged
 - [ ] 2.9 Run lint, typecheck, the server test suite and the build; rebuild, restart and verify both sources connect, deliver an event each and show correct status live
 
-## 3. Close out
+## 3. Pull request 3: live status reflects only the connection
 
-- [ ] 3.1 Sync the `central-event-bus` spec and archive this change
-- [ ] 3.2 Note in `add-event-source-maintenance` that the coordinator is now a loop over event sources
+- [ ] 3.1 Add failing tests: a rejected event leaves the source's live status `Healthy` and Diagnostics runtime state ready, for both sources; a failing connection is still `Error`
+- [ ] 3.2 Stop deriving any runtime state from the intake summary (both sources, Diagnostics, Home, provider views)
+- [ ] 3.3 Add the intake summary to the management provider view contract
+- [ ] 3.4 Show the warning notice on the source and its Event Sources row (pending the open questions on wording, placement and when it disappears), with stories and Playwright coverage
+- [ ] 3.5 Add the `management-ui-ux` requirement for the notice once its open questions are settled
+- [ ] 3.6 Run lint, typecheck, tests, build, Storybook gates and Playwright; rebuild, restart and verify live with a rejected Streamer.bot event
+
+## 4. Close out
+
+- [ ] 4.1 Sync the `central-event-bus` and `streamerbot-live-ingestion` specs and archive this change
+- [ ] 4.2 Note in `add-event-source-maintenance` that the coordinator is now a loop over event sources
