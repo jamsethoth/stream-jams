@@ -24,7 +24,7 @@ The runtime SHALL discover Streamer.bot event categories and subscribe only to t
 
 ### Requirement: Streamer.bot Runtime Diagnostics
 
-The diagnostics workspace SHALL expose Streamer.bot live runtime state separately from last validation state. A rejected event SHALL NOT change the runtime state; rejected events are listed in Diagnostics, Event intake.
+The diagnostics workspace SHALL expose Streamer.bot live runtime state separately from last validation state. A rejected event SHALL NOT change the runtime state; rejected events are recorded in Diagnostics with a reference ID.
 
 #### Scenario: Streamer.bot runtime is healthy
 
@@ -41,4 +41,5 @@ The diagnostics workspace SHALL expose Streamer.bot live runtime state separatel
 
 - **WHEN** the connected Streamer.bot client delivers an event that cannot be normalized
 - **THEN** diagnostics keeps reporting the Streamer.bot runtime as ready
-- **AND** the rejection is listed in Diagnostics, Event intake, with a safe message and reference ID and without the raw provider payload
+- **AND** the rejection is recorded in Diagnostics with a safe message and reference ID and without the raw provider payload
+- **AND** it counts toward the source's rejected-event warning

@@ -943,22 +943,31 @@ describe("runtime app composition smoke", () => {
       data: { user: { id: "gifter-1", name: "Gifter" }, accessToken: "must-not-be-logged" }
     });
     const malformedStatus = composition.streamerBotEventSource.getStatus();
+    const malformedReference = composition.streamerBotEventSource.getWarnings().lastRejectionReferenceId;
     const logFiles = await readdir(join(testRoot, "data", "logs"));
     const entries = (await readFile(join(testRoot, "data", "logs", logFiles[0] ?? "missing"), "utf8"))
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line) as { readonly correlationId: string; readonly details?: Record<string, unknown> });
 
-    expect(malformedStatus).toMatchObject({
-      state: "degraded",
-      referenceId: expect.any(String)
-    });
-    // The rejection belongs to Streamer.bot alone.
+    // A rejected event is a warning on Streamer.bot alone; its connection stays healthy.
+    expect(malformedStatus).toMatchObject({ state: "connected", referenceId: null });
+    expect(malformedReference).toEqual(expect.any(String));
+    expect(composition.streamerBotEventSource.getWarnings().rejectedEventCount).toBe(1);
     expect(composition.twitchEventSource.getStatus()).toMatchObject({ rejectedCount: 0, message: null, referenceId: null });
+    expect(composition.twitchEventSource.getWarnings().rejectedEventCount).toBe(0);
+    const providerView = await composition.app.inject({ method: "GET", url: `/management/providers/${providerId}`, headers: authHeaders });
+    expect(providerView.json()).toMatchObject({
+      provider: {
+        liveStatus: "healthy",
+        error: null,
+        eventSourceWarnings: { rejectedEventCount: 1, lastRejectionReferenceId: malformedReference, missingEventTypes: [] }
+      }
+    });
     expect(entries).toEqual(expect.arrayContaining([expect.objectContaining({
-      correlationId: malformedStatus.referenceId,
+      correlationId: malformedReference,
       details: {
-        referenceId: malformedStatus.referenceId,
+        referenceId: malformedReference,
         upstreamSource: "Twitch",
         upstreamType: "GiftBomb"
       }
@@ -2214,9 +2223,10 @@ describe("runtime app composition smoke", () => {
     });
     expect(deactivation.statusCode).toBe(200);
 
+    // Deactivating starts the counts again, so any count here would be the ignored notification.
     firstSockets[0]?.emitNotification(followNotification("inactive-provider-event"));
     await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(firstComposition.twitchEventSource.getStatus().acceptedCount).toBe(1);
+    expect(firstComposition.twitchEventSource.getStatus().acceptedCount).toBe(0);
 
     await firstComposition.close();
     runtimeCompositions.splice(runtimeCompositions.indexOf(firstComposition), 1);
