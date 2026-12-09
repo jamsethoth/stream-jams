@@ -7,6 +7,7 @@ import {
   type StreamerBotSubscriptionSelection
 } from "@stream-jams/core";
 import type { EventIngestionResult } from "../events/event-ingestion-service.js";
+import type { EventSource } from "../events/event-source.js";
 import type {
   ProviderRegistrationRecord,
   SqliteProviderRegistrationRepository
@@ -114,7 +115,9 @@ export class StreamerBotRuntimeUnavailableError extends Error {
   }
 }
 
-export class StreamerBotRuntimeService {
+export class StreamerBotRuntimeService implements EventSource {
+  readonly kind = "streamerbot";
+  readonly diagnosticsLabel = "Streamer.bot event intake";
   readonly #repository: StreamerBotRuntimeServiceOptions["repository"];
   readonly #secretStore: StreamerBotRuntimeServiceOptions["secretStore"];
   readonly #client: StreamerBotRuntimeClient;

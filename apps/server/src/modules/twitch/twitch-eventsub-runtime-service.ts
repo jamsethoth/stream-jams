@@ -1,6 +1,8 @@
 import { randomBytes } from "node:crypto";
 import type { SecretStore } from "@stream-jams/core";
 import type { EventIngestionResult } from "../events/event-ingestion-service.js";
+import type { EventSource } from "../events/event-source.js";
+import type { SqliteProviderRegistrationRepository } from "../providers/sqlite-provider-registration-repository.js";
 import { runtimeSecretStoreUnavailableMessage } from "../security/runtime-secret-store.js";
 import type { TwitchAccountRepository } from "./twitch-account-repository.js";
 import {
@@ -46,6 +48,8 @@ export interface TwitchEventSubRuntimeDiagnostic {
 
 export interface TwitchEventSubRuntimeServiceOptions {
   readonly accountRepository: Pick<TwitchAccountRepository, "findConnectedAccount">;
+  /** Finds whether a Twitch event source registration is active. */
+  readonly registrations: Pick<SqliteProviderRegistrationRepository, "findActiveByKind">;
   readonly clientId: string;
   readonly eventSubClient: Pick<TwitchEventSubClient, "connect" | "disconnect" | "getStatus">;
   /** Delivers one EventSub notification to event intake and reports its outcome. */
@@ -69,8 +73,11 @@ interface IntakeIssue {
   readonly referenceId: string | null;
 }
 
-export class TwitchEventSubRuntimeService {
+export class TwitchEventSubRuntimeService implements EventSource {
+  readonly kind = "twitch";
+  readonly diagnosticsLabel = "Twitch EventSub";
   readonly #accountRepository: Pick<TwitchAccountRepository, "findConnectedAccount">;
+  readonly #registrations: TwitchEventSubRuntimeServiceOptions["registrations"];
   readonly #clientId: string;
   readonly #eventSubClient: Pick<TwitchEventSubClient, "connect" | "disconnect" | "getStatus">;
   readonly #ingest: TwitchEventSubRuntimeServiceOptions["ingest"];
@@ -90,6 +97,7 @@ export class TwitchEventSubRuntimeService {
 
   constructor(options: TwitchEventSubRuntimeServiceOptions) {
     this.#accountRepository = options.accountRepository;
+    this.#registrations = options.registrations;
     this.#clientId = options.clientId;
     this.#eventSubClient = options.eventSubClient;
     this.#ingest = options.ingest;
@@ -98,6 +106,14 @@ export class TwitchEventSubRuntimeService {
     this.#generateReferenceId = options.generateReferenceId ?? generateReferenceId;
     this.#onDiagnostic = options.onDiagnostic ?? (() => {});
     this.#validateConnectedAccount = options.validateConnectedAccount ?? (() => {});
+  }
+
+  async syncActiveRegistration(): Promise<TwitchEventSubRuntimeStatus> {
+    if (await this.#registrations.findActiveByKind("twitch") === null) {
+      this.disconnect();
+      return this.getStatus();
+    }
+    return this.connectStoredAccount();
   }
 
   async connectStoredAccount(): Promise<TwitchEventSubRuntimeStatus> {

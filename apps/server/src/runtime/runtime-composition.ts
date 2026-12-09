@@ -186,8 +186,7 @@ import {
 } from "../modules/twitch/twitch-eventsub-client.js";
 import {
   TwitchEventSubRuntimeService,
-  type TwitchEventSubRuntimeDiagnostic,
-  type TwitchEventSubRuntimeState
+  type TwitchEventSubRuntimeDiagnostic
 } from "../modules/twitch/twitch-eventsub-runtime-service.js";
 import {
   createTwitchTokenSecretRef,
@@ -199,6 +198,7 @@ import { SqliteTwitchAccountRepository } from "../modules/twitch/sqlite-twitch-a
 import { NodePortAvailabilityChecker, type PortAvailabilityChecker } from "../server/port-availability.js";
 import { OverlayGateway } from "../websocket/overlay-gateway.js";
 import { syncEventSourceRuntimes } from "./event-source-runtime-coordinator.js";
+import type { EventSource, EventSourceState } from "../modules/events/event-source.js";
 import { onceAsync } from "./once-async.js";
 import { trackRuntimeTask } from "./tracked-runtime-task.js";
 import { AudioOutputService } from "../modules/audio/audio-output-service.js";
@@ -1112,6 +1112,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
   });
   const twitchEventSubRuntimeService = new TwitchEventSubRuntimeService({
     accountRepository: twitchAccountRepository,
+    registrations: providerRegistrationRepository,
     clientId: twitchClientId,
     eventSubClient: twitchEventSubClient,
     ingest: (message) => eventIngestionService.ingestTwitchEventSubNotification(message),
@@ -1125,10 +1126,9 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
       await authService.validateConnectedAccount({ notifyConnectionChanged: false });
     }
   });
+  const eventSources: readonly EventSource[] = [twitchEventSubRuntimeService, streamerBotRuntimeService];
   const syncEventSourceRuntime = (kinds?: readonly ProviderKind[]) => trackRuntimeWork(() => syncEventSourceRuntimes({
-    repository: providerRegistrationRepository,
-    twitchRuntime: twitchEventSubRuntimeService,
-    streamerBotRuntime: streamerBotRuntimeService,
+    sources: eventSources,
     kinds
   }));
   const twitchAuthService = new TwitchOAuthService({
@@ -1398,32 +1398,19 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
           };
         }
       },
-      {
+      ...eventSources.map((source) => ({
         getStatus() {
-          const status = twitchEventSubRuntimeService.getStatus();
+          const status = source.getStatus();
           return {
-            providerId: "twitch",
-            label: "Twitch EventSub",
+            providerId: status.activeProviderId ?? source.kind,
+            label: source.diagnosticsLabel,
             state: toDiagnosticsProviderState(status.state),
             lastErrorAt: status.lastErrorAt,
             message: status.message,
             referenceId: status.referenceId
           };
         }
-      },
-      {
-        getStatus() {
-          const status = streamerBotRuntimeService.getStatus();
-          return {
-            providerId: status.activeProviderId ?? "streamerbot",
-            label: "Streamer.bot event intake",
-            state: toDiagnosticsProviderState(status.state),
-            lastErrorAt: status.lastErrorAt,
-            message: status.message,
-            referenceId: status.referenceId
-          };
-        }
-      }
+      }))
     ],
     async resolveProviderRegistrationId(providerKindOrId) {
       const providers = [
@@ -1479,18 +1466,11 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     assetStore,
     assetValidator,
     async getRuntime() {
-      const eventSubState = twitchEventSubRuntimeService.getStatus().state;
-      const streamerBotState = streamerBotRuntimeService.getStatus().state;
       const playback = playbackOperationsService.getSnapshot();
       return {
         intakeActive:
           maintenanceGate.activeIntakeCount > 0 ||
-          eventSubState === "connecting" ||
-          eventSubState === "connected" ||
-          eventSubState === "reconnecting" ||
-          streamerBotState === "connecting" ||
-          streamerBotState === "connected" ||
-          streamerBotState === "reconnecting",
+          eventSources.some((source) => ["connecting", "connected", "reconnecting"].includes(source.getStatus().state)),
         playbackActive: playback.current.length > 0 || timerRuntimeCoordinator.listStates().length > 0,
         queuedPlaybackCount: playback.queued.length
       };
@@ -1582,21 +1562,13 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     getTwitchAuthorization: () => twitchAuthService.getStatus(),
     getEventSourceRuntimeView(provider) {
       if (!provider.active) return { liveStatus: "not-running", error: null };
-      if (provider.kind === "twitch") {
-        const status = twitchEventSubRuntimeService.getStatus();
-        return {
-          liveStatus: toProviderLiveStatus(status.state),
-          error: toEventSourceRuntimeError(provider.name, status)
-        };
-      }
-      if (provider.kind === "streamerbot") {
-        const status = streamerBotRuntimeService.getStatus();
-        return {
-          liveStatus: toProviderLiveStatus(status.state),
-          error: toEventSourceRuntimeError(provider.name, status)
-        };
-      }
-      return { liveStatus: "error", error: provider.error };
+      const source = eventSources.find((candidate) => candidate.kind === provider.kind);
+      if (source === undefined) return { liveStatus: "error", error: provider.error };
+      const status = source.getStatus();
+      return {
+        liveStatus: toProviderLiveStatus(status.state),
+        error: toEventSourceRuntimeError(provider.name, status)
+      };
     },
     hasBrowserOutput: () => outputReadinessService.hasConfiguredAlertBrowserOutput(
       `http://${initialConfig.server.host}:${initialConfig.server.port}`
@@ -2020,8 +1992,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
   // Fastify waits for HTTP drain; SQLite still closes after both have settled.
   cleanups.push(closeLocalMedia);
   cleanups.push(() => {
-    twitchEventSubRuntimeService.disconnect();
-    streamerBotRuntimeService.disconnect();
+    for (const source of eventSources) source.disconnect();
   });
   cleanups.push(() => maintenanceGate.stop());
   cleanups.push(() => playbackCoordinator.close());
@@ -2076,7 +2047,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
   }
 }
 
-function toDiagnosticsProviderState(state: TwitchEventSubRuntimeState): "idle" | "ready" | "degraded" {
+function toDiagnosticsProviderState(state: EventSourceState): "idle" | "ready" | "degraded" {
   switch (state) {
     case "connected":
       return "ready";
@@ -2090,7 +2061,7 @@ function toDiagnosticsProviderState(state: TwitchEventSubRuntimeState): "idle" |
   }
 }
 
-function toProviderLiveStatus(state: TwitchEventSubRuntimeState): ProviderLiveStatus {
+function toProviderLiveStatus(state: EventSourceState): ProviderLiveStatus {
   switch (state) {
     case "connected":
       return "healthy";
@@ -2108,7 +2079,7 @@ function toProviderLiveStatus(state: TwitchEventSubRuntimeState): ProviderLiveSt
 export function toEventSourceRuntimeError(
   providerName: string,
   status: {
-    readonly state: TwitchEventSubRuntimeState;
+    readonly state: EventSourceState;
     readonly message: string | null;
     readonly lastErrorAt: string | null;
     readonly referenceId: string | null;

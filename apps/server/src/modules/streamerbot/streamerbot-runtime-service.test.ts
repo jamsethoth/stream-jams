@@ -1,6 +1,7 @@
 import type { EffectTrigger, ExternalEventIdentity, NormalizedStreamEvent, SecretRef, StreamerBotSubscriptionSelection } from "@stream-jams/core";
 import { describe, expect, it } from "vitest";
 import type { ProviderRegistrationRecord } from "../providers/sqlite-provider-registration-repository.js";
+import { describeEventSourceContract } from "../events/event-source.contract.js";
 import type {
   StreamerBotClientStatus,
   StreamerBotConnectionInput,
@@ -11,6 +12,11 @@ import {
   type StreamerBotRuntimeClient,
   type StreamerBotRuntimeDiagnostic
 } from "./streamerbot-runtime-service.js";
+
+describeEventSourceContract("Streamer.bot", () => {
+  const source = runtime({ client: new FakeClient({ Twitch: supportedEvents }), active: null });
+  return { source, setActive: (active) => source.setActive(active ? registration() : null) };
+});
 
 describe("StreamerBotRuntimeService", () => {
   it("blocks unsafe legacy connection fields without dialing or exposing them", async () => {
