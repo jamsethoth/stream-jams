@@ -43,3 +43,10 @@ The diagnostics workspace SHALL expose Streamer.bot live runtime state separatel
 - **THEN** diagnostics keeps reporting the Streamer.bot runtime as ready
 - **AND** the rejection is recorded in Diagnostics with a safe message and reference ID and without the raw provider payload
 - **AND** it counts toward the source's rejected-event warning
+
+#### Scenario: A Streamer.bot event arrives with an invalid envelope
+
+- **WHEN** the connected Streamer.bot client receives an event-shaped message whose envelope is invalid, such as one without a data object
+- **THEN** the connection and live status stay as they were
+- **AND** the rejection is recorded in Diagnostics with a safe message, the source and type when present, and a reference ID, without the raw message
+- **AND** it counts toward the source's rejected-event warning

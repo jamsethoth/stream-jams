@@ -1071,10 +1071,11 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
   const streamerBotEventSource = new StreamerBotEventSource({
     repository: providerRegistrationRepository,
     secretStore,
-    createClient(onEvent) {
+    createClient(onEvent, onInvalidEvent) {
       return new StreamerBotClient({
         socketFactory: options.streamerBotSocketFactory ?? createNodeStreamerBotSocket,
         onEvent,
+        onInvalidEvent,
         generateReferenceId: generateEventSourceReferenceId,
         onDiagnostic: (entry) => writeStreamerBotEventSourceDiagnostic(runtimeLogger, entry),
         now

@@ -16,7 +16,8 @@ import type {
   StreamerBotClientStatus,
   StreamerBotConnectionInput,
   StreamerBotConnectionState,
-  StreamerBotEventEnvelope
+  StreamerBotEventEnvelope,
+  StreamerBotInvalidEvent
 } from "./streamerbot-client.js";
 import { createStreamerBotEffectTriggers } from "../screen-effects/effect-trigger-adapter.js";
 import {
@@ -69,7 +70,8 @@ export interface StreamerBotEventSourceOptions {
   readonly repository: Pick<SqliteProviderRegistrationRepository, "findActiveByKind">;
   readonly secretStore: Pick<SecretStore, "getSecret">;
   readonly createClient: (
-    onEvent: (envelope: StreamerBotEventEnvelope) => void | Promise<void>
+    onEvent: (envelope: StreamerBotEventEnvelope) => void | Promise<void>,
+    onInvalidEvent: (event: StreamerBotInvalidEvent) => void | Promise<void>
   ) => StreamerBotEventSourceClient;
   readonly intake: {
     ingestNormalizedEvent(
@@ -153,7 +155,10 @@ export class StreamerBotEventSource implements EventSource {
     this.#sleep = options.sleep ?? ((delayMs) => new Promise((resolve) => setTimeout(resolve, delayMs)));
     this.#connectionTimeoutMs = options.connectionTimeoutMs ?? 5_000;
     this.#pollIntervalMs = options.pollIntervalMs ?? 25;
-    this.#client = options.createClient((envelope) => this.#handleEvent(envelope));
+    this.#client = options.createClient(
+      (envelope) => this.#handleEvent(envelope),
+      (event) => this.#handleInvalidEvent(event)
+    );
   }
 
   async syncActiveRegistration(): Promise<StreamerBotEventSourceStatus> {
@@ -447,6 +452,18 @@ export class StreamerBotEventSource implements EventSource {
         exception: error
       });
     }
+  }
+
+  async #handleInvalidEvent(event: StreamerBotInvalidEvent): Promise<void> {
+    const referenceId = this.#generateReferenceId();
+    this.#recordRejection(referenceId);
+    await this.#emitDiagnostic({
+      level: "error",
+      message: "Streamer.bot event envelope was invalid",
+      referenceId,
+      ...(event.source === null ? {} : { source: event.source }),
+      ...(event.type === null ? {} : { type: event.type })
+    });
   }
 
   getWarnings(): EventSourceWarnings {

@@ -5,7 +5,8 @@ import { describeEventSourceContract } from "../events/event-source.contract.js"
 import type {
   StreamerBotClientStatus,
   StreamerBotConnectionInput,
-  StreamerBotEventEnvelope
+  StreamerBotEventEnvelope,
+  StreamerBotInvalidEvent
 } from "./streamerbot-client.js";
 import {
   StreamerBotEventSource,
@@ -441,6 +442,25 @@ describe("StreamerBotEventSource", () => {
     })]);
   });
 
+  it("counts a malformed event envelope as a rejected event and keeps live status on the connection", async () => {
+    const client = new FakeClient({ Twitch: supportedEvents });
+    const diagnostics: StreamerBotEventSourceDiagnostic[] = [];
+    const service = runtime({ client, active: registration(), onDiagnostic: (entry) => { diagnostics.push(entry); } });
+    await service.syncActiveRegistration();
+
+    await client.emitInvalid({ source: "Twitch", type: "Raid" });
+
+    expect(service.getStatus()).toMatchObject({ state: "connected", message: null, referenceId: null });
+    expect(service.getWarnings()).toMatchObject({ rejectedEventCount: 1, lastRejectionReferenceId: "ref-1" });
+    expect(diagnostics).toEqual([{
+      level: "error",
+      message: "Streamer.bot event envelope was invalid",
+      referenceId: "ref-1",
+      source: "Twitch",
+      type: "Raid"
+    }]);
+  });
+
   it("counts an intake rejection under its reference without emitting a duplicate diagnostic", async () => {
     const client = new FakeClient({ Twitch: supportedEvents });
     const diagnostics: StreamerBotEventSourceDiagnostic[] = [];
@@ -621,8 +641,18 @@ class FakeClient implements StreamerBotEventSourceClient {
 
   constructor(public events: Record<string, readonly string[]>) {}
 
-  setEventHandler(onEvent: (envelope: StreamerBotEventEnvelope) => void | Promise<void>) {
+  #onInvalidEvent: (event: StreamerBotInvalidEvent) => void | Promise<void> = () => {};
+
+  setEventHandler(
+    onEvent: (envelope: StreamerBotEventEnvelope) => void | Promise<void>,
+    onInvalidEvent: (event: StreamerBotInvalidEvent) => void | Promise<void>
+  ) {
     this.#onEvent = onEvent;
+    this.#onInvalidEvent = onInvalidEvent;
+  }
+
+  async emitInvalid(event: StreamerBotInvalidEvent): Promise<void> {
+    await this.#onInvalidEvent(event);
   }
 
   setStatus(next: StreamerBotClientStatus): void {
@@ -686,8 +716,8 @@ function runtime(options: {
   const service = new StreamerBotEventSource({
     repository: { findActiveByKind: async (kind) => active?.provider.kind === kind ? active : null },
     secretStore: { getSecret: options.getSecret ?? (async () => null) },
-    createClient(onEvent) {
-      options.client.setEventHandler(onEvent);
+    createClient(onEvent, onInvalidEvent) {
+      options.client.setEventHandler(onEvent, onInvalidEvent);
       return options.client;
     },
     intake: {

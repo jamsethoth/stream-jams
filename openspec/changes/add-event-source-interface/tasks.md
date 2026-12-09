@@ -29,7 +29,7 @@
 - [x] 3.4 Add `getWarnings()` (rejected-event count, last rejection, missing events) to the event-source interface, give the Streamer.bot source rejection counts, and add `eventSourceWarnings` to the management provider view contract
 - [x] 3.5 Show the `Warning` badge on the Event sources row and the warning notices in the source detail; Home shows nothing; stories, unit test and a Playwright spec
 - [x] 3.6 Run lint, typecheck, tests, build, Storybook gates and Playwright
-- [ ] 3.7 Rebuild, restart the dev instance and verify live with a rejected Streamer.bot event
+- [x] 3.7 Rebuild, restart the dev instance and verify live with a rejected Streamer.bot event (2026-12-09: isolated dev Streamer.bot 1.0.7 behind a local relay that injects frames; a broken Raid and a frame without data each count as rejected, live status stays Healthy, row shows Warning, notice links to the reference in Diagnostics. The live check found that a frame without data set live status to Error and kept it there; fixed in this pull request)
 
 ## 4. Close out
 
