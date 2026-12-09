@@ -952,6 +952,8 @@ describe("runtime app composition smoke", () => {
       state: "degraded",
       referenceId: expect.any(String)
     });
+    // The rejection belongs to Streamer.bot alone.
+    expect(composition.twitchEventSubRuntimeService.getStatus()).toMatchObject({ rejectedCount: 0, message: null, referenceId: null });
     expect(entries).toEqual(expect.arrayContaining([expect.objectContaining({
       correlationId: malformedStatus.referenceId,
       details: {
@@ -1349,6 +1351,14 @@ describe("runtime app composition smoke", () => {
       }
     });
     await waitFor(() => journaledEventCount(composition) === 1);
+    // An event accepted from Streamer.bot is not counted against the connected Twitch event source.
+    expect(composition.twitchEventSubRuntimeService.getStatus()).toMatchObject({
+      state: "connected",
+      acceptedCount: 0,
+      duplicateCount: 0,
+      rejectedCount: 0,
+      message: null
+    });
 
     const twitchDeactivation = await composition.app.inject({
       method: "POST",

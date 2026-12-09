@@ -86,6 +86,7 @@ export class TwitchEventSubRuntimeService {
   #rejectedCount = 0;
   #lastEventAt: string | null = null;
   #intakeIssue: IntakeIssue | null = null;
+  #connectionGeneration = 0;
 
   constructor(options: TwitchEventSubRuntimeServiceOptions) {
     this.#accountRepository = options.accountRepository;
@@ -153,6 +154,7 @@ export class TwitchEventSubRuntimeService {
       });
       this.#runtimeError = null;
       this.#intakeIssue = null;
+      this.#connectionGeneration += 1;
     } catch (error) {
       this.#eventSubClient.disconnect();
       await this.#recordRuntimeError("Twitch EventSub WebSocket could not be started", error);
@@ -164,37 +166,44 @@ export class TwitchEventSubRuntimeService {
   disconnect(): void {
     this.#runtimeError = null;
     this.#intakeIssue = null;
+    this.#connectionGeneration += 1;
     this.#eventSubClient.disconnect();
   }
 
   /** Sends one EventSub notification through event intake and records the outcome against this source. */
   async handleNotification(message: unknown): Promise<void> {
+    // A notification still in intake when the source is connected again or disconnected must not bring back
+    // a problem that the connection change cleared. Its outcome is still counted.
+    const connection = this.#connectionGeneration;
+    const setIntakeIssue = (issue: IntakeIssue | null) => {
+      if (connection === this.#connectionGeneration) this.#intakeIssue = issue;
+    };
     let result: EventIngestionResult;
     try {
       result = await this.#ingest(message);
     } catch (error) {
       this.#rejectedCount += 1;
-      this.#intakeIssue = {
+      setIntakeIssue({
         message: "Event ingestion diagnostics logging failed",
         occurredAt: this.#now().toISOString(),
         referenceId: null
-      };
+      });
       throw error;
     }
 
     if (result.status === "accepted") {
       this.#acceptedCount += 1;
       this.#lastEventAt = this.#now().toISOString();
-      this.#intakeIssue = null;
+      setIntakeIssue(null);
     } else if (result.status === "duplicate") {
       this.#duplicateCount += 1;
     } else {
       this.#rejectedCount += 1;
-      this.#intakeIssue = {
+      setIntakeIssue({
         message: result.message,
         occurredAt: this.#now().toISOString(),
         referenceId: result.referenceId
-      };
+      });
     }
   }
 

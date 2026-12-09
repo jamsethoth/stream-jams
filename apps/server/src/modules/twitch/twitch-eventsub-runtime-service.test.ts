@@ -212,6 +212,28 @@ describe("TwitchEventSubRuntimeService", () => {
     expect(service.getStatus()).toMatchObject({ state: "idle", message: null, referenceId: null, rejectedCount: 2 });
   });
 
+  it("does not bring back a cleared problem when a notification finishes after Twitch was connected again", async () => {
+    const secretStore = new InMemorySecretStore();
+    await secretStore.setSecret(createTwitchTokenSecretRef("141981764", "access_token"), "access-token-1");
+    let finishIntake: (result: EventIngestionResult) => void = () => {};
+    const service = new TwitchEventSubRuntimeService({
+      accountRepository: new InMemoryTwitchAccountRepository(connectedAccount),
+      clientId: "client-id",
+      eventSubClient: new RecordingEventSubClient(connectedClientStatus),
+      ingest: () => new Promise((resolve) => {
+        finishIntake = resolve;
+      }),
+      secretStore
+    });
+
+    const inFlight = service.handleNotification({});
+    await service.connectStoredAccount();
+    finishIntake(rejected);
+    await inFlight;
+
+    expect(service.getStatus()).toMatchObject({ state: "connected", message: null, referenceId: null, rejectedCount: 1 });
+  });
+
   it("does not report its intake problem while Twitch is not connected", async () => {
     const service = new TwitchEventSubRuntimeService({
       accountRepository: new InMemoryTwitchAccountRepository(null),
