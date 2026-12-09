@@ -1,6 +1,11 @@
 import { randomBytes } from "node:crypto";
 import type { SecretStore } from "@stream-jams/core";
-import type { EventIngestionResult } from "../events/event-ingestion-service.js";
+import type { EventIngestionResult, EventIngestionService } from "../events/event-ingestion-service.js";
+import {
+  getTwitchEventSubDiagnosticContext,
+  normalizeTwitchEventSubNotification,
+  TwitchEventNormalizationError
+} from "./twitch-event-normalizer.js";
 import type { EventSource } from "../events/event-source.js";
 import type { SqliteProviderRegistrationRepository } from "../providers/sqlite-provider-registration-repository.js";
 import { runtimeSecretStoreUnavailableMessage } from "../security/runtime-secret-store.js";
@@ -71,6 +76,25 @@ interface IntakeIssue {
   readonly message: string;
   readonly occurredAt: string;
   readonly referenceId: string | null;
+}
+
+/** Normalizes one EventSub notification and hands it to event intake; a payload that fails normalization is rejected. */
+export async function ingestTwitchEventSubNotification(
+  intake: Pick<EventIngestionService, "ingestNormalizedEvent" | "reject">,
+  message: unknown
+): Promise<EventIngestionResult> {
+  let event: ReturnType<typeof normalizeTwitchEventSubNotification>;
+  try {
+    event = normalizeTwitchEventSubNotification(message);
+  } catch (error) {
+    return intake.reject({
+      code: "EVENT_INGESTION_FAILED",
+      message: error instanceof TwitchEventNormalizationError ? error.message : "Twitch EventSub ingestion failed",
+      exception: error,
+      ...getTwitchEventSubDiagnosticContext(message)
+    });
+  }
+  return intake.ingestNormalizedEvent(event, undefined, "Twitch EventSub ingestion failed");
 }
 
 export class TwitchEventSubRuntimeService implements EventSource {

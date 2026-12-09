@@ -5,12 +5,6 @@ import {
   type EffectTrigger,
   type NormalizedStreamEvent
 } from "@stream-jams/core";
-import {
-  getTwitchEventSubDiagnosticContext,
-  getTwitchEventSubMessageId,
-  normalizeTwitchEventSubNotification,
-  TwitchEventNormalizationError
-} from "../twitch/twitch-event-normalizer.js";
 import { createNormalizedEffectTriggers } from "../screen-effects/effect-trigger-adapter.js";
 import { EventBusInputRejectedError } from "./event-bus.js";
 
@@ -83,11 +77,13 @@ export class EventIngestionService {
     this.#onDiagnostic = options.onDiagnostic ?? (() => {});
   }
 
+  /** `failureMessage` is the safe message reported when publishing fails. */
   async ingestNormalizedEvent(
     event: unknown,
-    effectTriggers?: readonly EffectTrigger[]
+    effectTriggers?: readonly EffectTrigger[],
+    failureMessage = "Normalized stream event ingestion failed"
   ): Promise<EventIngestionResult> {
-    return this.#deliverNormalizedEvent(event, "Normalized stream event ingestion failed", effectTriggers);
+    return this.#deliverNormalizedEvent(event, failureMessage, effectTriggers);
   }
 
   async ingestEffectTriggers(eventId: string, triggers: unknown, payload?: unknown): Promise<EffectTriggerIngestionResult> {
@@ -129,29 +125,9 @@ export class EventIngestionService {
     }
   }
 
-  async ingestTwitchEventSubNotification(message: unknown): Promise<EventIngestionResult> {
-    const messageId = getTwitchEventSubMessageId(message);
-    if (messageId !== null && this.#seenMessageIds.has(messageId)) {
-      this.#recordDuplicate({ sourceKind: "twitch", kind: "canonical", eventType: null });
-      return {
-        status: "duplicate",
-        messageId
-      };
-    }
-
-    try {
-      const event = normalizeTwitchEventSubNotification(message);
-      return await this.#deliverNormalizedEvent(event, "Twitch EventSub ingestion failed");
-    } catch (error) {
-      const messageText =
-        error instanceof TwitchEventNormalizationError ? error.message : "Twitch EventSub ingestion failed";
-      return this.#reject({
-        code: "EVENT_INGESTION_FAILED",
-        message: messageText,
-        exception: error,
-        ...getTwitchEventSubDiagnosticContext(message)
-      });
-    }
+  /** Records input an event source could not turn into an event, such as a payload that failed normalization. */
+  reject(diagnostic: Omit<EventIngestionDiagnostic, "referenceId">): Promise<Extract<EventIngestionResult, { status: "rejected" }>> {
+    return this.#reject(diagnostic);
   }
 
   async #deliverNormalizedEvent(

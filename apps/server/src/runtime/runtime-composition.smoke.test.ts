@@ -44,6 +44,7 @@ import { SqliteAssetRepository } from "../modules/assets/sqlite-asset-repository
 import { SqliteEffectRepository } from "../modules/screen-effects/sqlite-effect-repository.js";
 import { SqliteEventBusJournalRepository } from "../modules/events/sqlite-event-bus-journal-repository.js";
 import { createRuntimeAppComposition, type RuntimeAppComposition } from "./runtime-composition.js";
+import { ingestTwitchEventSubNotification } from "../modules/twitch/twitch-eventsub-runtime-service.js";
 
 const temporaryDirectories: string[] = [];
 const runtimeCompositions: RuntimeAppComposition[] = [];
@@ -794,7 +795,7 @@ describe("runtime app composition smoke", () => {
     });
     runtimeCompositions.push(composition);
 
-    const status = await composition.eventIngestionService.ingestTwitchEventSubNotification({
+    const status = await ingestTwitchEventSubNotification(composition.eventIngestionService, {
       metadata: {
         message_id: "malformed-message",
         subscription_type: "channel.subscribe"
@@ -916,7 +917,7 @@ describe("runtime app composition smoke", () => {
         startedAt: "2026-07-18T01:59:00.000Z"
       }
     });
-    await expect(composition.eventIngestionService.ingestTwitchEventSubNotification({
+    await expect(ingestTwitchEventSubNotification(composition.eventIngestionService, {
       metadata: {
         message_id: "twitch-stream-online",
         message_type: "notification",
@@ -977,7 +978,7 @@ describe("runtime app composition smoke", () => {
         createdAt: "2026-07-18T02:01:00.000Z"
       }
     });
-    await expect(composition.eventIngestionService.ingestTwitchEventSubNotification({
+    await expect(ingestTwitchEventSubNotification(composition.eventIngestionService, {
       metadata: {
         message_id: "twitch-community-gift",
         message_type: "notification",
@@ -1739,9 +1740,7 @@ describe("runtime app composition smoke", () => {
       secondClientMessages.some((message) => isGatewayMessage(message, "overlay.connected"))
     );
 
-    const ingestion = await (composition as RuntimeAppComposition & {
-      readonly eventIngestionService: { ingestTwitchEventSubNotification(message: unknown): Promise<{ readonly status: string }> };
-    }).eventIngestionService.ingestTwitchEventSubNotification(followNotification("live-editor-follow"));
+    const ingestion = await ingestTwitchEventSubNotification(composition.eventIngestionService, followNotification("live-editor-follow"));
     await waitFor(() =>
       firstClientMessages.filter((message) => isGatewayMessage(message, "overlay.playback.prepare")).length === 2 &&
       secondClientMessages.filter((message) => isGatewayMessage(message, "overlay.playback.prepare")).length === 2
@@ -1900,7 +1899,7 @@ describe("runtime app composition smoke", () => {
     });
     expect(save.statusCode, save.body).toBe(200);
 
-    const ingestion = await composition.eventIngestionService.ingestTwitchEventSubNotification(
+    const ingestion = await ingestTwitchEventSubNotification(composition.eventIngestionService, 
       followNotification("speakerbot-two-profiles")
     );
     expect(ingestion.status).toBe("accepted");

@@ -185,6 +185,7 @@ import {
   type TwitchEventSubSocket
 } from "../modules/twitch/twitch-eventsub-client.js";
 import {
+  ingestTwitchEventSubNotification,
   TwitchEventSubRuntimeService,
   type TwitchEventSubRuntimeDiagnostic
 } from "../modules/twitch/twitch-eventsub-runtime-service.js";
@@ -1115,7 +1116,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     registrations: providerRegistrationRepository,
     clientId: twitchClientId,
     eventSubClient: twitchEventSubClient,
-    ingest: (message) => eventIngestionService.ingestTwitchEventSubNotification(message),
+    ingest: (message) => ingestTwitchEventSubNotification(eventIngestionService, message),
     generateReferenceId: generateEventSourceReferenceId,
     onDiagnostic: (entry) => writeEventSourceFailureDiagnostic(runtimeLogger, "twitch", "twitch.runtime", entry),
     now,
