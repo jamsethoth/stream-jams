@@ -7,8 +7,8 @@ const severities = ['info', 'low', 'moderate', 'high', 'critical'];
 const blockingSeverities = ['moderate', 'high', 'critical'];
 // Only advisories with no same-major fix, reached solely through dev build/test tooling. Each expires; any production finding still fails.
 export const auditExceptions = [
-  { ghsa: 'GHSA-g3hv-75wg-m249', expires: '2026-12-31', reason: 'minimatch 3/5/9/10 in electron-builder, Jest and ejs tooling; fixed only in minimatch 11' },
-  { ghsa: 'GHSA-3g3m-2fjr-6pw4', expires: '2026-12-31', reason: 'glob 10/13 in Jest and electron tooling; fixed only in glob 14' }
+  // Added 2026-12-10. glob 7 is the last callback-API major; electron-builder (@electron/asar 3, temp) and @storybook/test-runner (nyc 15, rimraf 3) cannot load glob 14.
+  { ghsa: 'GHSA-c6wh-w8c3-cv3g', expires: '2027-02-28', reason: 'glob 7 in electron-builder and Storybook test-runner tooling; fixed only in glob 14.0.6' }
 ];
 export function evaluateAudit(report, { exceptions = auditExceptions, now = new Date() } = {}) {
   if (!report || report.error || !report.advisories || typeof report.advisories !== 'object' || Array.isArray(report.advisories)) throw new Error('Audit report is missing or has an unknown schema.');
