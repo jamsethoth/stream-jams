@@ -19,7 +19,8 @@ overrides:
   # SWC 1.16.13 rejects the shared cache permissions used by CI containers.
   '@swc/core': 1.15.41
   # Keep patched archive checks across the dependency graph.
-  'tar@<7.5.21': 7.5.21
+  # tar 7 has no fix for the 2026-11 symlink and PAX advisories; node-gyp and app-builder-lib only call extract() and create(), which tar 8 keeps.
+  'tar@<8.0.2': 8.1.5
   'baseline-browser-mapping@>=2.0.0 <2.11.0': 2.11.0
   'browserslist@<=4.28.6': 4.28.7
   'brace-expansion@<1.1.21': 1.1.21
@@ -38,8 +39,14 @@ overrides:
   'ip-address@<10.7.1': 10.7.1
   # GHSA-q3jh-wrc6-jgq8, GHSA-8r9p-f939-6h3c, GHSA-mrwp-f3q8-3g9p: dev-only via wait-on > axios.
   'follow-redirects@>=1.16.0 <1.16.2': 1.16.2
-  # GHSA-g3hv-75wg-m249, GHSA-3g3m-2fjr-6pw4: the served-asset path; glob 14 keeps the named glob() API and pulls minimatch 11.
-  '@fastify/static>glob': 14.0.2
+  # glob 9 to 14 and minimatch 7 to 11 share the named-export API, and their advisories are fixed only in glob 14.0.6 and minimatch 11.0.8.
+  # glob 7 (callback API) cannot move; its one advisory is a dated dev-only exception in scripts/dependency-audit.mjs.
+  'glob@>=9.0.0 <14.0.6': 14.0.9
+  'minimatch@>=7.0.0 <11.0.8': 11.0.12
+  # Windows command and argument injection when spawning batch files.
+  'cross-spawn@>=7.0.0 <7.1.1': 7.1.2
+  # Unbounded automatic pong responses. ws 8.23.1 and later reject the numeric handshake version that @fastify/websocket <11.3.8 injectWS() sends; bump both together.
+  'ws@>=8.0.0 <8.23.0': 8.23.0
   # The Storybook runner launches its own playwright; keep it on @playwright/test's version and the CI container's browsers.
   '@storybook/test-runner>playwright': 1.64.1
   '@storybook/test-runner>playwright-core': 1.64.1
