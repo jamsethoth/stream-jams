@@ -794,14 +794,14 @@ describe("runtime app composition smoke", () => {
     });
     runtimeCompositions.push(composition);
 
-    await composition.eventIngestionService.ingestTwitchEventSubNotification({
+    const status = await composition.eventIngestionService.ingestTwitchEventSubNotification({
       metadata: {
         message_id: "malformed-message",
         subscription_type: "channel.subscribe"
       },
       secret: "must-not-be-logged"
     });
-    const status = composition.eventIngestionService.getStatus();
+    if (status.status !== "rejected") throw new Error("Expected the malformed notification to be rejected");
     const logFiles = await readdir(join(testRoot, "data", "logs"));
     const log = await readFile(join(testRoot, "data", "logs", logFiles[0] ?? "missing"), "utf8");
     const entry = JSON.parse(log.trim()) as {
@@ -952,6 +952,8 @@ describe("runtime app composition smoke", () => {
       state: "degraded",
       referenceId: expect.any(String)
     });
+    // The rejection belongs to Streamer.bot alone.
+    expect(composition.twitchEventSubRuntimeService.getStatus()).toMatchObject({ rejectedCount: 0, message: null, referenceId: null });
     expect(entries).toEqual(expect.arrayContaining([expect.objectContaining({
       correlationId: malformedStatus.referenceId,
       details: {
@@ -962,7 +964,7 @@ describe("runtime app composition smoke", () => {
     })]));
     expect(JSON.stringify(entries)).not.toContain("must-not-be-logged");
 
-    const acceptedBefore = composition.eventIngestionService.getStatus().acceptedCount;
+    const acceptedBefore = journaledEventCount(composition);
     await streamerBotSockets[1]!.emitEvent({
       timeStamp: "2026-07-18T02:01:00.000Z",
       event: { source: "Twitch", type: "GiftBomb" },
@@ -1001,7 +1003,7 @@ describe("runtime app composition smoke", () => {
       }
     })).resolves.toEqual({ status: "duplicate", messageId: "twitch-community-gift" });
 
-    await waitFor(() => composition.eventIngestionService.getStatus().acceptedCount === acceptedBefore + 1);
+    await waitFor(() => journaledEventCount(composition) === acceptedBefore + 1);
     const diagnostics = await composition.app.inject({
       method: "GET",
       url: "/diagnostics?limit=20",
@@ -1348,7 +1350,15 @@ describe("runtime app composition smoke", () => {
         createdAt: "2026-07-17T12:04:00.000Z"
       }
     });
-    await waitFor(() => composition.eventIngestionService.getStatus().acceptedCount === 1);
+    await waitFor(() => journaledEventCount(composition) === 1);
+    // An event accepted from Streamer.bot is not counted against the connected Twitch event source.
+    expect(composition.twitchEventSubRuntimeService.getStatus()).toMatchObject({
+      state: "connected",
+      acceptedCount: 0,
+      duplicateCount: 0,
+      rejectedCount: 0,
+      message: null
+    });
 
     const twitchDeactivation = await composition.app.inject({
       method: "POST",
@@ -2184,7 +2194,18 @@ describe("runtime app composition smoke", () => {
     expect(firstEventSubApiClient.requests[0]?.clientId).toBe("test-client");
 
     firstSockets[0]?.emitNotification(followNotification("active-provider-event"));
-    await waitFor(() => firstComposition.eventIngestionService.getStatus().acceptedCount === 1);
+    await waitFor(() => firstComposition.twitchEventSubRuntimeService.getStatus().acceptedCount === 1);
+
+    // Intake of an event Twitch did not deliver must not change the Twitch event source's status or counts.
+    await expect(firstComposition.eventIngestionService.ingestNormalizedEvent({ ingestProvider: "streamerbot" }))
+      .resolves.toMatchObject({ status: "rejected" });
+    expect(firstComposition.twitchEventSubRuntimeService.getStatus()).toMatchObject({
+      state: "connected",
+      acceptedCount: 1,
+      rejectedCount: 0,
+      message: null,
+      referenceId: null
+    });
 
     const providerId = (registration.json() as { readonly provider: { readonly provider: { readonly id: string } } }).provider.provider.id;
     const deactivation = await firstApp.inject({
@@ -2196,7 +2217,7 @@ describe("runtime app composition smoke", () => {
 
     firstSockets[0]?.emitNotification(followNotification("inactive-provider-event"));
     await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(firstComposition.eventIngestionService.getStatus().acceptedCount).toBe(1);
+    expect(firstComposition.twitchEventSubRuntimeService.getStatus().acceptedCount).toBe(1);
 
     await firstComposition.close();
     runtimeCompositions.splice(runtimeCompositions.indexOf(firstComposition), 1);
@@ -2658,6 +2679,11 @@ async function waitUntil(condition: () => boolean): Promise<void> {
     if (Date.now() > deadline) throw new Error("Timed out waiting for condition");
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
+}
+
+/** Events accepted by intake so far: an accepted event is journaled before intake reports it. */
+function journaledEventCount(composition: { readonly database: { readonly connection: DatabaseSync } }): number {
+  return Number(composition.database.connection.prepare("SELECT COUNT(*) AS count FROM event_bus_journal").get()?.count);
 }
 
 async function waitFor(condition: () => boolean | Promise<boolean>): Promise<void> {

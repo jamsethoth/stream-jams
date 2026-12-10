@@ -38,8 +38,7 @@ describe("EventIngestionService", () => {
         handleEvent(event) {
           events.push(event);
         }
-      },
-      now: () => new Date("2026-07-17T12:00:00.000Z")
+      }
     });
     const event: NormalizedStreamEvent = {
       id: "streamerbot:sha256:event-1",
@@ -61,16 +60,6 @@ describe("EventIngestionService", () => {
     });
 
     expect(events).toEqual([event]);
-    expect(service.getStatus()).toEqual({
-      state: "ready",
-      acceptedCount: 1,
-      duplicateCount: 1,
-      rejectedCount: 0,
-      lastEventAt: "2026-07-17T12:00:00.000Z",
-      lastErrorAt: null,
-      message: "Duplicate normalized stream event ignored",
-      referenceId: null
-    });
   });
 
   it("normalizes and forwards Twitch EventSub messages once per message ID", async () => {
@@ -80,8 +69,7 @@ describe("EventIngestionService", () => {
         handleEvent(event) {
           events.push(event);
         }
-      },
-      now: () => new Date("2026-05-30T12:00:00.000Z")
+      }
     });
     const message = followNotification("message-1");
 
@@ -98,16 +86,6 @@ describe("EventIngestionService", () => {
     });
 
     expect(events).toHaveLength(1);
-    expect(service.getStatus()).toEqual({
-      state: "ready",
-      acceptedCount: 1,
-      duplicateCount: 1,
-      rejectedCount: 0,
-      lastEventAt: "2026-05-30T12:00:00.000Z",
-      lastErrorAt: null,
-      message: "Duplicate Twitch EventSub message ignored",
-      referenceId: null
-    });
   });
 
   it("records malformed payloads without throwing or forwarding", async () => {
@@ -119,7 +97,6 @@ describe("EventIngestionService", () => {
           events.push(event);
         }
       },
-      now: () => new Date("2026-05-30T12:01:00.000Z"),
       generateReferenceId: () => "ref-ingestion-1",
       onDiagnostic(entry) {
         diagnostics.push(entry);
@@ -133,18 +110,6 @@ describe("EventIngestionService", () => {
     });
 
     expect(events).toEqual([]);
-    expect(service.getStatus()).toEqual({
-      state: "degraded",
-      acceptedCount: 0,
-      duplicateCount: 0,
-      rejectedCount: 1,
-      lastEventAt: null,
-      lastErrorAt: "2026-05-30T12:01:00.000Z",
-      message: "Twitch EventSub notification was invalid",
-      referenceId: "ref-ingestion-1"
-    });
-    service.getStatus();
-    service.getStatus();
     expect(diagnostics).toEqual([expect.objectContaining({
       code: "EVENT_INGESTION_FAILED",
       message: "Twitch EventSub notification was invalid",
@@ -223,8 +188,7 @@ describe("EventIngestionService", () => {
           if (attempt === 1) throw new Error("temporary sink failure");
         }
       },
-      generateReferenceId: () => "ref-delivery-1",
-      now: () => new Date("2026-07-17T12:00:00.000Z")
+      generateReferenceId: () => "ref-delivery-1"
     });
     const event: NormalizedStreamEvent = {
       id: "streamerbot:sha256:retry-event",
@@ -247,13 +211,6 @@ describe("EventIngestionService", () => {
     await expect(service.ingestNormalizedEvent(event)).resolves.toEqual({ status: "accepted", event });
 
     expect(attempt).toBe(2);
-    expect(service.getStatus()).toMatchObject({
-      state: "ready",
-      acceptedCount: 1,
-      duplicateCount: 0,
-      rejectedCount: 1,
-      referenceId: null
-    });
   });
 
   it("derives trusted direct Twitch reward triggers after normalization", async () => {
