@@ -19,8 +19,10 @@ overrides:
   # SWC 1.16.13 rejects the shared cache permissions used by CI containers.
   '@swc/core': 1.15.41
   # Keep patched archive checks across the dependency graph.
-  # tar 7 has no fix for the 2026-11 symlink and PAX advisories; node-gyp and app-builder-lib only call extract() and create(), which tar 8 keeps.
+  # tar 7 has no fix for the 2026-11 symlink and PAX advisories. app-builder-lib calls extract({ file }) and create(), which tar 8 keeps.
   'tar@<8.0.2': 8.1.5
+  # node-gyp 12 pipes into tar.extract(), which tar 8 no longer returns as a stream; node-gyp 13.2 is written for tar 8.
+  'node-gyp@<13.2.0': 13.2.0
   'baseline-browser-mapping@>=2.0.0 <2.11.0': 2.11.0
   'browserslist@<=4.28.6': 4.28.7
   'brace-expansion@<1.1.21': 1.1.21

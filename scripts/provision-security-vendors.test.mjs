@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 /* global Response */
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import process from 'node:process';
 import { join } from 'node:path';
@@ -32,9 +33,11 @@ test('invalid manifest and extraction failure have no fallback', async () => {
 });
 // A real zip holding vendor.exe, so the default extractor runs as it does in CI.
 const zip = Buffer.from('UEsDBBQAAAAIAE5Mil27H4OiCwAAAAkAAAAKAAAAdmVuZG9yLmV4ZUvLrCgpLUrl5QIAUEsBAhQAFAAAAAgATkyKXbsfg6ILAAAACQAAAAoAAAAAAAAAAAAAAAAAAAAAAHZlbmRvci5leGVQSwUGAAAAAAEAAQA4AAAAMwAAAAAA', 'base64');
-test('default extraction works when PowerShell 7 module paths are inherited', { skip: process.platform !== 'win32' }, async () => {
+// Only a machine with the PowerShell 7 Archive module (as on the CI runner) can reproduce the failure.
+const powerShell7Modules = join(process.env.ProgramFiles ?? '', 'PowerShell', '7', 'Modules');
+test('default extraction works when PowerShell 7 module paths are inherited', { skip: !existsSync(join(powerShell7Modules, 'Microsoft.PowerShell.Archive')) }, async () => {
   const root = await mkdtemp(join(tmpdir(),'security-provision-test-'));const key = Object.keys(process.env).find(name => name.toLowerCase() === 'psmodulepath') ?? 'PSModulePath';const original = process.env[key];
-  process.env[key] = `${join(process.env.ProgramFiles, 'PowerShell', '7', 'Modules')};${original ?? ''}`;
+  process.env[key] = `${powerShell7Modules};${original ?? ''}`;
   try { const result = await provisionVendor({...entry,sha256:createHash('sha256').update(zip).digest('hex')},root,{download:async()=>new Response(zip)});assert.equal(result,join(root,'extracted')); }
   finally { if (original === undefined) delete process.env[key]; else process.env[key] = original; await rm(root,{recursive:true,force:true}); }
 });
