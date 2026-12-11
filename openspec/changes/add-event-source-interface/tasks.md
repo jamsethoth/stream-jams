@@ -34,4 +34,4 @@
 ## 4. Close out
 
 - [ ] 4.1 Sync the `central-event-bus`, `streamerbot-live-ingestion`, `streamerbot-event-source` and `management-ui-ux` specs and archive this change
-- [ ] 4.2 Note in `add-event-source-maintenance` that the coordinator is now a loop over event sources
+- [x] 4.2 Note in `add-event-source-maintenance` that the coordinator is now a loop over event sources
