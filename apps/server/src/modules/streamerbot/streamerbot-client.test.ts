@@ -213,6 +213,21 @@ describe("StreamerBotClient", () => {
     });
   });
 
+  it("returns a source advertising more than 100 event types unchanged", async () => {
+    const harness = createConnectedClientHarness({ requestIds: ["events-1"] });
+    const availableEvents = { Twitch: Array.from({ length: 139 }, (_, index) => `Event${index}`) };
+
+    const events = harness.client.getEvents();
+    await harness.sockets[0]?.emitMessage({
+      id: "events-1",
+      request: "GetEvents",
+      status: "ok",
+      events: availableEvents
+    });
+
+    await expect(events).resolves.toEqual(availableEvents);
+  });
+
   it("gets events and preserves category key casing", async () => {
     const harness = createConnectedClientHarness({ requestIds: ["events-1"] });
     const availableEvents = {
