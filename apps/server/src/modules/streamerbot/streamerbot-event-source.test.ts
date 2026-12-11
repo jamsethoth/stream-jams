@@ -1,18 +1,24 @@
 import type { EffectTrigger, ExternalEventIdentity, NormalizedStreamEvent, SecretRef, StreamerBotSubscriptionSelection } from "@stream-jams/core";
 import { describe, expect, it } from "vitest";
 import type { ProviderRegistrationRecord } from "../providers/sqlite-provider-registration-repository.js";
+import { describeEventSourceContract } from "../events/event-source.contract.js";
 import type {
   StreamerBotClientStatus,
   StreamerBotConnectionInput,
   StreamerBotEventEnvelope
 } from "./streamerbot-client.js";
 import {
-  StreamerBotRuntimeService,
-  type StreamerBotRuntimeClient,
-  type StreamerBotRuntimeDiagnostic
-} from "./streamerbot-runtime-service.js";
+  StreamerBotEventSource,
+  type StreamerBotEventSourceClient,
+  type StreamerBotEventSourceDiagnostic
+} from "./streamerbot-event-source.js";
 
-describe("StreamerBotRuntimeService", () => {
+describeEventSourceContract("Streamer.bot", () => {
+  const source = runtime({ client: new FakeClient({ Twitch: supportedEvents }), active: null });
+  return { source, setActive: (active) => source.setActive(active ? registration() : null) };
+});
+
+describe("StreamerBotEventSource", () => {
   it("blocks unsafe legacy connection fields without dialing or exposing them", async () => {
     const client = new FakeClient({ Twitch: supportedEvents });
     const active = registration();
@@ -161,7 +167,7 @@ describe("StreamerBotRuntimeService", () => {
   it("forwards a configured custom event and ignores an unsubscribed event", async () => {
     const client = new FakeClient({ Twitch: supportedEvents, OBS: ["SceneChanged", "RecordingStarted"] });
     const batches: Array<readonly EffectTrigger[]> = [];
-    const diagnostics: StreamerBotRuntimeDiagnostic[] = [];
+    const diagnostics: StreamerBotEventSourceDiagnostic[] = [];
     const service = runtime({
       client,
       active: registration({ externalSubscriptions: [{ sourceKey: "OBS", eventTypes: ["SceneChanged"] }] }),
@@ -351,7 +357,7 @@ describe("StreamerBotRuntimeService", () => {
   it("normalizes supported events and records unsupported events without forwarding raw payloads", async () => {
     const client = new FakeClient({ Twitch: supportedEvents });
     const ingested: NormalizedStreamEvent[] = [];
-    const diagnostics: StreamerBotRuntimeDiagnostic[] = [];
+    const diagnostics: StreamerBotEventSourceDiagnostic[] = [];
     const service = runtime({
       client,
       active: registration(),
@@ -394,7 +400,7 @@ describe("StreamerBotRuntimeService", () => {
 
   it("reports malformed supported payloads with a reference ID while keeping the callback safe", async () => {
     const client = new FakeClient({ Twitch: supportedEvents });
-    const diagnostics: StreamerBotRuntimeDiagnostic[] = [];
+    const diagnostics: StreamerBotEventSourceDiagnostic[] = [];
     const service = runtime({
       client,
       active: registration(),
@@ -427,7 +433,7 @@ describe("StreamerBotRuntimeService", () => {
 
   it("adopts an ingestion failure reference without emitting a duplicate diagnostic", async () => {
     const client = new FakeClient({ Twitch: supportedEvents });
-    const diagnostics: StreamerBotRuntimeDiagnostic[] = [];
+    const diagnostics: StreamerBotEventSourceDiagnostic[] = [];
     const service = runtime({
       client,
       active: registration(),
@@ -590,7 +596,7 @@ describe("StreamerBotRuntimeService", () => {
   });
 });
 
-class FakeClient implements StreamerBotRuntimeClient {
+class FakeClient implements StreamerBotEventSourceClient {
   readonly connectInputs: StreamerBotConnectionInput[] = [];
   readonly subscriptions: StreamerBotSubscriptionSelection[] = [];
   readonly subscriptionBatches: StreamerBotSubscriptionSelection[][] = [];
@@ -658,19 +664,19 @@ function runtime(options: {
     | { readonly status: "duplicate"; readonly messageId: string }
     | { readonly status: "rejected"; readonly message: string; readonly referenceId: string }
   >;
-  readonly onDiagnostic?: (entry: StreamerBotRuntimeDiagnostic) => void | Promise<void>;
+  readonly onDiagnostic?: (entry: StreamerBotEventSourceDiagnostic) => void | Promise<void>;
   readonly consumerExternalEvents?: readonly ExternalEventIdentity[];
 }) {
   let active = options.active;
   let reference = 0;
-  const service = new StreamerBotRuntimeService({
+  const service = new StreamerBotEventSource({
     repository: { findActiveByKind: async (kind) => active?.provider.kind === kind ? active : null },
     secretStore: { getSecret: options.getSecret ?? (async () => null) },
     createClient(onEvent) {
       options.client.setEventHandler(onEvent);
       return options.client;
     },
-    ingestionService: {
+    intake: {
       ingestNormalizedEvent: options.ingestNormalizedEvent ?? (async (event) => ({ status: "accepted", event })),
       ingestEffectTriggers: options.ingestEffectTriggers ?? (async (eventId) => ({ status: "accepted", eventId }))
     },

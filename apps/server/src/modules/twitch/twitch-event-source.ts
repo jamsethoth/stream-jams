@@ -1,6 +1,13 @@
 import { randomBytes } from "node:crypto";
 import type { SecretStore } from "@stream-jams/core";
-import type { EventIngestionResult } from "../events/event-ingestion-service.js";
+import type { EventIntakeResult, EventIntakeService } from "../events/event-intake-service.js";
+import {
+  getTwitchEventSubDiagnosticContext,
+  normalizeTwitchEventSubNotification,
+  TwitchEventNormalizationError
+} from "./twitch-event-normalizer.js";
+import type { EventSource } from "../events/event-source.js";
+import type { SqliteProviderRegistrationRepository } from "../providers/sqlite-provider-registration-repository.js";
 import { runtimeSecretStoreUnavailableMessage } from "../security/runtime-secret-store.js";
 import type { TwitchAccountRepository } from "./twitch-account-repository.js";
 import {
@@ -14,7 +21,7 @@ import type {
   TwitchEventSubStatus
 } from "./twitch-eventsub-client.js";
 
-export type TwitchEventSubRuntimeState =
+export type TwitchEventSourceState =
   | "idle"
   | "connecting"
   | "connected"
@@ -22,8 +29,8 @@ export type TwitchEventSubRuntimeState =
   | "degraded"
   | "error";
 
-export interface TwitchEventSubRuntimeStatus {
-  readonly state: TwitchEventSubRuntimeState;
+export interface TwitchEventSourceStatus {
+  readonly state: TwitchEventSourceState;
   readonly connectionState: TwitchEventSubConnectionState;
   readonly sessionId: string | null;
   readonly connectedAt: string | null;
@@ -38,22 +45,24 @@ export interface TwitchEventSubRuntimeStatus {
   readonly referenceId: string | null;
 }
 
-export interface TwitchEventSubRuntimeDiagnostic {
+export interface TwitchEventSourceDiagnostic {
   readonly message: string;
   readonly referenceId: string;
   readonly exception?: unknown;
 }
 
-export interface TwitchEventSubRuntimeServiceOptions {
+export interface TwitchEventSourceOptions {
   readonly accountRepository: Pick<TwitchAccountRepository, "findConnectedAccount">;
+  /** Finds whether a Twitch event source registration is active. */
+  readonly registrations: Pick<SqliteProviderRegistrationRepository, "findActiveByKind">;
   readonly clientId: string;
   readonly eventSubClient: Pick<TwitchEventSubClient, "connect" | "disconnect" | "getStatus">;
   /** Delivers one EventSub notification to event intake and reports its outcome. */
-  readonly ingest: (message: unknown) => Promise<EventIngestionResult>;
+  readonly ingest: (message: unknown) => Promise<EventIntakeResult>;
   readonly now?: (() => Date) | undefined;
   readonly secretStore: Pick<SecretStore, "getSecret">;
   readonly generateReferenceId?: (() => string) | undefined;
-  readonly onDiagnostic?: ((entry: TwitchEventSubRuntimeDiagnostic) => void | Promise<void>) | undefined;
+  readonly onDiagnostic?: ((entry: TwitchEventSourceDiagnostic) => void | Promise<void>) | undefined;
   readonly validateConnectedAccount?: (() => void | Promise<void>) | undefined;
 }
 
@@ -69,16 +78,38 @@ interface IntakeIssue {
   readonly referenceId: string | null;
 }
 
-export class TwitchEventSubRuntimeService {
+/** Normalizes one EventSub notification and hands it to event intake; a payload that fails normalization is rejected. */
+export async function ingestTwitchEventSubNotification(
+  intake: Pick<EventIntakeService, "ingestNormalizedEvent" | "reject">,
+  message: unknown
+): Promise<EventIntakeResult> {
+  let event: ReturnType<typeof normalizeTwitchEventSubNotification>;
+  try {
+    event = normalizeTwitchEventSubNotification(message);
+  } catch (error) {
+    return intake.reject({
+      code: "EVENT_INGESTION_FAILED",
+      message: error instanceof TwitchEventNormalizationError ? error.message : "Twitch EventSub ingestion failed",
+      exception: error,
+      ...getTwitchEventSubDiagnosticContext(message)
+    });
+  }
+  return intake.ingestNormalizedEvent(event, undefined, "Twitch EventSub ingestion failed");
+}
+
+export class TwitchEventSource implements EventSource {
+  readonly kind = "twitch";
+  readonly diagnosticsLabel = "Twitch EventSub";
   readonly #accountRepository: Pick<TwitchAccountRepository, "findConnectedAccount">;
+  readonly #registrations: TwitchEventSourceOptions["registrations"];
   readonly #clientId: string;
   readonly #eventSubClient: Pick<TwitchEventSubClient, "connect" | "disconnect" | "getStatus">;
-  readonly #ingest: TwitchEventSubRuntimeServiceOptions["ingest"];
+  readonly #ingest: TwitchEventSourceOptions["ingest"];
   readonly #now: () => Date;
   readonly #secretStore: Pick<SecretStore, "getSecret">;
   readonly #generateReferenceId: () => string;
-  readonly #onDiagnostic: NonNullable<TwitchEventSubRuntimeServiceOptions["onDiagnostic"]>;
-  readonly #validateConnectedAccount: NonNullable<TwitchEventSubRuntimeServiceOptions["validateConnectedAccount"]>;
+  readonly #onDiagnostic: NonNullable<TwitchEventSourceOptions["onDiagnostic"]>;
+  readonly #validateConnectedAccount: NonNullable<TwitchEventSourceOptions["validateConnectedAccount"]>;
   #runtimeError: RuntimeSyncError | null = null;
   // Intake outcomes of events this source delivered; another source's intake never changes them.
   #acceptedCount = 0;
@@ -88,8 +119,9 @@ export class TwitchEventSubRuntimeService {
   #intakeIssue: IntakeIssue | null = null;
   #connectionGeneration = 0;
 
-  constructor(options: TwitchEventSubRuntimeServiceOptions) {
+  constructor(options: TwitchEventSourceOptions) {
     this.#accountRepository = options.accountRepository;
+    this.#registrations = options.registrations;
     this.#clientId = options.clientId;
     this.#eventSubClient = options.eventSubClient;
     this.#ingest = options.ingest;
@@ -100,7 +132,15 @@ export class TwitchEventSubRuntimeService {
     this.#validateConnectedAccount = options.validateConnectedAccount ?? (() => {});
   }
 
-  async connectStoredAccount(): Promise<TwitchEventSubRuntimeStatus> {
+  async syncActiveRegistration(): Promise<TwitchEventSourceStatus> {
+    if (await this.#registrations.findActiveByKind("twitch") === null) {
+      this.disconnect();
+      return this.getStatus();
+    }
+    return this.connectStoredAccount();
+  }
+
+  async connectStoredAccount(): Promise<TwitchEventSourceStatus> {
     try {
       await this.#validateConnectedAccount();
     } catch (error) {
@@ -178,7 +218,7 @@ export class TwitchEventSubRuntimeService {
     const setIntakeIssue = (issue: IntakeIssue | null) => {
       if (connection === this.#connectionGeneration) this.#intakeIssue = issue;
     };
-    let result: EventIngestionResult;
+    let result: EventIntakeResult;
     try {
       result = await this.#ingest(message);
     } catch (error) {
@@ -207,13 +247,13 @@ export class TwitchEventSubRuntimeService {
     }
   }
 
-  async reportAuthorizationFailure(): Promise<TwitchEventSubRuntimeStatus> {
+  async reportAuthorizationFailure(): Promise<TwitchEventSourceStatus> {
     this.#eventSubClient.disconnect();
     await this.#recordRuntimeError("Twitch authorization could not be validated or refreshed");
     return this.getStatus();
   }
 
-  getStatus(): TwitchEventSubRuntimeStatus {
+  getStatus(): TwitchEventSourceStatus {
     const connectionStatus = this.#eventSubClient.getStatus();
     const intakeIssue = connectionStatus.state === "connected" ? this.#intakeIssue : null;
     return {
@@ -270,7 +310,7 @@ function resolveRuntimeState(
   connectionStatus: TwitchEventSubStatus,
   hasIntakeIssue: boolean,
   runtimeError: RuntimeSyncError | null
-): TwitchEventSubRuntimeState {
+): TwitchEventSourceState {
   if (runtimeError !== null || connectionStatus.state === "error") {
     return "error";
   }
