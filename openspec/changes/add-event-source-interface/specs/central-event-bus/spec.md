@@ -18,7 +18,7 @@ An event source's live status SHALL be derived only from the state of its connec
 #### Scenario: A rejected event leaves the source healthy
 - **WHEN** an event source is connected and one of its events is rejected at intake
 - **THEN** its live status stays `Healthy`
-- **AND** the rejection remains listed in Diagnostics, Event intake, with its reference ID
+- **AND** the rejection remains recorded in Diagnostics with its reference ID
 
 #### Scenario: A failing connection is still an error
 - **WHEN** an event source's connection or authorization fails

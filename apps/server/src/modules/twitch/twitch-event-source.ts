@@ -6,7 +6,7 @@ import {
   normalizeTwitchEventSubNotification,
   TwitchEventNormalizationError
 } from "./twitch-event-normalizer.js";
-import type { EventSource } from "../events/event-source.js";
+import type { EventSource, EventSourceWarnings } from "../events/event-source.js";
 import type { SqliteProviderRegistrationRepository } from "../providers/sqlite-provider-registration-repository.js";
 import { runtimeSecretStoreUnavailableMessage } from "../security/runtime-secret-store.js";
 import type { TwitchAccountRepository } from "./twitch-account-repository.js";
@@ -72,12 +72,6 @@ interface RuntimeSyncError {
   readonly referenceId: string;
 }
 
-interface IntakeIssue {
-  readonly message: string;
-  readonly occurredAt: string;
-  readonly referenceId: string | null;
-}
-
 /** Normalizes one EventSub notification and hands it to event intake; a payload that fails normalization is rejected. */
 export async function ingestTwitchEventSubNotification(
   intake: Pick<EventIntakeService, "ingestNormalizedEvent" | "reject">,
@@ -116,7 +110,7 @@ export class TwitchEventSource implements EventSource {
   #duplicateCount = 0;
   #rejectedCount = 0;
   #lastEventAt: string | null = null;
-  #intakeIssue: IntakeIssue | null = null;
+  #lastRejection: { readonly at: string; readonly referenceId: string | null } | null = null;
   #connectionGeneration = 0;
 
   constructor(options: TwitchEventSourceOptions) {
@@ -193,8 +187,7 @@ export class TwitchEventSource implements EventSource {
         clientId: this.#clientId
       });
       this.#runtimeError = null;
-      this.#intakeIssue = null;
-      this.#connectionGeneration += 1;
+      this.#resetIntake();
     } catch (error) {
       this.#eventSubClient.disconnect();
       await this.#recordRuntimeError("Twitch EventSub WebSocket could not be started", error);
@@ -205,46 +198,55 @@ export class TwitchEventSource implements EventSource {
 
   disconnect(): void {
     this.#runtimeError = null;
-    this.#intakeIssue = null;
-    this.#connectionGeneration += 1;
+    this.#resetIntake();
     this.#eventSubClient.disconnect();
   }
 
-  /** Sends one EventSub notification through event intake and records the outcome against this source. */
+  /** Sends one EventSub notification through event intake and counts the outcome against this source. */
   async handleNotification(message: unknown): Promise<void> {
-    // A notification still in intake when the source is connected again or disconnected must not bring back
-    // a problem that the connection change cleared. Its outcome is still counted.
+    // A notification still in intake when Stream Jams connects or disconnects the source belongs to the old
+    // connection, so it must not count toward the new one.
     const connection = this.#connectionGeneration;
-    const setIntakeIssue = (issue: IntakeIssue | null) => {
-      if (connection === this.#connectionGeneration) this.#intakeIssue = issue;
-    };
+    const current = () => connection === this.#connectionGeneration;
     let result: EventIntakeResult;
     try {
       result = await this.#ingest(message);
     } catch (error) {
-      this.#rejectedCount += 1;
-      setIntakeIssue({
-        message: "Event ingestion diagnostics logging failed",
-        occurredAt: this.#now().toISOString(),
-        referenceId: null
-      });
+      if (current()) this.#recordRejection(null);
       throw error;
     }
+    if (!current()) return;
 
     if (result.status === "accepted") {
       this.#acceptedCount += 1;
       this.#lastEventAt = this.#now().toISOString();
-      setIntakeIssue(null);
     } else if (result.status === "duplicate") {
       this.#duplicateCount += 1;
     } else {
-      this.#rejectedCount += 1;
-      setIntakeIssue({
-        message: result.message,
-        occurredAt: this.#now().toISOString(),
-        referenceId: result.referenceId
-      });
+      this.#recordRejection(result.referenceId);
     }
+  }
+
+  getWarnings(): EventSourceWarnings {
+    return {
+      rejectedEventCount: this.#rejectedCount,
+      lastRejectedAt: this.#lastRejection?.at ?? null,
+      lastRejectionReferenceId: this.#lastRejection?.referenceId ?? null,
+      missingEventTypes: []
+    };
+  }
+
+  #recordRejection(referenceId: string | null): void {
+    this.#rejectedCount += 1;
+    this.#lastRejection = { at: this.#now().toISOString(), referenceId };
+  }
+
+  #resetIntake(): void {
+    this.#acceptedCount = 0;
+    this.#duplicateCount = 0;
+    this.#rejectedCount = 0;
+    this.#lastRejection = null;
+    this.#connectionGeneration += 1;
   }
 
   async reportAuthorizationFailure(): Promise<TwitchEventSourceStatus> {
@@ -255,9 +257,8 @@ export class TwitchEventSource implements EventSource {
 
   getStatus(): TwitchEventSourceStatus {
     const connectionStatus = this.#eventSubClient.getStatus();
-    const intakeIssue = connectionStatus.state === "connected" ? this.#intakeIssue : null;
     return {
-      state: resolveRuntimeState(connectionStatus, intakeIssue !== null, this.#runtimeError),
+      state: resolveRuntimeState(connectionStatus, this.#runtimeError),
       connectionState: connectionStatus.state,
       sessionId: connectionStatus.sessionId,
       connectedAt: connectionStatus.connectedAt,
@@ -267,18 +268,9 @@ export class TwitchEventSource implements EventSource {
       duplicateCount: this.#duplicateCount,
       rejectedCount: this.#rejectedCount,
       lastEventAt: this.#lastEventAt,
-      lastErrorAt: this.#runtimeError?.occurredAt
-        ?? connectionStatus.lastErrorAt
-        ?? intakeIssue?.occurredAt
-        ?? null,
-      message: this.#runtimeError?.message
-        ?? connectionStatus.message
-        ?? intakeIssue?.message
-        ?? null,
-      referenceId: this.#runtimeError?.referenceId
-        ?? connectionStatus.referenceId
-        ?? intakeIssue?.referenceId
-        ?? null
+      lastErrorAt: this.#runtimeError?.occurredAt ?? connectionStatus.lastErrorAt ?? null,
+      message: this.#runtimeError?.message ?? connectionStatus.message ?? null,
+      referenceId: this.#runtimeError?.referenceId ?? connectionStatus.referenceId ?? null
     };
   }
 
@@ -308,15 +300,10 @@ function generateReferenceId(): string {
 
 function resolveRuntimeState(
   connectionStatus: TwitchEventSubStatus,
-  hasIntakeIssue: boolean,
   runtimeError: RuntimeSyncError | null
 ): TwitchEventSourceState {
   if (runtimeError !== null || connectionStatus.state === "error") {
     return "error";
-  }
-
-  if (connectionStatus.state === "connected" && hasIntakeIssue) {
-    return "degraded";
   }
 
   if (connectionStatus.state === "connected") {

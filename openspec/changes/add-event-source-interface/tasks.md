@@ -23,12 +23,13 @@
 
 ## 3. Pull request 3: live status reflects only the connection
 
-- [ ] 3.1 Add failing tests: a rejected event or a missing provider event leaves the source's live status `Healthy` and Diagnostics runtime state ready, for both sources; a failing connection is still `Error`
-- [ ] 3.2 Stop deriving any runtime state from the intake summary or from missing provider events (both sources, Diagnostics, Home, provider views)
-- [ ] 3.3 Reset the intake summary when Stream Jams connects or disconnects the source, not on an automatic socket reconnect
-- [ ] 3.4 Add an intake summary (counts, last rejection) to the event-source interface, give the Streamer.bot source one like Twitch's, and add warnings (rejected-event count, last rejection, missing events) to the management provider view contract
-- [ ] 3.5 Show the warning marker on the Event Sources row and the warning notice in the source detail; Home shows nothing; add stories and Playwright coverage
-- [ ] 3.6 Run lint, typecheck, tests, build, Storybook gates and Playwright; rebuild, restart and verify live with a rejected Streamer.bot event
+- [x] 3.1 Tests: a rejected event or a missing provider event leaves the source's live status `Healthy` for both sources; a failing connection is still `Error` (existing tests)
+- [x] 3.2 Stop deriving any runtime state from rejected or missing events (both sources, so Diagnostics, Home and provider views follow)
+- [x] 3.3 Start the counts again when Stream Jams connects or disconnects the source, not on an automatic socket reconnect
+- [x] 3.4 Add `getWarnings()` (rejected-event count, last rejection, missing events) to the event-source interface, give the Streamer.bot source rejection counts, and add `eventSourceWarnings` to the management provider view contract
+- [x] 3.5 Show the `Warning` badge on the Event sources row and the warning notices in the source detail; Home shows nothing; stories, unit test and a Playwright spec
+- [x] 3.6 Run lint, typecheck, tests, build, Storybook gates and Playwright
+- [x] 3.7 Rebuild, restart the dev instance and verify live with a rejected Streamer.bot event (2026-12-09: isolated dev Streamer.bot 1.0.7 behind a local relay that injects frames; a broken Raid and a frame without data each count as rejected, live status stays Healthy, row shows Warning, notice links to the reference in Diagnostics. The live check found that a frame without data set live status to Error and kept it there; fixed in this pull request)
 
 ## 4. Close out
 

@@ -1,4 +1,4 @@
-/** Connection state an event source reports; `degraded` is the interim intake state until it moves out of live status. */
+/** Connection state an event source reports. Rejected or missing events never change it; see `getWarnings`. */
 export type EventSourceState = "idle" | "connecting" | "connected" | "reconnecting" | "degraded" | "error";
 
 export interface EventSourceStatus {
@@ -8,6 +8,15 @@ export interface EventSourceStatus {
   readonly referenceId: string | null;
   /** Registration currently connected, when the source tracks it; diagnostics fall back to the source kind. */
   readonly activeProviderId?: string | null | undefined;
+}
+
+/** Problems that do not stop the connection. Counts start again whenever Stream Jams connects or disconnects the source. */
+export interface EventSourceWarnings {
+  readonly rejectedEventCount: number;
+  readonly lastRejectedAt: string | null;
+  readonly lastRejectionReferenceId: string | null;
+  /** Events Stream Jams subscribes to that the provider does not offer. */
+  readonly missingEventTypes: readonly string[];
 }
 
 /**
@@ -22,4 +31,5 @@ export interface EventSource {
   syncActiveRegistration(): Promise<unknown>;
   disconnect(): void;
   getStatus(): EventSourceStatus;
+  getWarnings(): EventSourceWarnings;
 }

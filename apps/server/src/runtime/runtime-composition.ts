@@ -1071,10 +1071,11 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
   const streamerBotEventSource = new StreamerBotEventSource({
     repository: providerRegistrationRepository,
     secretStore,
-    createClient(onEvent) {
+    createClient(onEvent, onInvalidEvent) {
       return new StreamerBotClient({
         socketFactory: options.streamerBotSocketFactory ?? createNodeStreamerBotSocket,
         onEvent,
+        onInvalidEvent,
         generateReferenceId: generateEventSourceReferenceId,
         onDiagnostic: (entry) => writeStreamerBotEventSourceDiagnostic(runtimeLogger, entry),
         now
@@ -1566,9 +1567,11 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
       const source = eventSources.find((candidate) => candidate.kind === provider.kind);
       if (source === undefined) return { liveStatus: "error", error: provider.error };
       const status = source.getStatus();
+      const warnings = source.getWarnings();
       return {
         liveStatus: toProviderLiveStatus(status.state),
-        error: toEventSourceRuntimeError(provider.name, status)
+        error: toEventSourceRuntimeError(provider.name, status),
+        warnings: { ...warnings, missingEventTypes: [...warnings.missingEventTypes] }
       };
     },
     hasBrowserOutput: () => outputReadinessService.hasConfiguredAlertBrowserOutput(

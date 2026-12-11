@@ -35,6 +35,7 @@ function source(kind: EventSource["kind"], operations: string[]): EventSource {
     diagnosticsLabel: kind,
     syncActiveRegistration: async () => { operations.push(`${kind}:sync`); },
     disconnect: () => { operations.push(`${kind}:disconnect`); },
-    getStatus: () => ({ state: "idle", lastErrorAt: null, message: null, referenceId: null })
+    getStatus: () => ({ state: "idle", lastErrorAt: null, message: null, referenceId: null }),
+    getWarnings: () => ({ rejectedEventCount: 0, lastRejectedAt: null, lastRejectionReferenceId: null, missingEventTypes: [] })
   };
 }
