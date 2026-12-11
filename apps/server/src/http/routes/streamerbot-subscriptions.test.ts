@@ -6,7 +6,10 @@ import type {
 import { describe, expect, it } from "vitest";
 import { createStreamerBotSubscriptionRouteTestApp as createServerApp } from "./test-support/route-test-app.js";
 import { LocalManagementSessionService } from "../../modules/auth/management-session-service.js";
-import { StreamerBotSubscriptionInactiveError } from "../../modules/providers/provider-management-service.js";
+import {
+  StreamerBotSubscriptionCatalogInvalidError,
+  StreamerBotSubscriptionInactiveError
+} from "../../modules/providers/provider-management-service.js";
 import { createLocalManagementRateLimitPreHandler, LocalManagementRateLimiter } from "../middleware/local-management-rate-limit.js";
 import { createTestManagementSecurity, managementTestHeaders } from "../test-support/management-security-fixture.js";
 
@@ -103,6 +106,24 @@ describe("Streamer.bot subscription routes", () => {
       }
     });
     expect(invalid.statusCode).toBe(400);
+  });
+
+  it("maps an out-of-bounds Streamer.bot catalog to a bounded 502 without internals", async () => {
+    const { app, headers } = await fixture({ error: new StreamerBotSubscriptionCatalogInvalidError() });
+
+    const response = await app.inject({
+      method: "GET",
+      url: "/providers/provider-streamerbot/streamerbot-subscriptions",
+      headers
+    });
+
+    expect(response.statusCode).toBe(502);
+    expect(response.json()).toEqual({
+      error: {
+        code: "STREAMERBOT_SUBSCRIPTION_CATALOG_INVALID",
+        message: "Streamer.bot subscription catalog is temporarily unavailable"
+      }
+    });
   });
 });
 
