@@ -89,8 +89,8 @@ test("I2 mixed provenance and independent consumer outcomes retain one queued Vi
     await fixture.start(); const runtime = fixture.runtime.composition; const db = runtime.database.connection;
     const event = { type: "follow", providerId: "twitch", sourcePlatform: "twitch", ingestProvider: "twitch", actor: { id: "synthetic-viewer", displayName: "Synthetic viewer" }, amount: null, message: null, metadata: {} };
     const subscribed = { ...event, id: "s11-subscribed", occurredAt: new Date().toISOString() };
-    expect((await runtime.eventIngestionService.ingestNormalizedEvent(subscribed)).status).toBe("accepted");
-    expect((await runtime.eventIngestionService.ingestNormalizedEvent(subscribed)).status).toBe("duplicate");
+    expect((await runtime.eventIntakeService.ingestNormalizedEvent(subscribed)).status).toBe("accepted");
+    expect((await runtime.eventIntakeService.ingestNormalizedEvent(subscribed)).status).toBe("duplicate");
     const receipts: { busId: string; eventId: string; consumers: { consumerId: string; outcome: string }[] }[] = [];
     for (let index = 0; index < 2; index++) receipts.push(await checked(await fixture.request("/management/events/manual", "POST", { action: { kind: "simulate-canonical", event } })));
     expect(receipts[0]!.busId).not.toBe(receipts[1]!.busId); expect(receipts[0]!.eventId).not.toBe(receipts[1]!.eventId);

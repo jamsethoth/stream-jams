@@ -8,6 +8,7 @@ import {
   type AssetLibraryItem,
   type HomeSetupSummary,
   type ProviderCapability,
+  type EventSourceWarnings,
   type ProviderLiveStatus,
   type RegisteredProviderDetail,
   type RegisteredProviderView
@@ -43,6 +44,8 @@ export interface ManagementOverviewServiceOptions {
 export interface EventSourceRuntimeView {
   readonly liveStatus: ProviderLiveStatus;
   readonly error: RegisteredProviderView["error"];
+  /** Omitted when the source is not running. */
+  readonly warnings?: EventSourceWarnings | undefined;
 }
 
 export class ManagementOverviewService {
@@ -210,6 +213,7 @@ export class ManagementOverviewService {
       ...provider,
       ...(twitchAuthorizationStatus === undefined ? {} : { twitchAuthorization: toTwitchAuthorizationView(twitchAuthorizationStatus) }),
       liveStatus: runtime.liveStatus,
+      ...(runtime.warnings === undefined ? {} : { eventSourceWarnings: runtime.warnings }),
       error: runtime.error ?? provider.error
     };
   }

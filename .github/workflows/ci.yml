@@ -94,7 +94,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     container:
-      image: mcr.microsoft.com/playwright:v1.63.0-noble
+      image: mcr.microsoft.com/playwright:v1.64.1-noble
       options: --ipc=host
 
     steps:
@@ -131,7 +131,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     container:
-      image: mcr.microsoft.com/playwright:v1.63.0-noble
+      image: mcr.microsoft.com/playwright:v1.64.1-noble
       options: --ipc=host
 
     steps:
@@ -265,6 +265,10 @@ jobs:
         run: pnpm test:desktop
         env:
           CI: true
+          # Keep test profiles (SQLite, Electron data, logs) on the runner's work disk. On
+          # the OS disk, Windows maintenance I/O stalls their startup flushes for 20+ s.
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
           # The hosted runner's user profile is disposable, so the installer
           # test may install and uninstall there.
           STREAM_JAMS_INSTALLER_TEST: "1"

@@ -441,7 +441,10 @@ export function ProviderPage({
                     {capability === "event-source" ? (
                       <>
                         <Table.Td data-label="Usage"><StatusBadge label={provider.active ? "In use" : "Not in use"} tone={provider.active ? "positive" : "neutral"} /></Table.Td>
-                        <Table.Td data-label="Live status"><StatusBadge label={formatLiveStatus(eventSourceLiveStatus(provider))} tone={liveStatusTone(eventSourceLiveStatus(provider))} /></Table.Td>
+                        <Table.Td data-label="Live status">
+                          <StatusBadge label={formatLiveStatus(eventSourceLiveStatus(provider))} tone={liveStatusTone(eventSourceLiveStatus(provider))} />
+                          {eventSourceWarningNotices(provider).length === 0 ? null : <>{" "}<StatusBadge label="Warning" tone="warning" /></>}
+                        </Table.Td>
                       </>
                     ) : (
                       <>
@@ -635,6 +638,9 @@ function ProviderDetail({
           tone={provider.active ? "positive" : "neutral"}
         />} />
       {provider.error === null ? null : <ManagementErrorBanner error={provider.error} />}
+      {eventSourceWarningNotices(provider).map((warning) => (
+        <ManagementErrorBanner error={warning} key={warning.summary} role="status" />
+      ))}
       {provider.twitchAuthorization?.authorizationState === "update-required" ? (
         <section aria-label="Twitch authorization status" className="provider-page__subsection">
           <h4>Authorization update required</h4>
@@ -1505,6 +1511,41 @@ function eventSourceLiveStatus(provider: RegisteredProviderView): ProviderLiveSt
   if (provider.connectionState === "validating") return "starting";
   if (provider.connectionState === "disconnected") return "reconnecting";
   return provider.connectionState === "connected" && provider.intakeState === "active" ? "healthy" : "error";
+}
+
+/** Problems that leave the connection running: shown beside live status, never as an error. */
+function eventSourceWarningNotices(provider: RegisteredProviderView): readonly ActionableManagementError[] {
+  const warnings = provider.eventSourceWarnings;
+  if (warnings === undefined) return [];
+  const notices: ActionableManagementError[] = [];
+  if (warnings.rejectedEventCount > 0) {
+    notices.push({
+      summary: `${formatCount(warnings.rejectedEventCount, { one: "event", other: "events" })} rejected since this source connected`,
+      cause: "The connection is working. Rejected events are not delivered to alerts or other modules.",
+      nextStep: "Open diagnostics to see why each event was rejected.",
+      severity: "warning",
+      occurredAt: warnings.lastRejectedAt,
+      referenceId: warnings.lastRejectionReferenceId,
+      correction: {
+        label: "Open diagnostics",
+        route: warnings.lastRejectionReferenceId === null
+          ? "/manage/diagnostics"
+          : `/manage/diagnostics?reference=${encodeURIComponent(warnings.lastRejectionReferenceId)}`
+      }
+    });
+  }
+  if (warnings.missingEventTypes.length > 0) {
+    notices.push({
+      summary: `${provider.name} does not offer ${formatCount(warnings.missingEventTypes.length, { one: "event", other: "events" })} Stream Jams uses`,
+      cause: `Missing: ${warnings.missingEventTypes.join(", ")}. Alerts for these events will not play from this source.`,
+      nextStep: "Update the provider so it offers these events, then deactivate and activate this source.",
+      severity: "warning",
+      occurredAt: null,
+      referenceId: null,
+      correction: null
+    });
+  }
+  return notices;
 }
 
 function liveStatusTone(state: ProviderLiveStatus): StatusBadgeTone {

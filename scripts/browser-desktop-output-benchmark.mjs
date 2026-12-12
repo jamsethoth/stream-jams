@@ -115,9 +115,9 @@ replaceOnce('  console.log(JSON.stringify({ output, phases:', String.raw`
     manualLatencies.push(performance.now() - at);
     if (manual.consumers.length !== 4) throw new Error('Missing candidate consumer outcome');
     const subscribed = { ...mixedInput, id: 'candidate-mixed-' + i, occurredAt: new Date().toISOString() };
-    at = performance.now(); mixedStatuses.push((await runtime.composition.eventIngestionService.ingestNormalizedEvent(subscribed)).status);
+    at = performance.now(); mixedStatuses.push((await runtime.composition.eventIntakeService.ingestNormalizedEvent(subscribed)).status);
     subscribedLatencies.push(performance.now() - at);
-    mixedStatuses.push((await runtime.composition.eventIngestionService.ingestNormalizedEvent(subscribed)).status);
+    mixedStatuses.push((await runtime.composition.eventIntakeService.ingestNormalizedEvent(subscribed)).status);
   }
   const journalAfter = Number(db.prepare('SELECT COUNT(*) n FROM event_bus_journal').get().n);
   if (journalAfter - journalBefore !== 24) throw new Error('Mixed candidate sequence duplicated or lost admission');
