@@ -25,6 +25,7 @@ The maintainer chose (2026-10-11) edit and delete at the source level, a Replace
 ## Impact
 
 - `apps/server/src/http/routes/management-providers.ts`, `provider-management-service.ts`, `sqlite-provider-registration-repository.ts`, event-source runtime coordinator.
+  - Since `add-event-source-interface`, the coordinator (`apps/server/src/runtime/event-source-runtime-coordinator.ts`) is a loop over event sources that share one interface (bring in line with the active registration, disconnect, status). Edit, Replace and Delete reconnect a source through that loop; they add no per-kind branch.
 - Alert, Screen Effect, timer and Videos repositories and management services (suspension marker and reward check).
 - `apps/web/src/management/providers/ProviderPage.tsx`, Screen Effect, timer and Videos editors, `TwitchRewardPicker.tsx`; stories and Playwright coverage.
 - New migration for the suspension marker and Videos mapping broadcaster ID; backup/restore keeps both.

@@ -6,7 +6,8 @@
 - [x] 1.4 Remove the status from the shared intake module and from its tests; replace shared-status assertions with per-source ones
 - [x] 1.5 Confirm the Twitch EventSub status route keeps its response shape (existing route test)
 - [x] 1.6 Run lint, typecheck and the server test suite
-- [ ] 1.7 Rebuild, restart and check the provider screen and Diagnostics against the live service (needs a connected Twitch account and a rejected Streamer.bot event)
+- [x] 1.7 Rebuild, restart and check the provider screen and Diagnostics against the live service (needs a connected Twitch account and a rejected Streamer.bot event)
+  - Checked 2026-12-11 on the dev instance with `main` after stream-jams PR #224: a broken Streamer.bot Raid counted 1 rejected on Streamer.bot only, Twitch stayed healthy with 0; the Event sources detail and Diagnostics show the reference.
 
 ## 2. Pull request 2: event-source interface (no behaviour change)
 
@@ -19,7 +20,8 @@
 - [x] 2.7 Add one behaviour test for the interface that runs against both adapters with the existing fake sockets
 - [x] 2.8 Rename to glossary terms in one mechanical commit: the two runtime services to event-source modules, ingestion to intake; leave log diagnostic codes, user-visible messages, error names and the `ingestProvider` field unchanged
 - [x] 2.9 Run lint, typecheck, the full test suite, the build and the affected end-to-end specs
-- [ ] 2.10 Rebuild, restart the dev instance and verify both sources connect, deliver an event each and show correct status live
+- [x] 2.10 Rebuild, restart the dev instance and verify both sources connect, deliver an event each and show correct status live
+  - Checked 2026-12-11: both healthy; a Streamer.bot Raid and a Twitch follow each reached the event bus and Alerts admitted them.
 
 ## 3. Pull request 3: live status reflects only the connection
 
@@ -33,5 +35,5 @@
 
 ## 4. Close out
 
-- [ ] 4.1 Sync the `central-event-bus`, `streamerbot-live-ingestion`, `streamerbot-event-source` and `management-ui-ux` specs and archive this change
-- [ ] 4.2 Note in `add-event-source-maintenance` that the coordinator is now a loop over event sources
+- [x] 4.1 Sync the `central-event-bus`, `streamerbot-live-ingestion`, `streamerbot-event-source` and `management-ui-ux` specs and archive this change
+- [x] 4.2 Note in `add-event-source-maintenance` that the coordinator is now a loop over event sources
