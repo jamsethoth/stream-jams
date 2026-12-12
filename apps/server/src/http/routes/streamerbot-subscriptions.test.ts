@@ -3,10 +3,14 @@ import type {
   StreamerBotSubscriptionCatalog,
   StreamerBotSubscriptionUpdateInput
 } from "@stream-jams/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createStreamerBotSubscriptionRouteTestApp as createServerApp } from "./test-support/route-test-app.js";
 import { LocalManagementSessionService } from "../../modules/auth/management-session-service.js";
-import { StreamerBotSubscriptionInactiveError } from "../../modules/providers/provider-management-service.js";
+import {
+  StreamerBotSubscriptionCatalogInvalidError,
+  StreamerBotSubscriptionInactiveError
+} from "../../modules/providers/provider-management-service.js";
+import { StreamerBotProtocolError } from "../../modules/streamerbot/streamerbot-client.js";
 import { createLocalManagementRateLimitPreHandler, LocalManagementRateLimiter } from "../middleware/local-management-rate-limit.js";
 import { createTestManagementSecurity, managementTestHeaders } from "../test-support/management-security-fixture.js";
 
@@ -103,6 +107,41 @@ describe("Streamer.bot subscription routes", () => {
       }
     });
     expect(invalid.statusCode).toBe(400);
+  });
+
+  it.each([
+    ["an out-of-bounds catalog", new StreamerBotSubscriptionCatalogInvalidError()],
+    ["a malformed Streamer.bot response", new StreamerBotProtocolError("Streamer.bot events response was invalid")]
+  ])("maps %s to a bounded, logged 502 for list and save", async (_case, error) => {
+    const { app, headers } = await fixture({ error });
+    const warn = vi.spyOn(app.log, "warn");
+
+    const listed = await app.inject({
+      method: "GET",
+      url: "/providers/provider-streamerbot/streamerbot-subscriptions",
+      headers
+    });
+    const saved = await app.inject({
+      method: "PUT",
+      url: "/providers/provider-streamerbot/streamerbot-subscriptions",
+      headers: { ...headers, "content-type": "application/json" },
+      payload: { twitchBroadcasterId: null, externalSubscriptions: [{ sourceKey: "OBS", eventTypes: ["SceneChanged"] }] }
+    });
+
+    for (const response of [listed, saved]) {
+      expect(response.statusCode).toBe(502);
+      expect(response.json()).toEqual({
+        error: {
+          code: "STREAMERBOT_SUBSCRIPTION_CATALOG_INVALID",
+          message: "Streamer.bot subscription catalog is temporarily unavailable"
+        }
+      });
+    }
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ err: error, code: error.code }),
+      "Streamer.bot subscription catalog was unavailable"
+    );
   });
 });
 

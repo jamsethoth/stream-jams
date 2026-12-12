@@ -206,6 +206,55 @@ export const EventSourceRuntimeFailure: Story = {
   }
 };
 
+/** A malformed event was rejected; the connection stays Healthy and the source shows a warning, not an error. */
+export const EventSourceRejectedEvents: Story = {
+  args: {
+    managementApi: providerApi([
+      {
+        ...activeTwitch,
+        kind: "streamerbot",
+        name: "Studio Streamer.bot",
+        liveStatus: "healthy",
+        eventSourceWarnings: {
+          rejectedEventCount: 3,
+          lastRejectedAt: "2026-12-09T14:02:00.000Z",
+          lastRejectionReferenceId: "ref-rejected-story",
+          missingEventTypes: []
+        }
+      },
+      inactiveStreamerBot
+    ])
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await canvas.findByText("3 events rejected since this source connected");
+    await expect(canvas.getByRole("link", { name: "Open diagnostics" })).toHaveAttribute("href", "/manage/diagnostics?reference=ref-rejected-story");
+  }
+};
+
+/** An older Streamer.bot does not offer some events; the source still runs and lists what is missing. */
+export const EventSourceMissingEvents: Story = {
+  args: {
+    managementApi: providerApi([
+      {
+        ...activeTwitch,
+        kind: "streamerbot",
+        name: "Studio Streamer.bot",
+        liveStatus: "healthy",
+        eventSourceWarnings: {
+          rejectedEventCount: 0,
+          lastRejectedAt: null,
+          lastRejectionReferenceId: null,
+          missingEventTypes: ["GiftBomb", "HypeTrainStart"]
+        }
+      }
+    ])
+  },
+  play: async ({ canvasElement }) => {
+    await within(canvasElement).findByText("Studio Streamer.bot does not offer 2 events Stream Jams uses");
+  }
+};
+
 export const TwitchRuntimeFailureRecovery: Story = {
   args: {
     managementApi: providerApi(

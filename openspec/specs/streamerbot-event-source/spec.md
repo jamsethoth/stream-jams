@@ -147,7 +147,7 @@ The Streamer.bot runtime SHALL discover and subscribe to the exact available Twi
 
 #### Scenario: Required expanded event is unavailable
 - **WHEN** the active Streamer.bot instance omits one or more required expanded event names
-- **THEN** runtime status is degraded with a safe message naming the missing event names
+- **THEN** the runtime stays connected and ready, and the event source shows a warning with a safe message naming the missing event names
 - **AND** available supported events remain subscribed
 
 ### Requirement: Streamer.bot Expanded Event Diagnostics
@@ -158,3 +158,4 @@ The Streamer.bot runtime SHALL distinguish unsupported events from malformed sup
 - **THEN** external-event diagnostics record normalization failure and a reference ID
 - **AND** no canonical event is forwarded
 - **AND** subsequent valid events remain processable
+
