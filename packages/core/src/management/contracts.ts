@@ -114,7 +114,8 @@ const safeStreamerBotIdentitySchema = nonEmptyStringSchema.max(120).refine(
 
 const boundedStreamerBotSubscriptionSelectionSchema = streamerBotSubscriptionSelectionSchema.extend({
   sourceKey: safeStreamerBotIdentitySchema,
-  eventTypes: z.array(safeStreamerBotIdentitySchema).min(1).max(100)
+  // Streamer.bot 1.0.7 advertises 139 Twitch event types; selections are a subset of the advertised catalog.
+  eventTypes: z.array(safeStreamerBotIdentitySchema).min(1).max(500)
 }).strict();
 
 const configuredStreamerBotSubscriptionsSchema = z.array(
@@ -206,6 +207,14 @@ export const providerValidationResultSchema = z.object({
   error: actionableManagementErrorSchema.nullable()
 });
 
+/** Problems that do not stop an event source's connection, counted since Stream Jams last connected it. */
+export const eventSourceWarningsSchema = z.object({
+  rejectedEventCount: nonNegativeIntegerSchema,
+  lastRejectedAt: isoDateTimeSchema.nullable(),
+  lastRejectionReferenceId: nonEmptyStringSchema.nullable(),
+  missingEventTypes: z.array(nonEmptyStringSchema)
+});
+
 export const registeredProviderViewSchema = z.object({
   id: nonEmptyStringSchema,
   name: nonEmptyStringSchema,
@@ -215,6 +224,7 @@ export const registeredProviderViewSchema = z.object({
   connectionState: providerConnectionStateSchema,
   intakeState: providerIntakeStateSchema.nullable(),
   liveStatus: providerLiveStatusSchema.optional(),
+  eventSourceWarnings: eventSourceWarningsSchema.optional(),
   twitchAuthorization: twitchAuthorizationSchema.optional(),
   validatedAt: isoDateTimeSchema.nullable(),
   error: actionableManagementErrorSchema.nullable(),
@@ -1216,6 +1226,7 @@ export type StreamerBotSubscriptionCatalog = z.infer<typeof streamerBotSubscript
 export type ProviderValidationResult = z.infer<typeof providerValidationResultSchema>;
 export type RegisteredProviderView = z.infer<typeof registeredProviderViewSchema>;
 export type ProviderLiveStatus = z.infer<typeof providerLiveStatusSchema>;
+export type EventSourceWarnings = z.infer<typeof eventSourceWarningsSchema>;
 export type RegisteredProviderDetail = z.infer<typeof registeredProviderDetailSchema>;
 export type ProviderRegistrationAttempt = z.infer<typeof providerRegistrationAttemptSchema>;
 export type ProviderActivationImpact = z.infer<typeof providerActivationImpactSchema>;

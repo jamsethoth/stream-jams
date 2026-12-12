@@ -84,8 +84,8 @@ test("authors a Streamer.bot event alert that plays only allowlisted, moderated 
     await registered;
 
     const trigger = { kind: "streamerbot-event", occurredAt: new Date().toISOString(), providerId: "provider-streamerbot", sourceKey: "OBS", summary: "badword hello", userName: "Viewer" };
-    expect((await runtime.composition.eventIngestionService.ingestEffectTriggers("sb-other", [{ ...trigger, eventId: "sb-other", eventType: "StreamingStarted" }])).status).toBe("accepted");
-    expect((await runtime.composition.eventIngestionService.ingestEffectTriggers("sb-scene", [{ ...trigger, eventId: "sb-scene", eventType: "SceneChanged" }])).status).toBe("accepted");
+    expect((await runtime.composition.eventIntakeService.ingestEffectTriggers("sb-other", [{ ...trigger, eventId: "sb-other", eventType: "StreamingStarted" }])).status).toBe("accepted");
+    expect((await runtime.composition.eventIntakeService.ingestEffectTriggers("sb-scene", [{ ...trigger, eventId: "sb-scene", eventType: "SceneChanged" }])).status).toBe("accepted");
 
     await expect(overlay.getByText("Viewer: [moderated] hello []")).toBeVisible();
     const snapshot = runtime.composition.playbackCoordinator.getSnapshot();

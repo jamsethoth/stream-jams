@@ -17,7 +17,7 @@ import {
   type NormalizedStreamEvent
 } from "@stream-jams/core";
 import { busEventSchema } from "@stream-jams/core/event-bus";
-import type { EventSink, EventSinkDuplicate, EventSinkOutcome } from "./event-ingestion-service.js";
+import type { EventSink, EventSinkDuplicate, EventSinkOutcome } from "./event-intake-service.js";
 import type { EventBusJournalRepository, EventBusAppendResult } from "./sqlite-event-bus-journal-repository.js";
 
 /** A module that receives every bus event in journal order through its own persisted cursor. */

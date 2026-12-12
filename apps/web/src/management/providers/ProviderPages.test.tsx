@@ -528,6 +528,37 @@ describe("provider pages", () => {
     expect(screen.queryByText("Streamer.bot request timed out")).not.toBeInTheDocument();
   });
 
+  it("shows rejected and missing events as warnings beside a Healthy live status, never as an error", async () => {
+    const warned = {
+      ...inactiveStreamerBot,
+      active: true,
+      liveStatus: "healthy" as const,
+      error: null,
+      eventSourceWarnings: {
+        rejectedEventCount: 2,
+        lastRejectedAt: "2026-12-09T14:02:00.000Z",
+        lastRejectionReferenceId: "ref-rejected",
+        missingEventTypes: ["GiftBomb"]
+      }
+    };
+    const api = providerApi({
+      listRegisteredProviders: vi.fn(async () => [{ ...activeTwitch, liveStatus: "healthy" as const }, warned]),
+      getProvider: vi.fn(async (providerId) => detail(providerId === warned.id ? warned : { ...activeTwitch, liveStatus: "healthy" as const }))
+    });
+
+    render(<EventSourcesPage managementApi={api} />);
+    const row = await screen.findByRole("row", { name: /Local Streamer\.bot/ });
+    expect(within(row).getByText("Healthy")).toBeInTheDocument();
+    expect(within(row).getByText("Warning")).toBeInTheDocument();
+    expect(within(screen.getByRole("row", { name: /Main Twitch/ })).queryByText("Warning")).not.toBeInTheDocument();
+
+    fireEvent.click(row);
+    expect(await screen.findByText("2 events rejected since this source connected")).toBeInTheDocument();
+    expect(screen.getByText("Local Streamer.bot does not offer 1 event Stream Jams uses")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open diagnostics" })).toHaveAttribute("href", "/manage/diagnostics?reference=ref-rejected");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("keeps the last event-source state visible when a background refresh fails", async () => {
     vi.useFakeTimers();
     const listRegisteredProviders = vi
