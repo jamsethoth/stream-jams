@@ -559,6 +559,27 @@ describe("createHttpManagementApi", () => {
       .resolves.toMatchObject({ forwardTwitchEvents: false });
   });
 
+  it("loads Streamer.bot catalogs up to 500 event types per source and rejects larger ones", async () => {
+    const catalog = (count: number) => ({
+      providerId: "provider-streamerbot",
+      forwardTwitchEvents: true,
+      available: true,
+      sources: [{ sourceKey: "Twitch", eventTypes: Array.from({ length: count }, (_, index) => `Event${index}`) }],
+      selected: [],
+      unavailableSelections: [],
+      twitchBroadcasterId: null
+    });
+    const counts = [139, 500, 501];
+    const fetcher = vi.fn(async (input: RequestInfo | URL) => String(input) === "/auth/management/sessions"
+      ? jsonResponse(managementSession())
+      : jsonResponse(catalog(counts.shift() ?? 0)));
+    const api = createHttpManagementApi({ fetch: fetcher });
+
+    await expect(api.getStreamerBotSubscriptions("provider-streamerbot")).resolves.toEqual(catalog(139));
+    await expect(api.getStreamerBotSubscriptions("provider-streamerbot")).resolves.toEqual(catalog(500));
+    await expect(api.getStreamerBotSubscriptions("provider-streamerbot")).rejects.toThrow();
+  });
+
   it("loads Twitch status and runtime-validates Device Code start and poll responses", async () => {
     const status = {
       connected: true as const,

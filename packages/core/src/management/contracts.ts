@@ -114,7 +114,8 @@ const safeStreamerBotIdentitySchema = nonEmptyStringSchema.max(120).refine(
 
 const boundedStreamerBotSubscriptionSelectionSchema = streamerBotSubscriptionSelectionSchema.extend({
   sourceKey: safeStreamerBotIdentitySchema,
-  eventTypes: z.array(safeStreamerBotIdentitySchema).min(1).max(100)
+  // Streamer.bot 1.0.7 advertises 139 Twitch event types; selections are a subset of the advertised catalog.
+  eventTypes: z.array(safeStreamerBotIdentitySchema).min(1).max(500)
 }).strict();
 
 const configuredStreamerBotSubscriptionsSchema = z.array(

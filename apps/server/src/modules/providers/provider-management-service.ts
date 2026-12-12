@@ -144,6 +144,15 @@ export class StreamerBotSubscriptionSelectionUnavailableError extends Error {
   }
 }
 
+export class StreamerBotSubscriptionCatalogInvalidError extends Error {
+  readonly code = "STREAMERBOT_SUBSCRIPTION_CATALOG_INVALID";
+
+  constructor(options?: ErrorOptions) {
+    super("Streamer.bot advertised a subscription catalog outside the supported bounds", options);
+    this.name = "StreamerBotSubscriptionCatalogInvalidError";
+  }
+}
+
 export class StreamerBotBroadcasterUnverifiedError extends Error {
   readonly code = "STREAMERBOT_BROADCASTER_UNVERIFIED";
 
@@ -576,6 +585,12 @@ export class ProviderManagementService {
     if (unavailable.length > 0) {
       throw new StreamerBotSubscriptionSelectionUnavailableError(unavailable);
     }
+    // Built before any mutation so an out-of-bounds catalog fails without changing live or saved subscriptions.
+    const response = toStreamerBotSubscriptionCatalog(providerId, {
+      ...configuration,
+      twitchBroadcasterId: parsed.twitchBroadcasterId,
+      externalSubscriptions: parsed.externalSubscriptions
+    }, catalog);
 
     const runtimeMutation = await this.#streamerBotSubscriptions.replaceExternalSubscriptions(
       providerId,
@@ -611,11 +626,7 @@ export class ProviderManagementService {
       throw error;
     }
 
-    return toStreamerBotSubscriptionCatalog(providerId, {
-      ...configuration,
-      twitchBroadcasterId: parsed.twitchBroadcasterId,
-      externalSubscriptions: parsed.externalSubscriptions
-    }, catalog);
+    return response;
   }
 
   /**
@@ -653,7 +664,15 @@ export class ProviderManagementService {
     const catalog = await subscriptions.getCatalog(providerId).catch(
     // error-provenance: allow expected -- a reconnect still in progress or failed leaves the catalog unavailable, not the save
     () => null);
-    return toStreamerBotSubscriptionCatalog(providerId, configuration, catalog);
+    try {
+      return toStreamerBotSubscriptionCatalog(providerId, configuration, catalog);
+    } catch (error) {
+      // The forwarding change is already saved; an out-of-bounds catalog reports as unavailable, not as a failed save.
+      if (error instanceof StreamerBotSubscriptionCatalogInvalidError) {
+        return toStreamerBotSubscriptionCatalog(providerId, configuration, null);
+      }
+      throw error;
+    }
   }
 
   async getTtsSafety(providerId: string): Promise<TtsProviderSafetySettings> {
@@ -812,7 +831,7 @@ function toStreamerBotSubscriptionCatalog(
     : Object.entries(catalog)
         .sort(([left], [right]) => left.localeCompare(right))
         .map(([sourceKey, eventTypes]) => ({ sourceKey, eventTypes: [...eventTypes].sort() }));
-  return streamerBotSubscriptionCatalogSchema.parse({
+  const parsed = streamerBotSubscriptionCatalogSchema.safeParse({
     providerId,
     forwardTwitchEvents: configuration.forwardTwitchEvents,
     available: catalog !== null,
@@ -823,6 +842,8 @@ function toStreamerBotSubscriptionCatalog(
       : unavailableSelections(configuration.externalSubscriptions, catalog),
     twitchBroadcasterId: configuration.twitchBroadcasterId
   });
+  if (!parsed.success) throw new StreamerBotSubscriptionCatalogInvalidError({ cause: parsed.error });
+  return parsed.data;
 }
 
 function unavailableSelections(
