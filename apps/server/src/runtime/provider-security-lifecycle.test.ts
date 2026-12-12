@@ -52,10 +52,10 @@ it("authenticates real sockets, persists restart state, and fails closed when th
   const beforeMissingSecret = peer.connections.length;
   await runtime.start();
   expect(peer.connections).toHaveLength(beforeMissingSecret);
-  expect(runtime.runtime.composition.streamerBotRuntimeService.getStatus()).toMatchObject({ state: "error", message: "Streamer.bot password is unavailable" });
+  expect(runtime.runtime.composition.streamerBotEventSource.getStatus()).toMatchObject({ state: "error", message: "Streamer.bot password is unavailable" });
   runtime.secretStore.values.set(secrets[0]![0], secrets[0]![1]);
   await runtime.runtime.composition.syncEventSourceRuntime();
-  expect(runtime.runtime.composition.streamerBotRuntimeService.getStatus().connectionState).toBe("connected");
+  expect(runtime.runtime.composition.streamerBotEventSource.getStatus().connectionState).toBe("connected");
   const replacement = await register(runtime, peer.port, "synthetic-lifecycle-password");
   expect((await runtime.request(`/management/providers/${replacement}/activate`, "POST", { confirmWarnings: true })).status).toBe(200);
   expect(runtime.secretStore.values.size).toBe(2);
@@ -87,7 +87,7 @@ it("never dials unsafe legacy rows or missing-consent rows and exposes only safe
     await runtime.stop();
     await runtime.start();
     expect(peer.connections).toHaveLength(connectionCount);
-    expect(runtime.runtime.composition.streamerBotRuntimeService.getStatus().state).toBe("error");
+    expect(runtime.runtime.composition.streamerBotEventSource.getStatus().state).toBe("error");
     for (const path of ["/management/providers?capability=event-source", `/management/providers/${id}`, "/management/diagnostics/workspace"]) {
       const response = await runtime.request(path);
       expect(response.status).toBe(200);
@@ -105,7 +105,7 @@ it("never dials unsafe legacy rows or missing-consent rows and exposes only safe
   const activated = await runtime.request(`/management/providers/${replacement}/activate`, "POST", { confirmWarnings: true });
   expect(activated.status).toBe(200);
   expect(peer.connections.length).toBeGreaterThan(connections);
-  expect(runtime.runtime.composition.streamerBotRuntimeService.getStatus().connectionState).toBe("connected");
+  expect(runtime.runtime.composition.streamerBotEventSource.getStatus().connectionState).toBe("connected");
   await runtime.stop();
   expect(await runtime.readLogs()).not.toContain("credential-sentinel");
 }, 30_000);
@@ -166,5 +166,5 @@ it("exports portable consent without secrets, restores into a second runtime, an
   // Music creates only a local stable pairing identity; provider credentials remain excluded.
   expect([...target.secretStore.values.keys()]).toEqual(["music:pear-desktop:client-id"]);
   expect([...target.secretStore.values.values()]).not.toContain("backup-password-sentinel");
-  expect(target.runtime.composition.streamerBotRuntimeService.getStatus().state).toBe("error");
+  expect(target.runtime.composition.streamerBotEventSource.getStatus().state).toBe("error");
 }, 30_000);

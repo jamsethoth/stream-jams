@@ -122,9 +122,9 @@ test("production Twitch source creation uses authoritative totals and read-only 
     await fixture.connect(); expect(fixture.requests).toBe(0); await page.reload();
     expect((await fixture.request("/management/providers", "POST", { name: "Synthetic Twitch", kind: "twitch", configuration: {} })).status).toBe(201);
     await fixture.stop(); await fixture.start(); await page.reload();
-    expect(fixture.runtime.composition.twitchEventSubRuntimeService.getStatus().subscriptionTypes).toContain("channel.follow");
+    expect(fixture.runtime.composition.twitchEventSource.getStatus().subscriptionTypes).toContain("channel.follow");
     await fixture.notifyFollow();
-    await expect.poll(() => fixture.runtime.composition.twitchEventSubRuntimeService.getStatus().acceptedCount).toBe(1);
+    await expect.poll(() => fixture.runtime.composition.twitchEventSource.getStatus().acceptedCount).toBe(1);
     await expect(sources.getByText(/Follower total:/u)).toContainText("Not configured");
     await expect(sources.getByText(/Creator Goals:/u)).toContainText("channel:read:goals");
     await expect(sources.getByText(/Creator Goals:/u)).toContainText("Existing alert intake remains available");

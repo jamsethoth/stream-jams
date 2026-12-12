@@ -1,8 +1,8 @@
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
-import type { TwitchEventSubRuntimeService } from "../../modules/twitch/twitch-eventsub-runtime-service.js";
+import type { TwitchEventSource } from "../../modules/twitch/twitch-event-source.js";
 
 export interface TwitchEventSubRouteDependencies {
-  readonly twitchEventSubStatusService: Pick<TwitchEventSubRuntimeService, "getStatus">;
+  readonly twitchEventSubStatusService: Pick<TwitchEventSource, "getStatus">;
   readonly managementAuthPreHandler: preHandlerHookHandler;
   readonly managementRateLimitPreHandler: preHandlerHookHandler;
 }

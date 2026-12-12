@@ -2,9 +2,7 @@
 
 ## Purpose
 Define active Streamer.bot runtime ownership, configured subscriptions, normalization, and shared event delivery.
-
 ## Requirements
-
 ### Requirement: Active Streamer.bot Runtime Lifecycle
 
 The system SHALL maintain a persistent Streamer.bot WebSocket connection only while a Streamer.bot registration is the active event-source provider.
@@ -41,7 +39,7 @@ The runtime SHALL discover Streamer.bot event categories and subscribe only to t
 
 - **WHEN** the discovered Twitch category omits one or more supported event names
 - **THEN** the runtime subscribes to the available supported names
-- **AND** runtime status is degraded with a safe message naming the missing event types
+- **AND** the runtime stays connected and ready, and the event source shows a warning with a safe message naming the missing event types
 
 #### Scenario: Reconnect restores subscriptions
 
@@ -141,7 +139,7 @@ The system SHALL synchronize each event-source runtime from its own persisted ac
 
 ### Requirement: Streamer.bot Runtime Diagnostics
 
-The diagnostics workspace SHALL expose Streamer.bot live runtime state separately from last validation state.
+The diagnostics workspace SHALL expose Streamer.bot live runtime state separately from last validation state. A rejected event SHALL NOT change the runtime state; rejected events are recorded in Diagnostics with a reference ID.
 
 #### Scenario: Streamer.bot runtime is healthy
 
@@ -150,9 +148,23 @@ The diagnostics workspace SHALL expose Streamer.bot live runtime state separatel
 
 #### Scenario: Streamer.bot runtime fails
 
-- **WHEN** connection, authentication, secret retrieval, discovery, subscription, or normalization fails
+- **WHEN** connection, authentication, secret retrieval, discovery or subscription fails
 - **THEN** diagnostics reports a degraded state
 - **AND** it provides a safe human-readable message without password, authentication hash, secret reference, or raw provider payload
+
+#### Scenario: A Streamer.bot event fails normalization
+
+- **WHEN** the connected Streamer.bot client delivers an event that cannot be normalized
+- **THEN** diagnostics keeps reporting the Streamer.bot runtime as ready
+- **AND** the rejection is recorded in Diagnostics with a safe message and reference ID and without the raw provider payload
+- **AND** it counts toward the source's rejected-event warning
+
+#### Scenario: A Streamer.bot event arrives with an invalid envelope
+
+- **WHEN** the connected Streamer.bot client receives an event-shaped message whose envelope is invalid, such as one without a data object
+- **THEN** the connection and live status stay as they were
+- **AND** the rejection is recorded in Diagnostics with a safe message, the source and type when present, and a reference ID, without the raw message
+- **AND** it counts toward the source's rejected-event warning
 
 ### Requirement: Streamer.bot Twitch Forwarding Is Optional
 Streamer.bot registrations SHALL have a `forwardTwitchEvents` setting, enabled by default. When disabled, the runtime SHALL NOT subscribe to or publish Streamer.bot Twitch event types and SHALL keep configured external subscriptions.
@@ -161,3 +173,4 @@ Streamer.bot registrations SHALL have a `forwardTwitchEvents` setting, enabled b
 - **WHEN** `forwardTwitchEvents` is disabled and a Twitch follow occurs
 - **THEN** only direct Twitch publishes it
 - **AND** configured Streamer.bot custom events still publish
+

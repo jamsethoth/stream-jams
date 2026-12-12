@@ -210,7 +210,7 @@ function createHarness(options: HarnessOptions = {}) {
             };
       }
     },
-    twitchEventSubRuntimeService: {
+    twitchEventSource: {
       getStatus() {
         const state = options.twitchEventSubState ?? "idle";
         return {

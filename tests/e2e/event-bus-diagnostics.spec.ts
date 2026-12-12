@@ -23,8 +23,8 @@ test("shows bus intake and module outcomes in Diagnostics and saves the replay a
     runtime = await startLocalRuntime({ homeDirectory: root, webBuildDirectory: resolve("apps/web/dist"), configStore: new FileConfigStore({ configFilePath: join(root, "config.json"), defaultConfig: config }), environment: {}, secretStore: new InMemorySecretStore() });
     const url = runtime.url;
     const trigger = { kind: "streamerbot-event", occurredAt: new Date().toISOString(), providerId: "provider-streamerbot", sourceKey: "OBS", eventType: "SceneChanged", summary: "Scene", userName: "Viewer" };
-    expect((await runtime.composition.eventIngestionService.ingestEffectTriggers("sb-scene", [{ ...trigger, eventId: "sb-scene" }])).status).toBe("accepted");
-    expect((await runtime.composition.eventIngestionService.ingestEffectTriggers("sb-scene", [{ ...trigger, eventId: "sb-scene" }])).status).toBe("duplicate");
+    expect((await runtime.composition.eventIntakeService.ingestEffectTriggers("sb-scene", [{ ...trigger, eventId: "sb-scene" }])).status).toBe("accepted");
+    expect((await runtime.composition.eventIntakeService.ingestEffectTriggers("sb-scene", [{ ...trigger, eventId: "sb-scene" }])).status).toBe("duplicate");
 
     // Fixture the additive manual journal contract without switching public dispatch handlers in S02.
     const journal = new SqliteEventBusJournalRepository(runtime.composition.database.connection);

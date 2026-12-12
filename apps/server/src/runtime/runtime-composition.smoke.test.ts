@@ -44,6 +44,7 @@ import { SqliteAssetRepository } from "../modules/assets/sqlite-asset-repository
 import { SqliteEffectRepository } from "../modules/screen-effects/sqlite-effect-repository.js";
 import { SqliteEventBusJournalRepository } from "../modules/events/sqlite-event-bus-journal-repository.js";
 import { createRuntimeAppComposition, type RuntimeAppComposition } from "./runtime-composition.js";
+import { ingestTwitchEventSubNotification } from "../modules/twitch/twitch-event-source.js";
 
 const temporaryDirectories: string[] = [];
 const runtimeCompositions: RuntimeAppComposition[] = [];
@@ -794,14 +795,14 @@ describe("runtime app composition smoke", () => {
     });
     runtimeCompositions.push(composition);
 
-    await composition.eventIngestionService.ingestTwitchEventSubNotification({
+    const status = await ingestTwitchEventSubNotification(composition.eventIntakeService, {
       metadata: {
         message_id: "malformed-message",
         subscription_type: "channel.subscribe"
       },
       secret: "must-not-be-logged"
     });
-    const status = composition.eventIngestionService.getStatus();
+    if (status.status !== "rejected") throw new Error("Expected the malformed notification to be rejected");
     const logFiles = await readdir(join(testRoot, "data", "logs"));
     const log = await readFile(join(testRoot, "data", "logs", logFiles[0] ?? "missing"), "utf8");
     const entry = JSON.parse(log.trim()) as {
@@ -873,7 +874,7 @@ describe("runtime app composition smoke", () => {
     });
     expect(activation.statusCode, activation.body).toBe(200);
     await waitFor(() => streamerBotSockets.length === 2);
-    await waitFor(() => composition.streamerBotRuntimeService.getStatus().state === "connected");
+    await waitFor(() => composition.streamerBotEventSource.getStatus().state === "connected");
     const sets = await composition.app.inject({ method: "GET", url: "/management/alert-sets", headers: authHeaders });
     const setId = (sets.json() as readonly { readonly id: string }[])[0]!.id;
     const streamOnlineAlert = await composition.app.inject({
@@ -916,7 +917,7 @@ describe("runtime app composition smoke", () => {
         startedAt: "2026-07-18T01:59:00.000Z"
       }
     });
-    await expect(composition.eventIngestionService.ingestTwitchEventSubNotification({
+    await expect(ingestTwitchEventSubNotification(composition.eventIntakeService, {
       metadata: {
         message_id: "twitch-stream-online",
         message_type: "notification",
@@ -941,28 +942,39 @@ describe("runtime app composition smoke", () => {
       event: { source: "Twitch", type: "GiftBomb" },
       data: { user: { id: "gifter-1", name: "Gifter" }, accessToken: "must-not-be-logged" }
     });
-    const malformedStatus = composition.streamerBotRuntimeService.getStatus();
+    const malformedStatus = composition.streamerBotEventSource.getStatus();
+    const malformedReference = composition.streamerBotEventSource.getWarnings().lastRejectionReferenceId;
     const logFiles = await readdir(join(testRoot, "data", "logs"));
     const entries = (await readFile(join(testRoot, "data", "logs", logFiles[0] ?? "missing"), "utf8"))
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line) as { readonly correlationId: string; readonly details?: Record<string, unknown> });
 
-    expect(malformedStatus).toMatchObject({
-      state: "degraded",
-      referenceId: expect.any(String)
+    // A rejected event is a warning on Streamer.bot alone; its connection stays healthy.
+    expect(malformedStatus).toMatchObject({ state: "connected", referenceId: null });
+    expect(malformedReference).toEqual(expect.any(String));
+    expect(composition.streamerBotEventSource.getWarnings().rejectedEventCount).toBe(1);
+    expect(composition.twitchEventSource.getStatus()).toMatchObject({ rejectedCount: 0, message: null, referenceId: null });
+    expect(composition.twitchEventSource.getWarnings().rejectedEventCount).toBe(0);
+    const providerView = await composition.app.inject({ method: "GET", url: `/management/providers/${providerId}`, headers: authHeaders });
+    expect(providerView.json()).toMatchObject({
+      provider: {
+        liveStatus: "healthy",
+        error: null,
+        eventSourceWarnings: { rejectedEventCount: 1, lastRejectionReferenceId: malformedReference, missingEventTypes: [] }
+      }
     });
     expect(entries).toEqual(expect.arrayContaining([expect.objectContaining({
-      correlationId: malformedStatus.referenceId,
+      correlationId: malformedReference,
       details: {
-        referenceId: malformedStatus.referenceId,
+        referenceId: malformedReference,
         upstreamSource: "Twitch",
         upstreamType: "GiftBomb"
       }
     })]));
     expect(JSON.stringify(entries)).not.toContain("must-not-be-logged");
 
-    const acceptedBefore = composition.eventIngestionService.getStatus().acceptedCount;
+    const acceptedBefore = journaledEventCount(composition);
     await streamerBotSockets[1]!.emitEvent({
       timeStamp: "2026-07-18T02:01:00.000Z",
       event: { source: "Twitch", type: "GiftBomb" },
@@ -975,7 +987,7 @@ describe("runtime app composition smoke", () => {
         createdAt: "2026-07-18T02:01:00.000Z"
       }
     });
-    await expect(composition.eventIngestionService.ingestTwitchEventSubNotification({
+    await expect(ingestTwitchEventSubNotification(composition.eventIntakeService, {
       metadata: {
         message_id: "twitch-community-gift",
         message_type: "notification",
@@ -1001,7 +1013,7 @@ describe("runtime app composition smoke", () => {
       }
     })).resolves.toEqual({ status: "duplicate", messageId: "twitch-community-gift" });
 
-    await waitFor(() => composition.eventIngestionService.getStatus().acceptedCount === acceptedBefore + 1);
+    await waitFor(() => journaledEventCount(composition) === acceptedBefore + 1);
     const diagnostics = await composition.app.inject({
       method: "GET",
       url: "/diagnostics?limit=20",
@@ -1067,8 +1079,8 @@ describe("runtime app composition smoke", () => {
 
     await composition.syncEventSourceRuntime();
 
-    expect(composition.twitchEventSubRuntimeService.getStatus().state).toBe("idle");
-    expect(composition.streamerBotRuntimeService.getStatus()).toMatchObject({
+    expect(composition.twitchEventSource.getStatus().state).toBe("idle");
+    expect(composition.streamerBotEventSource.getStatus()).toMatchObject({
       state: "idle",
       activeProviderId: null,
       subscribedEventTypes: []
@@ -1120,7 +1132,7 @@ describe("runtime app composition smoke", () => {
       method: "POST", url: `/management/providers/${providerId}/activate`, headers: authHeaders, payload: { confirmWarnings: false }
     })).statusCode).toBe(200);
     await waitFor(() => streamerBotSockets.length === 2);
-    await waitFor(() => composition.streamerBotRuntimeService.getStatus().state === "connected");
+    await waitFor(() => composition.streamerBotEventSource.getStatus().state === "connected");
 
     const outputs = await composition.app.inject({ method: "GET", url: "/management/overlay-outputs", headers: authHeaders });
     const outputModules = (outputs.json() as readonly { readonly moduleId: string | null; readonly purpose: string }[]).map(output => output.moduleId);
@@ -1327,8 +1339,8 @@ describe("runtime app composition smoke", () => {
     expect(activation.statusCode).toBe(200);
     expect(activation.json()).toMatchObject({ replacedProviderId: null });
     await waitFor(() => streamerBotSockets.length === 2);
-    await waitFor(() => composition.streamerBotRuntimeService.getStatus().state === "connected");
-    expect(composition.twitchEventSubRuntimeService.getStatus().state).toBe("connected");
+    await waitFor(() => composition.streamerBotEventSource.getStatus().state === "connected");
+    expect(composition.twitchEventSource.getStatus().state).toBe("connected");
     expect(twitchSockets).toHaveLength(2);
     const eventSources = await composition.app.inject({
       method: "GET",
@@ -1349,7 +1361,15 @@ describe("runtime app composition smoke", () => {
         createdAt: "2026-07-17T12:04:00.000Z"
       }
     });
-    await waitFor(() => composition.eventIngestionService.getStatus().acceptedCount === 1);
+    await waitFor(() => journaledEventCount(composition) === 1);
+    // An event accepted from Streamer.bot is not counted against the connected Twitch event source.
+    expect(composition.twitchEventSource.getStatus()).toMatchObject({
+      state: "connected",
+      acceptedCount: 0,
+      duplicateCount: 0,
+      rejectedCount: 0,
+      message: null
+    });
 
     const twitchDeactivation = await composition.app.inject({
       method: "POST",
@@ -1357,8 +1377,8 @@ describe("runtime app composition smoke", () => {
       headers: authHeaders
     });
     expect(twitchDeactivation.statusCode, twitchDeactivation.body).toBe(200);
-    await waitFor(() => composition.twitchEventSubRuntimeService.getStatus().state === "idle");
-    expect(composition.streamerBotRuntimeService.getStatus().state).toBe("connected");
+    await waitFor(() => composition.twitchEventSource.getStatus().state === "idle");
+    expect(composition.streamerBotEventSource.getStatus().state).toBe("connected");
     const inactiveTwitchAuth = await composition.app.inject({
       method: "GET",
       url: "/twitch/auth/status",
@@ -1380,8 +1400,8 @@ describe("runtime app composition smoke", () => {
     expect(twitchReactivation.statusCode, twitchReactivation.body).toBe(200);
     await waitFor(() => twitchSockets.length === 3);
     twitchSockets[2]?.emitWelcome();
-    await waitFor(() => composition.twitchEventSubRuntimeService.getStatus().state === "connected");
-    expect(composition.streamerBotRuntimeService.getStatus().state).toBe("connected");
+    await waitFor(() => composition.twitchEventSource.getStatus().state === "connected");
+    expect(composition.streamerBotEventSource.getStatus().state).toBe("connected");
     expect(twitchApiClient.deviceStartRequests).toHaveLength(1);
     expect(twitchApiClient.devicePollRequests).toHaveLength(1);
     expect(twitchApiClient.refreshRequests).toHaveLength(1);
@@ -1738,9 +1758,7 @@ describe("runtime app composition smoke", () => {
       secondClientMessages.some((message) => isGatewayMessage(message, "overlay.connected"))
     );
 
-    const ingestion = await (composition as RuntimeAppComposition & {
-      readonly eventIngestionService: { ingestTwitchEventSubNotification(message: unknown): Promise<{ readonly status: string }> };
-    }).eventIngestionService.ingestTwitchEventSubNotification(followNotification("live-editor-follow"));
+    const ingestion = await ingestTwitchEventSubNotification(composition.eventIntakeService, followNotification("live-editor-follow"));
     await waitFor(() =>
       firstClientMessages.filter((message) => isGatewayMessage(message, "overlay.playback.prepare")).length === 2 &&
       secondClientMessages.filter((message) => isGatewayMessage(message, "overlay.playback.prepare")).length === 2
@@ -1899,7 +1917,7 @@ describe("runtime app composition smoke", () => {
     });
     expect(save.statusCode, save.body).toBe(200);
 
-    const ingestion = await composition.eventIngestionService.ingestTwitchEventSubNotification(
+    const ingestion = await ingestTwitchEventSubNotification(composition.eventIntakeService, 
       followNotification("speakerbot-two-profiles")
     );
     expect(ingestion.status).toBe("accepted");
@@ -2194,7 +2212,18 @@ describe("runtime app composition smoke", () => {
     expect(firstEventSubApiClient.requests[0]?.clientId).toBe("test-client");
 
     firstSockets[0]?.emitNotification(followNotification("active-provider-event"));
-    await waitFor(() => firstComposition.eventIngestionService.getStatus().acceptedCount === 1);
+    await waitFor(() => firstComposition.twitchEventSource.getStatus().acceptedCount === 1);
+
+    // Intake of an event Twitch did not deliver must not change the Twitch event source's status or counts.
+    await expect(firstComposition.eventIntakeService.ingestNormalizedEvent({ ingestProvider: "streamerbot" }))
+      .resolves.toMatchObject({ status: "rejected" });
+    expect(firstComposition.twitchEventSource.getStatus()).toMatchObject({
+      state: "connected",
+      acceptedCount: 1,
+      rejectedCount: 0,
+      message: null,
+      referenceId: null
+    });
 
     const providerId = (registration.json() as { readonly provider: { readonly provider: { readonly id: string } } }).provider.provider.id;
     const deactivation = await firstApp.inject({
@@ -2204,9 +2233,10 @@ describe("runtime app composition smoke", () => {
     });
     expect(deactivation.statusCode).toBe(200);
 
+    // Deactivating starts the counts again, so any count here would be the ignored notification.
     firstSockets[0]?.emitNotification(followNotification("inactive-provider-event"));
     await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(firstComposition.eventIngestionService.getStatus().acceptedCount).toBe(1);
+    expect(firstComposition.twitchEventSource.getStatus().acceptedCount).toBe(0);
 
     await firstComposition.close();
     runtimeCompositions.splice(runtimeCompositions.indexOf(firstComposition), 1);
@@ -2230,7 +2260,7 @@ describe("runtime app composition smoke", () => {
     });
     runtimeCompositions.push(secondComposition);
 
-    await secondComposition.twitchEventSubRuntimeService.connectStoredAccount();
+    await secondComposition.twitchEventSource.connectStoredAccount();
     sockets[0]?.emitWelcome();
     await waitFor(() => eventSubApiClient.requests.length > 0);
 
@@ -2668,6 +2698,11 @@ async function waitUntil(condition: () => boolean): Promise<void> {
     if (Date.now() > deadline) throw new Error("Timed out waiting for condition");
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
+}
+
+/** Events accepted by intake so far: an accepted event is journaled before intake reports it. */
+function journaledEventCount(composition: { readonly database: { readonly connection: DatabaseSync } }): number {
+  return Number(composition.database.connection.prepare("SELECT COUNT(*) AS count FROM event_bus_journal").get()?.count);
 }
 
 async function waitFor(condition: () => boolean | Promise<boolean>): Promise<void> {

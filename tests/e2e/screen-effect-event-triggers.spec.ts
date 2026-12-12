@@ -67,8 +67,8 @@ test("authors a stream event trigger that plays the effect only for matching eve
       const snapshot = runtime!.composition.effectPlaybackCoordinator.getSnapshot();
       return [...(snapshot.current === null ? [] : [snapshot.current]), ...snapshot.queued, ...snapshot.recent].map(occurrence => occurrence.trigger);
     };
-    await runtime.composition.eventIngestionService.ingestNormalizedEvent({ ...raid, id: "small-raid" });
-    await runtime.composition.eventIngestionService.ingestNormalizedEvent({ ...raid, id: "big-raid", amount: 25 });
+    await runtime.composition.eventIntakeService.ingestNormalizedEvent({ ...raid, id: "small-raid" });
+    await runtime.composition.eventIntakeService.ingestNormalizedEvent({ ...raid, id: "big-raid", amount: 25 });
     await expect.poll(occurrences).toEqual([expect.objectContaining({ kind: "canonical-event", eventId: "big-raid", eventType: "raid", summary: "Raid from Raider" })]);
   } finally {
     await runtime?.close();

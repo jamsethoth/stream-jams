@@ -9,7 +9,12 @@ import { promisify } from 'node:util';
 import process from 'node:process';
 /* global fetch */
 
-export async function provisionVendor(entry, root, { download = fetch, extract = async (archive, destination) => promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Expand-Archive -LiteralPath $env:STREAM_JAMS_VENDOR_ARCHIVE -DestinationPath $env:STREAM_JAMS_VENDOR_DESTINATION'], { windowsHide: true, env: { ...process.env, STREAM_JAMS_VENDOR_ARCHIVE: archive, STREAM_JAMS_VENDOR_DESTINATION: destination } }) } = {}) {
+// Windows PowerShell must not inherit PowerShell 7's PSModulePath: it would load the PowerShell 7 Archive module, which extracts nothing and still exits 0.
+export async function extractArchive(archive, destination) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toLowerCase() !== 'psmodulepath'));
+  await promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath $env:STREAM_JAMS_VENDOR_ARCHIVE -DestinationPath $env:STREAM_JAMS_VENDOR_DESTINATION"], { windowsHide: true, env: { ...env, STREAM_JAMS_VENDOR_ARCHIVE: archive, STREAM_JAMS_VENDOR_DESTINATION: destination } });
+}
+export async function provisionVendor(entry, root, { download = fetch, extract = extractArchive } = {}) {
   if (!/^[a-f0-9]{64}$/.test(entry.sha256) || new URL(entry.url).protocol !== 'https:') throw new Error('Vendor manifest requires HTTPS and a SHA256 digest');
   await mkdir(root, { recursive: true });
   const response = await download(entry.url);

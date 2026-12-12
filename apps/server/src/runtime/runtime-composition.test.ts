@@ -36,6 +36,7 @@ import { SqliteAssetRepository } from "../modules/assets/sqlite-asset-repository
 import { SqliteAssetRetirementRepository } from "../modules/assets/sqlite-asset-retirement-repository.js";
 import { SqliteTwitchAccountRepository } from "../modules/twitch/sqlite-twitch-account-repository.js";
 import { createTwitchTokenSecretRef, defaultTwitchOAuthScopes, defaultTwitchClientId } from "../modules/twitch/twitch-oauth-service.js";
+import { ingestTwitchEventSubNotification } from "../modules/twitch/twitch-event-source.js";
 
 it("reconciles Creator Goals through the real central bus and resnapshots persisted bindings on restart", async () => {
   const root = await mkdtemp(join(tmpdir(), "stream-jams-goal-runtime-"));
@@ -62,25 +63,25 @@ it("reconciles Creator Goals through the real central bus and resnapshots persis
     let headers = managementAuthHeaders(await composition.app.inject({ method: "POST", url: "/auth/management/sessions" }));
     const created = await composition.app.inject({ method: "POST", url: "/data-overlays/sources/twitch/goals", headers, payload: { name: "Creator goal", binding: { mode: "active-type", type: "follower" } } });
     expect(created.statusCode, created.body).toBe(201); expect(getCreatorGoals).not.toHaveBeenCalled();
-    await composition.twitchEventSubRuntimeService.connectStoredAccount(); await sockets[0]!.emitMessage(welcome());
+    await composition.twitchEventSource.connectStoredAccount(); await sockets[0]!.emitMessage(welcome());
     await vi.waitFor(() => expect(getCreatorGoals).toHaveBeenCalledOnce());
     nowMs += 1000;
     const notification = (phase: "progress" | "end") => ({ metadata: { message_id: `goal-${phase}`, message_type: "notification", message_timestamp: new Date(nowMs).toISOString(), subscription_type: `channel.goal.${phase}`, subscription_version: "1" }, payload: { subscription: { id: `subscription-${phase}`, type: `channel.goal.${phase}`, version: "1", condition: { broadcaster_user_id: account.accountId } }, event: { id: goal.id, broadcaster_user_id: account.accountId, broadcaster_user_name: account.displayName, type: goal.type, description: goal.description, current_amount: 8, target_amount: 20, started_at: goal.started_at, ...(phase === "end" ? { ended_at: new Date(nowMs).toISOString(), is_achieved: false } : {}) } } });
-    const progress = await composition.eventIngestionService.ingestTwitchEventSubNotification(notification("progress"));
+    const progress = await ingestTwitchEventSubNotification(composition.eventIntakeService, notification("progress"));
     expect(progress.status, JSON.stringify(progress)).toBe("accepted");
     snapshot.resolve({ goals: [goal], rateResetEpochMs: null });
     await vi.waitFor(() => expect(composition!.dataOverlayService.getState().values[0]?.content).toBe(8));
     const status = (await composition.app.inject({ url: "/data-overlays/sources/twitch", headers })).json();
     expect(status.goals.bindings[0]).toMatchObject({ state: "current", selectedGoalId: goal.id });
     nowMs += 1000;
-    expect((await composition.eventIngestionService.ingestTwitchEventSubNotification(notification("end"))).status).toBe("accepted");
+    expect((await ingestTwitchEventSubNotification(composition.eventIntakeService, notification("end"))).status).toBe("accepted");
     await vi.waitFor(async () => expect((await composition!.app.inject({ url: "/data-overlays/sources/twitch", headers })).json().goals.bindings[0].state).toBe("ended"));
     await composition.close(); composition = undefined;
     getCreatorGoals.mockResolvedValue({ goals: [{ ...goal, id: "replacement", current_amount: 2 }], rateResetEpochMs: null });
     composition = await createRuntimeAppComposition(options);
     headers = managementAuthHeaders(await composition.app.inject({ method: "POST", url: "/auth/management/sessions" }));
     expect((await composition.app.inject({ url: "/data-overlays/sources/twitch", headers })).json().goals.state).not.toBe("current");
-    await composition.twitchEventSubRuntimeService.connectStoredAccount(); await sockets[1]!.emitMessage(welcome());
+    await composition.twitchEventSource.connectStoredAccount(); await sockets[1]!.emitMessage(welcome());
     await vi.waitFor(() => expect(composition!.dataOverlayService.getState().values[0]?.content).toBe(2));
     expect(composition.dataOverlayService.getState().goals[0]?.id).toBe(created.json().goals[0].id);
   } finally { snapshot.resolve({ goals: [], rateResetEpochMs: null }); await composition?.close(); await rm(root, { recursive: true, force: true }); }

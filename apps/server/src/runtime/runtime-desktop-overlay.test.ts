@@ -112,7 +112,7 @@ async function setup(withMedia = false) {
     expect(response.statusCode, response.body).toBe(200);
   }
   async function ingest(id: string, ingestProvider: "twitch" | "streamerbot" = "twitch") {
-    const result = await runtime.eventIngestionService.ingestNormalizedEvent({
+    const result = await runtime.eventIntakeService.ingestNormalizedEvent({
       id, providerId: "twitch", sourcePlatform: "twitch", ingestProvider, amount: null,
       occurredAt: new Date().toISOString(), type: "follow", actor: { id: "viewer", displayName: "Viewer" },
       message: null, metadata: {}
