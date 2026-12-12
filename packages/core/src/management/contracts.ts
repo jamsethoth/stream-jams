@@ -112,10 +112,16 @@ const safeStreamerBotIdentitySchema = nonEmptyStringSchema.max(120).refine(
   "Streamer.bot event identities cannot contain control characters"
 );
 
+/** Streamer.bot catalog bounds, shared by these contracts and the protocol client that parses GetEvents. */
+export const streamerBotCatalogLimits = Object.freeze({
+  sources: 100,
+  // Streamer.bot 1.0.7 advertises 139 Twitch event types; selections are a subset of the advertised catalog.
+  eventTypesPerSource: 500
+});
+
 const boundedStreamerBotSubscriptionSelectionSchema = streamerBotSubscriptionSelectionSchema.extend({
   sourceKey: safeStreamerBotIdentitySchema,
-  // Streamer.bot 1.0.7 advertises 139 Twitch event types; selections are a subset of the advertised catalog.
-  eventTypes: z.array(safeStreamerBotIdentitySchema).min(1).max(500)
+  eventTypes: z.array(safeStreamerBotIdentitySchema).min(1).max(streamerBotCatalogLimits.eventTypesPerSource)
 }).strict();
 
 const configuredStreamerBotSubscriptionsSchema = z.array(
@@ -178,7 +184,7 @@ export const streamerBotSubscriptionCatalogSchema = z.object({
   providerId: nonEmptyStringSchema.max(120),
   forwardTwitchEvents: z.boolean(),
   available: z.boolean(),
-  sources: z.array(boundedStreamerBotSubscriptionSelectionSchema).max(100),
+  sources: z.array(boundedStreamerBotSubscriptionSelectionSchema).max(streamerBotCatalogLimits.sources),
   selected: configuredStreamerBotSubscriptionsSchema,
   unavailableSelections: configuredStreamerBotSubscriptionsSchema,
   twitchBroadcasterId: safeStreamerBotIdentitySchema.nullable()
