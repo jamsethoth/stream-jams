@@ -89,7 +89,7 @@ export function DataOverlaysPage({ api = defaultDataOverlaysApi, templateApi = d
         </form>
       </Stack>}
     </ModuleSection>
-    {deleting === null ? null : <ManagementModalSurface open={deleting !== null} labelledBy="data-canvas-delete" pending={busy} onCancel={() => setDeleting(null)}>
+    {deleting === null ? null : <ManagementModalSurface open labelledBy="data-canvas-delete" pending={busy} onCancel={() => setDeleting(null)}>
       <ManagementModalTitle>Delete {state?.canvases.find(item => item.id === deleting)?.name}?</ManagementModalTitle>
       <p>This removes the saved layout. Shared values and goals remain.</p>{error === null ? null : <p role="alert">{error}</p>}
       <Group>

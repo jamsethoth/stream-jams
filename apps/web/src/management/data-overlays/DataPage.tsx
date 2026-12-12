@@ -250,7 +250,7 @@ export function DataPage({ api = defaultDataOverlaysApi, twitchSourcesApi }: {
         </Stack>
       </fieldset>
     </form>}
-    {deleting === null ? null : <ManagementModalSurface open={deleting !== null} labelledBy="data-definition-delete" pending={busy} onCancel={() => { setDeleting(null); setActionError(null); }}>
+    {deleting === null ? null : <ManagementModalSurface open labelledBy="data-definition-delete" pending={busy} onCancel={() => { setDeleting(null); setActionError(null); }}>
       <ManagementModalTitle>Delete {deleting.name}?</ManagementModalTitle>
       <p>Referenced definitions cannot be deleted. Removing this definition cannot be undone.</p>{actionError === null ? null : <div role="alert">
         <p>{actionError.cause}</p>
