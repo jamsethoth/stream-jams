@@ -129,6 +129,31 @@ describe("provider management contracts", () => {
     }).available).toBe(true);
   });
 
+  it("bounds Streamer.bot event types per source at 500 in catalogs and selections", () => {
+    const types = (count: number) => Array.from({ length: count }, (_, index) => `Event${index}`);
+    const catalog = (count: number) => ({
+      providerId: "provider-streamerbot",
+      forwardTwitchEvents: true,
+      available: true,
+      sources: [{ sourceKey: "Twitch", eventTypes: types(count) }],
+      selected: [{ sourceKey: "Twitch", eventTypes: types(count) }],
+      unavailableSelections: [],
+      twitchBroadcasterId: null
+    });
+
+    expect(streamerBotSubscriptionCatalogSchema.safeParse(catalog(139)).success).toBe(true);
+    expect(streamerBotSubscriptionCatalogSchema.safeParse(catalog(500)).success).toBe(true);
+    expect(streamerBotSubscriptionCatalogSchema.safeParse(catalog(501)).success).toBe(false);
+    expect(streamerBotSubscriptionUpdateInputSchema.safeParse({
+      twitchBroadcasterId: null,
+      externalSubscriptions: [{ sourceKey: "Twitch", eventTypes: types(500) }]
+    }).success).toBe(true);
+    expect(streamerBotSubscriptionUpdateInputSchema.safeParse({
+      twitchBroadcasterId: null,
+      externalSubscriptions: [{ sourceKey: "Twitch", eventTypes: types(501) }]
+    }).success).toBe(false);
+  });
+
   it("requires a Streamer.bot subscription to be selected and currently advertised", () => {
     const catalog = streamerBotSubscriptionCatalogSchema.parse({
       providerId: "provider-streamerbot",

@@ -98,6 +98,14 @@ function sendSubscriptionError(reply: FastifyReply, error: unknown): FastifyRepl
       return sendHttpError(reply, 409, { code, message: "The active Streamer.bot connection is unavailable" });
     case "STREAMERBOT_SUBSCRIPTION_UNAVAILABLE":
       return sendHttpError(reply, 422, { code, message: "One or more selected Streamer.bot events are no longer advertised" });
+    case "STREAMERBOT_SUBSCRIPTION_CATALOG_INVALID":
+    case "STREAMERBOT_PROTOCOL_ERROR":
+      // The response stays generic; the log keeps the cause for diagnostics.
+      reply.log.warn({ err: error, code }, "Streamer.bot subscription catalog was unavailable");
+      return sendHttpError(reply, 502, {
+        code: "STREAMERBOT_SUBSCRIPTION_CATALOG_INVALID",
+        message: "Streamer.bot subscription catalog is temporarily unavailable"
+      });
     case "STREAMERBOT_BROADCASTER_UNVERIFIED":
       return sendHttpError(reply, 409, { code, message: "Reconnect or verify the selected Twitch broadcaster before saving" });
     default:

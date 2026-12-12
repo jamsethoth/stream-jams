@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   StreamerBotProtocolError,
   type StreamerBotEventEnvelope,
+  type StreamerBotInvalidEvent,
   type StreamerBotSocket,
   StreamerBotClient
 } from "./streamerbot-client.js";
@@ -210,6 +211,21 @@ describe("StreamerBotClient", () => {
       state: "error",
       pendingRequestCount: 0
     });
+  });
+
+  it("returns a source advertising more than 100 event types unchanged", async () => {
+    const harness = createConnectedClientHarness({ requestIds: ["events-1"] });
+    const availableEvents = { Twitch: Array.from({ length: 139 }, (_, index) => `Event${index}`) };
+
+    const events = harness.client.getEvents();
+    await harness.sockets[0]?.emitMessage({
+      id: "events-1",
+      request: "GetEvents",
+      status: "ok",
+      events: availableEvents
+    });
+
+    await expect(events).resolves.toEqual(availableEvents);
   });
 
   it("gets events and preserves category key casing", async () => {
@@ -482,7 +498,7 @@ describe("StreamerBotClient", () => {
     expect(harness.events.at(-1)).toEqual(unknown);
   });
 
-  it("rejects malformed JSON and malformed event envelopes safely", async () => {
+  it("rejects malformed JSON safely", async () => {
     const harness = createConnectedClientHarness();
 
     await harness.sockets[0]?.emitRawMessage("{");
@@ -492,6 +508,11 @@ describe("StreamerBotClient", () => {
       state: "degraded",
       message: "Streamer.bot message was invalid JSON"
     });
+  });
+
+  it("passes a malformed event envelope on as an invalid event without changing the connection status", async () => {
+    const harness = createConnectedClientHarness();
+    const before = harness.client.getStatus();
 
     await harness.sockets[0]?.emitMessage({
       timeStamp: "2026-06-08T12:05:00.000Z",
@@ -502,12 +523,21 @@ describe("StreamerBotClient", () => {
         secret: "super-secret should not leak"
       }
     });
+    await harness.sockets[0]?.emitMessage({
+      timeStamp: "2026-06-08T12:05:01.000Z",
+      event: { source: "Twitch", type: "Raid" }
+    });
 
     expect(harness.events).toEqual([]);
-    expectSafeStatus(harness.client.getStatus(), ["super-secret should not leak"]);
+    expect(harness.invalidEvents).toEqual([
+      { source: "Twitch", type: null },
+      { source: "Twitch", type: "Raid" }
+    ]);
+    expect(JSON.stringify(harness.invalidEvents)).not.toContain("super-secret");
     expect(harness.client.getStatus()).toMatchObject({
-      state: "degraded",
-      message: "Streamer.bot event envelope was invalid"
+      state: "connected",
+      message: before.message,
+      referenceId: before.referenceId
     });
   });
 
@@ -608,6 +638,7 @@ function createClientHarness(options: HarnessOptions = {}) {
   const scheduled: { readonly callback: () => void; readonly delayMs: number }[] = [];
   const scheduledQueue: { readonly callback: () => void; readonly delayMs: number }[] = [];
   const events: StreamerBotEventEnvelope[] = [];
+  const invalidEvents: StreamerBotInvalidEvent[] = [];
   const diagnostics: Array<{ readonly level: "warn" | "error"; readonly message: string; readonly referenceId: string }> = [];
   const requestIds = options.requestIds ?? createRequestIds();
   let requestIdIndex = 0;
@@ -629,6 +660,9 @@ function createClientHarness(options: HarnessOptions = {}) {
     },
     onEvent(envelope) {
       events.push(envelope);
+    },
+    onInvalidEvent(event) {
+      invalidEvents.push(event);
     },
     generateReferenceId: () => `ref-${++referenceId}`,
     onDiagnostic(entry) {
@@ -655,6 +689,7 @@ function createClientHarness(options: HarnessOptions = {}) {
     client,
     diagnostics,
     events,
+    invalidEvents,
     openedUrls,
     runNextScheduled() {
       scheduledQueue.shift()?.callback();

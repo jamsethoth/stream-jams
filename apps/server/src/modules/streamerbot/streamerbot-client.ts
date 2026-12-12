@@ -56,9 +56,16 @@ export interface StreamerBotSocket {
   close(): void;
 }
 
+export interface StreamerBotInvalidEvent {
+  readonly source: string | null;
+  readonly type: string | null;
+}
+
 export interface StreamerBotClientOptions {
   readonly socketFactory: (url: string) => StreamerBotSocket;
   readonly onEvent: (envelope: StreamerBotEventEnvelope) => void | Promise<void>;
+  /** An event-shaped frame whose envelope is invalid. It is a rejected event, not a connection problem; only its source and type are passed on. */
+  readonly onInvalidEvent?: ((event: StreamerBotInvalidEvent) => void | Promise<void>) | undefined;
   readonly now?: (() => Date) | undefined;
   readonly schedule?: ((callback: () => void, delayMs: number) => unknown) | undefined;
   readonly cancelScheduled?: ((handle: unknown) => void) | undefined;
@@ -115,6 +122,7 @@ export class StreamerBotConnectionError extends Error {
 export class StreamerBotClient {
   readonly #socketFactory: (url: string) => StreamerBotSocket;
   readonly #onEvent: (envelope: StreamerBotEventEnvelope) => void | Promise<void>;
+  readonly #onInvalidEvent: NonNullable<StreamerBotClientOptions["onInvalidEvent"]>;
   readonly #now: () => Date;
   readonly #schedule: (callback: () => void, delayMs: number) => unknown;
   readonly #cancelScheduled: (handle: unknown) => void;
@@ -135,6 +143,7 @@ export class StreamerBotClient {
   constructor(options: StreamerBotClientOptions) {
     this.#socketFactory = options.socketFactory;
     this.#onEvent = options.onEvent;
+    this.#onInvalidEvent = options.onInvalidEvent ?? (() => {});
     this.#now = options.now ?? (() => new Date());
     this.#schedule = options.schedule ?? ((callback, delayMs) => setTimeout(callback, delayMs));
     this.#cancelScheduled =
@@ -364,7 +373,16 @@ export class StreamerBotClient {
   async #handleEventEnvelope(message: Record<string, unknown>): Promise<void> {
     const envelope = parseEventEnvelope(message);
     if (envelope === null) {
-      this.#setDegraded("Streamer.bot event envelope was invalid");
+      // A malformed event is a rejected event, not a connection problem: live status is left alone.
+      const event = isRecord(message.event) ? message.event : {};
+      try {
+        await this.#onInvalidEvent({
+          source: typeof event.source === "string" && event.source.length > 0 ? event.source : null,
+          type: typeof event.type === "string" && event.type.length > 0 ? event.type : null
+        });
+      } catch (error) {
+        this.#setError("Streamer.bot event callback failed", error);
+      }
       return;
     }
 

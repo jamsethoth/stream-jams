@@ -15,6 +15,7 @@ import {
   ProviderActivationBlockedError,
   ProviderActivationConfirmationRequiredError,
   ProviderManagementService,
+  StreamerBotSubscriptionCatalogInvalidError,
   StreamerBotSubscriptionSelectionUnavailableError,
   StreamerBotSubscriptionWrongProviderError,
   type ProviderManagementAdapter
@@ -748,6 +749,64 @@ describe("ProviderManagementService", () => {
     });
   });
 
+  it.each([139, 500])("lists and saves every event type of a source advertising %i", async (count) => {
+    const twitch = eventTypes(count);
+    service = createSubscriptionService(repository, secrets, {
+      getCatalog: async () => ({ Twitch: twitch, OBS: ["SceneChanged"] }),
+      async replaceExternalSubscriptions() { return runtimeMutation(); }
+    });
+    const bot = await service.registerProvider(streamerBotSetup());
+    if (bot.status !== "registered") throw new Error("Expected Streamer.bot registration");
+    const providerId = bot.provider.provider.id;
+
+    const listed = await service.getStreamerBotSubscriptions(providerId);
+    const updated = await service.updateStreamerBotSubscriptions(providerId, {
+      twitchBroadcasterId: null,
+      externalSubscriptions: [{ sourceKey: "Twitch", eventTypes: twitch }]
+    });
+
+    expect(listed.sources.find((source) => source.sourceKey === "Twitch")?.eventTypes).toHaveLength(count);
+    expect(updated.selected).toEqual([{ sourceKey: "Twitch", eventTypes: twitch }]);
+    await expect(service.getProvider(providerId)).resolves.toMatchObject({
+      configuration: { externalSubscriptions: [{ sourceKey: "Twitch", eventTypes: twitch }] }
+    });
+  });
+
+  it("rejects a catalog over the per-source bound without changing subscriptions", async () => {
+    let applyCount = 0;
+    service = createSubscriptionService(repository, secrets, {
+      getCatalog: async () => ({ Twitch: eventTypes(501), OBS: ["SceneChanged"] }),
+      async replaceExternalSubscriptions() {
+        applyCount += 1;
+        return runtimeMutation();
+      }
+    });
+    const bot = await service.registerProvider(streamerBotSetup());
+    if (bot.status !== "registered") throw new Error("Expected Streamer.bot registration");
+    const providerId = bot.provider.provider.id;
+
+    await expect(service.getStreamerBotSubscriptions(providerId)).rejects.toBeInstanceOf(
+      StreamerBotSubscriptionCatalogInvalidError
+    );
+    await expect(service.updateStreamerBotSubscriptions(providerId, {
+      twitchBroadcasterId: null,
+      externalSubscriptions: [{ sourceKey: "OBS", eventTypes: ["SceneChanged"] }]
+    })).rejects.toBeInstanceOf(StreamerBotSubscriptionCatalogInvalidError);
+    expect(applyCount).toBe(0);
+    await expect(service.getProvider(providerId)).resolves.toMatchObject({
+      configuration: { externalSubscriptions: [] }
+    });
+
+    await expect(service.setStreamerBotForwarding(providerId, { forwardTwitchEvents: false })).resolves.toMatchObject({
+      forwardTwitchEvents: false,
+      available: false,
+      sources: []
+    });
+    await expect(service.getProvider(providerId)).resolves.toMatchObject({
+      configuration: { forwardTwitchEvents: false }
+    });
+  });
+
   it("rejects wrong providers and vanished advertised selections before persistence", async () => {
     let applyCount = 0;
     service = createSubscriptionService(repository, secrets, {
@@ -916,6 +975,10 @@ function createSubscriptionService(
     generateReferenceId: () => "provider-ref-1",
     now: () => new Date("2026-07-15T12:00:00.000Z")
   });
+}
+
+function eventTypes(count: number): string[] {
+  return Array.from({ length: count }, (_, index) => `Event${String(index).padStart(3, "0")}`);
 }
 
 function runtimeMutation(rollback: () => Promise<void> = async () => {}) {

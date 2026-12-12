@@ -2,9 +2,7 @@
 
 ## Purpose
 Every active event source publishes into one journaled bus, and every module that reacts to events (Alerts, Screen Effects, Timers, Videos and future consumers) receives each accepted event independently, in order, at least once, across restarts.
-
 ## Requirements
-
 ### Requirement: All Active Event Sources Publish To One Bus
 The system SHALL publish every validated subscribed event and explicit manually submitted event into one central journaled bus. Events SHALL carry server-assigned bus identity, event identity, receive time and truthful provenance without route keys, secrets or credentials. Subscribed canonical/external events SHALL retain their existing validated identities and source registrations. A manual variant SHALL have manual provenance, no source registration and no cross-source correlation key; its validated simulated event identity or explicit module-action target SHALL be separate from provenance. Manual SHALL NOT become a provider registration or require a connected source. Manual events SHALL use the ordinary consumers, queues and outputs, with no test destination.
 
@@ -177,6 +175,7 @@ Diagnostics SHALL list recent bus events with source, kind, type, intake outcome
 #### Scenario: Failure reference opens the bus event
 - **WHEN** a user opens Diagnostics with the reference ID of a consumer failure
 - **THEN** the bus view opens with that event selected
+
 ### Requirement: Manual submission is bounded and cannot masquerade as provider delivery
 Manual submissions SHALL use existing management auth/origin/CSRF/rate limits or an explicitly authorized scoped automation adapter. They SHALL validate event kind, target and bounded payload before journaling. A client SHALL NOT select arbitrary recipients or forge source-registration identity. Manual identities SHALL be unique per intentional submission and duplicate redelivery SHALL be deduplicated without merging with subscribed occurrences. Existing consumer retry limits, order, replay-age expiration and failure isolation SHALL apply. Journal/schema upgrades SHALL preserve existing canonical/external events and cursors.
 
@@ -197,3 +196,28 @@ Manual submissions SHALL use existing management auth/origin/CSRF/rate limits or
 #### Scenario: Draft preview is opened
 - **WHEN** a user only opens an editor, moves a draft or plays its local visual preview
 - **THEN** no event is published and no ordinary queue or provider is started
+
+### Requirement: Each Event Source Reports Only Its Own Intake
+The system SHALL keep each event source's intake outcomes (accepted, duplicate and rejected counts, and its most recent rejection's time, safe message and reference ID) separate from every other source's, and SHALL derive them only from events that source delivered.
+
+#### Scenario: A rejected Streamer.bot event does not touch Twitch
+- **WHEN** Twitch and Streamer.bot are both connected and an event delivered by Streamer.bot is rejected at intake
+- **THEN** Streamer.bot's rejected count and most recent rejection change
+- **AND** Twitch's counts and most recent rejection do not change
+
+#### Scenario: Counts are per source
+- **WHEN** Streamer.bot has events accepted, merged as duplicates or rejected
+- **THEN** the Twitch event source's accepted, duplicate and rejected counts do not change
+
+### Requirement: Live Status Reflects Only The Connection
+An event source's live status SHALL be derived only from the state of its connection and its setup (credentials, authorization, secret retrieval, connection and subscription requests). A rejected event, or an event the provider does not offer, SHALL NOT change the live status of any event source, and SHALL NOT make Diagnostics report any event source as degraded.
+
+#### Scenario: A rejected event leaves the source healthy
+- **WHEN** an event source is connected and one of its events is rejected at intake
+- **THEN** its live status stays `Healthy`
+- **AND** the rejection remains recorded in Diagnostics with its reference ID
+
+#### Scenario: A failing connection is still an error
+- **WHEN** an event source's connection or authorization fails
+- **THEN** its live status is `Error` with the connection failure's cause, next step and reference ID
+
