@@ -6,7 +6,8 @@ import {
   type SecretStore,
   type StreamerBotSubscriptionSelection
 } from "@stream-jams/core";
-import type { EventIngestionResult } from "../events/event-ingestion-service.js";
+import type { EventIntakeResult } from "../events/event-intake-service.js";
+import type { EventSource, EventSourceWarnings } from "../events/event-source.js";
 import type {
   ProviderRegistrationRecord,
   SqliteProviderRegistrationRepository
@@ -15,7 +16,8 @@ import type {
   StreamerBotClientStatus,
   StreamerBotConnectionInput,
   StreamerBotConnectionState,
-  StreamerBotEventEnvelope
+  StreamerBotEventEnvelope,
+  StreamerBotInvalidEvent
 } from "./streamerbot-client.js";
 import { createStreamerBotEffectTriggers } from "../screen-effects/effect-trigger-adapter.js";
 import {
@@ -32,7 +34,7 @@ const supportedTwitchEventTypes = [
   "StreamOnline", "StreamOffline"
 ] as const;
 
-export interface StreamerBotRuntimeClient {
+export interface StreamerBotEventSourceClient {
   connect(input: StreamerBotConnectionInput): void;
   disconnect(): void;
   getStatus(): StreamerBotClientStatus;
@@ -41,7 +43,7 @@ export interface StreamerBotRuntimeClient {
   unsubscribe(selections: readonly StreamerBotSubscriptionSelection[]): Promise<void>;
 }
 
-export interface StreamerBotRuntimeDiagnostic {
+export interface StreamerBotEventSourceDiagnostic {
   readonly level: "info" | "warn" | "error";
   readonly message: string;
   readonly referenceId: string;
@@ -50,7 +52,7 @@ export interface StreamerBotRuntimeDiagnostic {
   readonly exception?: unknown;
 }
 
-export interface StreamerBotRuntimeStatus {
+export interface StreamerBotEventSourceStatus {
   readonly state: StreamerBotConnectionState;
   readonly connectionState: StreamerBotConnectionState;
   readonly activeProviderId: string | null;
@@ -64,17 +66,18 @@ export interface StreamerBotRuntimeStatus {
   readonly referenceId: string | null;
 }
 
-export interface StreamerBotRuntimeServiceOptions {
+export interface StreamerBotEventSourceOptions {
   readonly repository: Pick<SqliteProviderRegistrationRepository, "findActiveByKind">;
   readonly secretStore: Pick<SecretStore, "getSecret">;
   readonly createClient: (
-    onEvent: (envelope: StreamerBotEventEnvelope) => void | Promise<void>
-  ) => StreamerBotRuntimeClient;
-  readonly ingestionService: {
+    onEvent: (envelope: StreamerBotEventEnvelope) => void | Promise<void>,
+    onInvalidEvent: (event: StreamerBotInvalidEvent) => void | Promise<void>
+  ) => StreamerBotEventSourceClient;
+  readonly intake: {
     ingestNormalizedEvent(
       event: NormalizedStreamEvent,
       effectTriggers?: readonly EffectTrigger[]
-    ): Promise<EventIngestionResult>;
+    ): Promise<EventIntakeResult>;
     ingestEffectTriggers(
       eventId: string,
       triggers: readonly EffectTrigger[],
@@ -91,7 +94,7 @@ export interface StreamerBotRuntimeServiceOptions {
    * (source keys match case-insensitively) and published with its payload, whatever the configured subscriptions.
    */
   readonly consumerExternalEvents?: readonly ExternalEventIdentity[] | undefined;
-  readonly onDiagnostic?: ((entry: StreamerBotRuntimeDiagnostic) => void | Promise<void>) | undefined;
+  readonly onDiagnostic?: ((entry: StreamerBotEventSourceDiagnostic) => void | Promise<void>) | undefined;
   readonly now?: (() => Date) | undefined;
   readonly sleep?: ((delayMs: number) => Promise<void>) | undefined;
   readonly connectionTimeoutMs?: number | undefined;
@@ -105,7 +108,7 @@ interface RuntimeIssue {
   readonly referenceId: string;
 }
 
-export class StreamerBotRuntimeUnavailableError extends Error {
+export class StreamerBotEventSourceUnavailableError extends Error {
   readonly code = "STREAMERBOT_RUNTIME_UNAVAILABLE";
 
   constructor() {
@@ -114,14 +117,16 @@ export class StreamerBotRuntimeUnavailableError extends Error {
   }
 }
 
-export class StreamerBotRuntimeService {
-  readonly #repository: StreamerBotRuntimeServiceOptions["repository"];
-  readonly #secretStore: StreamerBotRuntimeServiceOptions["secretStore"];
-  readonly #client: StreamerBotRuntimeClient;
-  readonly #ingestionService: StreamerBotRuntimeServiceOptions["ingestionService"];
+export class StreamerBotEventSource implements EventSource {
+  readonly kind = "streamerbot";
+  readonly diagnosticsLabel = "Streamer.bot event intake";
+  readonly #repository: StreamerBotEventSourceOptions["repository"];
+  readonly #secretStore: StreamerBotEventSourceOptions["secretStore"];
+  readonly #client: StreamerBotEventSourceClient;
+  readonly #intake: StreamerBotEventSourceOptions["intake"];
   readonly #generateReferenceId: () => string;
   readonly #consumerExternalEvents: readonly ExternalEventIdentity[];
-  readonly #onDiagnostic: NonNullable<StreamerBotRuntimeServiceOptions["onDiagnostic"]>;
+  readonly #onDiagnostic: NonNullable<StreamerBotEventSourceOptions["onDiagnostic"]>;
   readonly #now: () => Date;
   readonly #sleep: (delayMs: number) => Promise<void>;
   readonly #connectionTimeoutMs: number;
@@ -130,17 +135,19 @@ export class StreamerBotRuntimeService {
   #subscribedEventTypes: readonly string[] = [];
   #missingEventTypes: readonly string[] = [];
   #issue: RuntimeIssue | null = null;
-  #ingestionIssue: RuntimeIssue | null = null;
+  #rejectedCount = 0;
+  #lastRejection: { readonly at: string; readonly referenceId: string } | null = null;
+  #connectionGeneration = 0;
   #externalSubscriptions: readonly StreamerBotSubscriptionSelection[] = [];
   #twitchBroadcasterId: string | null = null;
   #requiredSubscriptions: readonly StreamerBotSubscriptionSelection[] = [];
   #consumerSubscriptions: readonly StreamerBotSubscriptionSelection[] = [];
   #forwardTwitchEvents = true;
 
-  constructor(options: StreamerBotRuntimeServiceOptions) {
+  constructor(options: StreamerBotEventSourceOptions) {
     this.#repository = options.repository;
     this.#secretStore = options.secretStore;
-    this.#ingestionService = options.ingestionService;
+    this.#intake = options.intake;
     this.#generateReferenceId = options.generateReferenceId;
     this.#consumerExternalEvents = options.consumerExternalEvents ?? [];
     this.#onDiagnostic = options.onDiagnostic ?? (() => {});
@@ -148,10 +155,13 @@ export class StreamerBotRuntimeService {
     this.#sleep = options.sleep ?? ((delayMs) => new Promise((resolve) => setTimeout(resolve, delayMs)));
     this.#connectionTimeoutMs = options.connectionTimeoutMs ?? 5_000;
     this.#pollIntervalMs = options.pollIntervalMs ?? 25;
-    this.#client = options.createClient((envelope) => this.#handleEvent(envelope));
+    this.#client = options.createClient(
+      (envelope) => this.#handleEvent(envelope),
+      (event) => this.#handleInvalidEvent(event)
+    );
   }
 
-  async syncActiveRegistration(): Promise<StreamerBotRuntimeStatus> {
+  async syncActiveRegistration(): Promise<StreamerBotEventSourceStatus> {
     const active = await this.#repository.findActiveByKind("streamerbot");
     if (active === null) {
       this.disconnect();
@@ -174,7 +184,7 @@ export class StreamerBotRuntimeService {
     this.#subscribedEventTypes = [];
     this.#missingEventTypes = [];
     this.#issue = null;
-    this.#ingestionIssue = null;
+    this.#resetIntake();
     this.#externalSubscriptions = [];
     this.#twitchBroadcasterId = null;
     this.#requiredSubscriptions = [];
@@ -216,17 +226,17 @@ export class StreamerBotRuntimeService {
     this.#subscribedEventTypes = [];
     this.#missingEventTypes = [];
     this.#issue = null;
-    this.#ingestionIssue = null;
+    this.#resetIntake();
     this.#externalSubscriptions = [];
     this.#twitchBroadcasterId = null;
     this.#requiredSubscriptions = [];
     this.#consumerSubscriptions = [];
   }
 
-  getStatus(): StreamerBotRuntimeStatus {
+  getStatus(): StreamerBotEventSourceStatus {
     const client = this.#client.getStatus();
     const clientHasActiveIssue = client.referenceId !== null;
-    const runtimeIssue = this.#ingestionIssue ?? this.#issue;
+    const runtimeIssue = this.#issue;
     return {
       state: clientHasActiveIssue ? client.state : runtimeIssue?.state ?? client.state,
       connectionState: client.state,
@@ -304,7 +314,7 @@ export class StreamerBotRuntimeService {
 
   #assertActiveProvider(providerId: string): void {
     if (this.#activeProviderId !== providerId || this.#client.getStatus().state !== "connected") {
-      throw new StreamerBotRuntimeUnavailableError();
+      throw new StreamerBotEventSourceUnavailableError();
     }
   }
 
@@ -387,16 +397,20 @@ export class StreamerBotRuntimeService {
     this.#externalSubscriptions = configured.map(cloneSelection);
     this.#subscribedEventTypes = subscribed;
     this.#missingEventTypes = missing;
+    // Missing events are a warning (see getWarnings), not a problem with the connection.
     if (missing.length > 0) {
-      await this.#recordIssue(
-        "degraded",
-        `Streamer.bot is missing supported Twitch events: ${missing.join(", ")}`,
-        "warn"
-      );
+      await this.#emitDiagnostic({
+        level: "warn",
+        message: `Streamer.bot is missing supported Twitch events: ${missing.join(", ")}`,
+        referenceId: this.#generateReferenceId()
+      });
     }
   }
 
   async #handleEvent(envelope: StreamerBotEventEnvelope): Promise<void> {
+    // An event still in intake when Stream Jams connects or disconnects the source must not count toward the new connection.
+    const connection = this.#connectionGeneration;
+    const current = () => connection === this.#connectionGeneration;
     try {
       // With forwarding off, Twitch envelopes reach the bus only through configured external subscriptions.
       const result = !this.#forwardTwitchEvents && envelope.event.source.toLowerCase() === "twitch"
@@ -420,25 +434,62 @@ export class StreamerBotRuntimeService {
       }
 
       const ingestion = result.status === "normalized"
-        ? await this.#ingestionService.ingestNormalizedEvent(result.event, effectTriggers)
-        : await this.#ingestionService.ingestEffectTriggers(effectTriggers[0]?.eventId ?? "", effectTriggers, envelope.data);
-      if (ingestion.status === "rejected") {
-        this.#ingestionIssue = this.#createIssue("degraded", ingestion.message, ingestion.referenceId);
-      } else if (ingestion.status === "accepted") {
-        this.#ingestionIssue = null;
-      }
+        ? await this.#intake.ingestNormalizedEvent(result.event, effectTriggers)
+        : await this.#intake.ingestEffectTriggers(effectTriggers[0]?.eventId ?? "", effectTriggers, envelope.data);
+      if (ingestion.status === "rejected" && current()) this.#recordRejection(ingestion.referenceId);
     } catch (error) {
       const message = error instanceof StreamerBotEventNormalizationError
         ? error.message
         : "Streamer.bot event ingestion failed";
-      await this.#recordIssue("degraded", message, "error", envelope, error);
+      const referenceId = this.#generateReferenceId();
+      if (current()) this.#recordRejection(referenceId);
+      await this.#emitDiagnostic({
+        level: "error",
+        message,
+        referenceId,
+        source: envelope.event.source,
+        type: envelope.event.type,
+        exception: error
+      });
     }
+  }
+
+  async #handleInvalidEvent(event: StreamerBotInvalidEvent): Promise<void> {
+    const referenceId = this.#generateReferenceId();
+    this.#recordRejection(referenceId);
+    await this.#emitDiagnostic({
+      level: "error",
+      message: "Streamer.bot event envelope was invalid",
+      referenceId,
+      ...(event.source === null ? {} : { source: event.source }),
+      ...(event.type === null ? {} : { type: event.type })
+    });
+  }
+
+  getWarnings(): EventSourceWarnings {
+    return {
+      rejectedEventCount: this.#rejectedCount,
+      lastRejectedAt: this.#lastRejection?.at ?? null,
+      lastRejectionReferenceId: this.#lastRejection?.referenceId ?? null,
+      missingEventTypes: this.#missingEventTypes
+    };
+  }
+
+  #recordRejection(referenceId: string): void {
+    this.#rejectedCount += 1;
+    this.#lastRejection = { at: this.#now().toISOString(), referenceId };
+  }
+
+  #resetIntake(): void {
+    this.#rejectedCount = 0;
+    this.#lastRejection = null;
+    this.#connectionGeneration += 1;
   }
 
   async #recordIssue(
     state: RuntimeIssue["state"],
     message: string,
-    level: StreamerBotRuntimeDiagnostic["level"],
+    level: StreamerBotEventSourceDiagnostic["level"],
     envelope?: StreamerBotEventEnvelope,
     exception?: unknown
   ): Promise<void> {
@@ -476,7 +527,7 @@ export class StreamerBotRuntimeService {
     return { state, message, occurredAt, referenceId };
   }
 
-  async #emitDiagnostic(entry: StreamerBotRuntimeDiagnostic): Promise<void> {
+  async #emitDiagnostic(entry: StreamerBotEventSourceDiagnostic): Promise<void> {
     try {
       await this.#onDiagnostic(entry);
     }

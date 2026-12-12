@@ -111,8 +111,8 @@ try {
   await sample('event-admission', async () => {
     for (let i = 0; i < 20; i++) {
       const event = { id: `baseline-cheer-${i}`, providerId: 'twitch', sourcePlatform: 'twitch', ingestProvider: 'twitch', occurredAt: new Date().toISOString(), actor: { id: 'fixture-viewer', displayName: 'Synthetic viewer' }, message: null, metadata: {}, type: 'cheer', amount: 100 };
-      const t = performance.now(); statuses.push((await runtime.composition.eventIngestionService.ingestNormalizedEvent(event)).status); latencies.push(performance.now() - t);
-      statuses.push((await runtime.composition.eventIngestionService.ingestNormalizedEvent(event)).status);
+      const t = performance.now(); statuses.push((await runtime.composition.eventIntakeService.ingestNormalizedEvent(event)).status); latencies.push(performance.now() - t);
+      statuses.push((await runtime.composition.eventIntakeService.ingestNormalizedEvent(event)).status);
       await delay(100);
     }
   });

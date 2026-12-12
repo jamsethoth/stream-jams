@@ -2,7 +2,7 @@ import { externalEventPayloadMaxBytes, type BusEvent, type EffectTrigger, type N
 import { describe, expect, it } from "vitest";
 import { createInMemoryStreamJamsDatabase, runInTransaction, type StreamJamsDatabase } from "../db/database.js";
 import { EventBus, type EventBusConsumer, type EventBusDeliveryFailureReport, type EventBusOptions } from "./event-bus.js";
-import { EventIngestionService } from "./event-ingestion-service.js";
+import { EventIntakeService } from "./event-intake-service.js";
 import { SqliteEventBusJournalRepository } from "./sqlite-event-bus-journal-repository.js";
 
 describe("EventBus", () => {
@@ -377,12 +377,11 @@ describe("EventBus", () => {
     using database = createInMemoryStreamJamsDatabase();
     const consumer = recordingConsumer("alerts");
     const options = { now: () => new Date("2026-10-08T12:00:00.000Z") };
-    const first = new EventIngestionService({ sink: createBus(database, [consumer], options) });
+    const first = new EventIntakeService({ sink: createBus(database, [consumer], options) });
     await expect(first.ingestNormalizedEvent(follow("follow-1"))).resolves.toMatchObject({ status: "accepted" });
 
-    const afterRestart = new EventIngestionService({ sink: createBus(database, [consumer], options) });
+    const afterRestart = new EventIntakeService({ sink: createBus(database, [consumer], options) });
     await expect(afterRestart.ingestNormalizedEvent(follow("follow-1"))).resolves.toEqual({ status: "duplicate", messageId: "follow-1" });
-    expect(afterRestart.getStatus()).toMatchObject({ state: "ready", duplicateCount: 1, acceptedCount: 0 });
     expect(consumer.events).toHaveLength(1);
   });
 });
@@ -495,12 +494,11 @@ describe("EventBus cross-source correlation", () => {
 
   it("lets ingestion report a merged copy as a duplicate", async () => {
     using database = createInMemoryStreamJamsDatabase();
-    const ingestion = new EventIngestionService({ sink: createBus(database, [recordingConsumer("alerts")]) });
+    const ingestion = new EventIntakeService({ sink: createBus(database, [recordingConsumer("alerts")]) });
 
     await ingestion.ingestNormalizedEvent(follow("eventsub-1"));
     await expect(ingestion.ingestNormalizedEvent(follow("streamerbot-1", "streamerbot")))
       .resolves.toEqual({ status: "duplicate", messageId: "streamerbot-1" });
-    expect(ingestion.getStatus()).toMatchObject({ acceptedCount: 1, duplicateCount: 1, message: "Event already received from another source; merged" });
   });
 
   it("removes merge records with the journal rows they belong to", async () => {

@@ -19,7 +19,7 @@ import {
   SpeakerBotClient,
   type SpeakerBotSocket
 } from "../tts/speakerbot-client.js";
-import type { TwitchEventSubRuntimeService } from "../twitch/twitch-eventsub-runtime-service.js";
+import type { TwitchEventSource } from "../twitch/twitch-event-source.js";
 import type { TwitchOAuthService } from "../twitch/twitch-oauth-service.js";
 import type {
   ProviderManagementAdapter,
@@ -34,7 +34,7 @@ export type { SpeakerBotSocket } from "../tts/speakerbot-client.js";
 
 export interface ProviderManagementAdaptersOptions {
   readonly twitchOAuthService: Pick<TwitchOAuthService, "getStatus">;
-  readonly twitchEventSubRuntimeService: Pick<TwitchEventSubRuntimeService, "getStatus">;
+  readonly twitchEventSource: Pick<TwitchEventSource, "getStatus">;
   readonly streamerBotSocketFactory: (url: string) => StreamerBotSocket;
   readonly speakerBotSocketFactory: (url: string) => SpeakerBotSocket;
   readonly ttsService: Pick<TtsService, "listProviders" | "testProvider">;
@@ -56,7 +56,7 @@ export function createProviderManagementAdapters(
   });
 
   return new Map<ProviderKind, ProviderManagementAdapter>([
-    ["twitch", new TwitchProviderAdapter(options.twitchOAuthService, options.twitchEventSubRuntimeService, now)],
+    ["twitch", new TwitchProviderAdapter(options.twitchOAuthService, options.twitchEventSource, now)],
     [
       "streamerbot",
       new StreamerBotProviderAdapter(
@@ -74,7 +74,7 @@ export function createProviderManagementAdapters(
 class TwitchProviderAdapter implements ProviderManagementAdapter {
   constructor(
     private readonly oauthService: Pick<TwitchOAuthService, "getStatus">,
-    private readonly eventSubRuntimeService: Pick<TwitchEventSubRuntimeService, "getStatus">,
+    private readonly eventSubRuntimeService: Pick<TwitchEventSource, "getStatus">,
     private readonly now: () => Date
   ) {}
 

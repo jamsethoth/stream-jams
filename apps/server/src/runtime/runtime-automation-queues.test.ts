@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createScreenEffectDocument, screenEffectDocumentSchema, normalizedStreamEventSchema, type DesktopOverlayTransport, type SurfaceSettingsView, type ResolvedAlert } from "@stream-jams/core";
 import { InMemorySecretStore } from "@stream-jams/test-support";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { createRuntimeAppComposition } from "./runtime-composition.js";
 
 const allScopes = ["playback:read", ...["alerts", "screen-effects"].flatMap(id => ["pause", "skip", "clear", "mute"].map(action => `playback:${action}:${id}`))];
@@ -45,7 +45,12 @@ async function fixture() {
   const activated = await app.inject({ method: "PUT", url: `/screen-effects/${effectId}`, headers: management, payload: { document: { ...effect, enabled: true }, confirmLiveImpact: true } }); expect(activated.statusCode, activated.body).toBe(200);
   async function seed(moduleId: "alerts" | "screen-effects") {
     if (moduleId === "screen-effects") {
-      const result = await app.inject({ method: "POST", url: `/screen-effects/${effectId}/test`, headers: management, payload: { variantId, confirmLiveImpact: true } }); expect(result.statusCode, result.body).toBe(200); expect(result.json().status).toBe("queued");
+      const queued = async () => { const owner = (await read()).playback.find(p => p.moduleId === "screen-effects")!; return (owner.currentOccurrenceId === null ? 0 : 1) + owner.pendingCount; };
+      const before = await queued();
+      const result = await app.inject({ method: "POST", url: `/screen-effects/${effectId}/test`, headers: management, payload: { variantId, confirmLiveImpact: true } }); expect(result.statusCode, result.body).toBe(200);
+      // "pending" is a valid answer: the bus stops waiting for the consumer after a short time and delivery carries on.
+      expect(["queued", "pending"]).toContain(result.json().status);
+      await vi.waitFor(async () => expect(await queued()).toBe(before + 1), { timeout: 5000 });
     } else {
       const id = randomUUID();
       const event = normalizedStreamEventSchema.parse({ id, providerId: "twitch", sourcePlatform: "twitch", ingestProvider: "twitch", occurredAt: new Date().toISOString(), type: "follow", actor: { id: "viewer", displayName: "Viewer" }, message: null, amount: null, metadata: {} });

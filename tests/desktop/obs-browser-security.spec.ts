@@ -12,6 +12,7 @@ import { expect, test } from "@playwright/test";
 import { createProviderSecurityRuntimeFixture } from "../../apps/server/src/test-support/provider-security-runtime-fixture.js";
 import { createPreMigrationDatabase } from "../../apps/server/src/test-support/pre-migration-database.js";
 import { startPearProtocolFixture, type PearProtocolFixture } from "../../packages/test-support/src/pear-protocol-fixture.js";
+import { assertPortableMarkerTarget } from "../../packages/test-support/src/obs-instance-guard.js";
 
 type ObsSource = { id: string; moduleId: string; profile: string; url: string; width: number; height: number };
 type ObsReceipt = { sourceId: string; moduleId: string; profile: string; nativeWidth: number; nativeHeight: number; settingsWidth: number; settingsHeight: number; muted: boolean; monitoring: number; shutdown: boolean; rerouteAudio: boolean; path?: string };
@@ -47,6 +48,7 @@ test("actual portable OBS keeps ordinary module geometry local, retired sources 
     for (const file of [...plugins.map(name => `${name}.dll`), ...dependencies]) await cp(join(installed, "obs-plugins/64bit", file), join(portable, "obs-plugins/64bit", file));
     await cp(join(installed, "obs-plugins/64bit/locales"), join(portable, "obs-plugins/64bit/locales"), { recursive: true });
     for (const plugin of plugins) await cp(join(installed, "data/obs-plugins", plugin), join(portable, "data/obs-plugins", plugin), { recursive: true });
+    assertPortableMarkerTarget(portable, [installed], [root]);
     await writeFile(join(portable, "portable_mode.txt"), "");
     const config = join(portable, "config/obs-studio");
     await mkdir(join(config, "basic/profiles/SecurityTest"), { recursive: true });
@@ -203,8 +205,11 @@ test("actual portable OBS keeps ordinary module geometry local, retired sources 
       // OBS frontend PNGs are RGB. Observe the actual browser over black and white
       // native color sources; do not infer transparency from decoded PNG alpha.
       for (const matte of ["black", "white"] as const) {
-        // CI OBS 32.2.2 has kept a resized source's old native size for over 15 s while reporting the new
-        // settings; re-issue the same resize until native size follows (fixture-only, the app never sizes OBS).
+        // obs-browser race on the software-paint path CI uses (Basic Render Driver, no shared texture): a frame
+        // painted at the old size that lands after Update() applies the resize makes OnPaint copy that frame's
+        // size back into the source, and GetViewRect then keeps CEF at it (obs-browser 9ecf652
+        // browser-client.cpp:349-359, obs-browser-source.cpp:528). Nothing re-applies the new size until the
+        // next settings update, so re-issue it (fixture-only; the app never sizes OBS).
         let receipt: ObsReceipt;
         for (const deadline = Date.now() + 15000; ;) {
           const id = await request("capture", `${phase}-${matte}`, matte);

@@ -5,37 +5,20 @@ import {
   type EffectTrigger,
   type NormalizedStreamEvent
 } from "@stream-jams/core";
-import {
-  getTwitchEventSubDiagnosticContext,
-  getTwitchEventSubMessageId,
-  normalizeTwitchEventSubNotification,
-  TwitchEventNormalizationError
-} from "../twitch/twitch-event-normalizer.js";
 import { createNormalizedEffectTriggers } from "../screen-effects/effect-trigger-adapter.js";
 import { EventBusInputRejectedError } from "./event-bus.js";
 
-export type EventIngestionResult =
+export type EventIntakeResult =
   | { readonly status: "accepted"; readonly event: NormalizedStreamEvent }
   | { readonly status: "duplicate"; readonly messageId: string }
   | { readonly status: "rejected"; readonly message: string; readonly referenceId: string };
 
-export type EffectTriggerIngestionResult =
+export type EffectTriggerIntakeResult =
   | { readonly status: "accepted"; readonly eventId: string }
   | { readonly status: "duplicate"; readonly messageId: string }
   | { readonly status: "rejected"; readonly message: string; readonly referenceId: string };
 
-export interface EventIngestionStatus {
-  readonly state: "idle" | "ready" | "degraded";
-  readonly acceptedCount: number;
-  readonly duplicateCount: number;
-  readonly rejectedCount: number;
-  readonly lastEventAt: string | null;
-  readonly lastErrorAt: string | null;
-  readonly message: string | null;
-  readonly referenceId: string | null;
-}
-
-export interface EventIngestionDiagnostic {
+export interface EventIntakeDiagnostic {
   readonly code: "EVENT_INGESTION_FAILED" | "NORMALIZED_STREAM_EVENT_SCHEMA_INVALID" | "EFFECT_TRIGGER_SCHEMA_INVALID";
   readonly message: string;
   readonly referenceId: string;
@@ -68,56 +51,42 @@ export interface EventSink {
   recordDuplicate?(input: EventSinkDuplicate): void;
 }
 
-export interface EventIngestionServiceOptions {
+export interface EventIntakeServiceOptions {
   readonly sink: EventSink;
-  readonly now?: (() => Date) | undefined;
   readonly maxDedupeEntries?: number | undefined;
   readonly generateReferenceId?: (() => string) | undefined;
-  readonly onDiagnostic?: ((entry: EventIngestionDiagnostic) => void | Promise<void>) | undefined;
+  readonly onDiagnostic?: ((entry: EventIntakeDiagnostic) => void | Promise<void>) | undefined;
 }
 
-export class EventIngestionService {
+/**
+ * Source-agnostic intake: validates, drops redeliveries, publishes to the sink and records rejections.
+ * It keeps no status; each event source tracks its own intake from the result of each call.
+ */
+export class EventIntakeService {
   readonly #sink: EventSink;
-  readonly #now: () => Date;
   readonly #maxDedupeEntries: number;
   readonly #generateReferenceId: () => string;
-  readonly #onDiagnostic: NonNullable<EventIngestionServiceOptions["onDiagnostic"]>;
+  readonly #onDiagnostic: NonNullable<EventIntakeServiceOptions["onDiagnostic"]>;
   readonly #seenMessageIds = new Set<string>();
   readonly #inFlightMessageIds = new Set<string>();
-  #status: EventIngestionStatus = {
-    state: "idle",
-    acceptedCount: 0,
-    duplicateCount: 0,
-    rejectedCount: 0,
-    lastEventAt: null,
-    lastErrorAt: null,
-    message: null,
-    referenceId: null
-  };
 
-  constructor(options: EventIngestionServiceOptions) {
+  constructor(options: EventIntakeServiceOptions) {
     this.#sink = options.sink;
-    this.#now = options.now ?? (() => new Date());
     this.#maxDedupeEntries = options.maxDedupeEntries ?? 1_000;
     this.#generateReferenceId = options.generateReferenceId ?? generateReferenceId;
     this.#onDiagnostic = options.onDiagnostic ?? (() => {});
   }
 
-  getStatus(): EventIngestionStatus {
-    return this.#status;
-  }
-
+  /** `failureMessage` is the safe message reported when publishing fails. */
   async ingestNormalizedEvent(
     event: unknown,
-    effectTriggers?: readonly EffectTrigger[]
-  ): Promise<EventIngestionResult> {
-    return this.#deliverNormalizedEvent(event, {
-      duplicateMessage: "Duplicate normalized stream event ignored",
-      failureMessage: "Normalized stream event ingestion failed"
-    }, effectTriggers);
+    effectTriggers?: readonly EffectTrigger[],
+    failureMessage = "Normalized stream event ingestion failed"
+  ): Promise<EventIntakeResult> {
+    return this.#deliverNormalizedEvent(event, failureMessage, effectTriggers);
   }
 
-  async ingestEffectTriggers(eventId: string, triggers: unknown, payload?: unknown): Promise<EffectTriggerIngestionResult> {
+  async ingestEffectTriggers(eventId: string, triggers: unknown, payload?: unknown): Promise<EffectTriggerIntakeResult> {
     const parsed = effectTriggerSchema.array().min(1).safeParse(triggers);
     if (!parsed.success || eventId.trim().length === 0 || parsed.data.some((trigger) => trigger.eventId !== eventId)) {
       return this.#reject({
@@ -130,12 +99,6 @@ export class EventIngestionService {
     if (this.#seenMessageIds.has(eventId) || this.#inFlightMessageIds.has(eventId)) {
       const trigger = parsed.data.find((candidate) => candidate.kind === "streamerbot-event");
       this.#recordDuplicate({ sourceKind: "streamerbot", kind: "external", eventType: trigger === undefined ? null : `${trigger.sourceKey} · ${trigger.eventType}` });
-      this.#status = {
-        ...this.#status,
-        state: this.#status.state === "idle" ? "ready" : this.#status.state,
-        duplicateCount: this.#status.duplicateCount + 1,
-        message: "Duplicate Streamer.bot event ignored"
-      };
       return { status: "duplicate", messageId: eventId };
     }
 
@@ -147,9 +110,8 @@ export class EventIngestionService {
       const outcome = await this.#sink.handleTriggers(parsed.data, payload);
       this.#rememberMessageId(eventId);
       if (outcome?.status === "duplicate" || outcome?.status === "merged") {
-        return this.#markDuplicate(eventId, "Duplicate Streamer.bot event ignored");
+        return { status: "duplicate", messageId: eventId };
       }
-      this.#markAccepted();
       return { status: "accepted", eventId };
     } catch (error) {
       return this.#reject({
@@ -163,45 +125,16 @@ export class EventIngestionService {
     }
   }
 
-  async ingestTwitchEventSubNotification(message: unknown): Promise<EventIngestionResult> {
-    const messageId = getTwitchEventSubMessageId(message);
-    if (messageId !== null && this.#seenMessageIds.has(messageId)) {
-      this.#recordDuplicate({ sourceKind: "twitch", kind: "canonical", eventType: null });
-      this.#status = {
-        ...this.#status,
-        state: this.#status.state === "idle" ? "ready" : this.#status.state,
-        duplicateCount: this.#status.duplicateCount + 1,
-        message: "Duplicate Twitch EventSub message ignored"
-      };
-      return {
-        status: "duplicate",
-        messageId
-      };
-    }
-
-    try {
-      const event = normalizeTwitchEventSubNotification(message);
-      return await this.#deliverNormalizedEvent(event, {
-        duplicateMessage: "Duplicate Twitch EventSub message ignored",
-        failureMessage: "Twitch EventSub ingestion failed"
-      });
-    } catch (error) {
-      const messageText =
-        error instanceof TwitchEventNormalizationError ? error.message : "Twitch EventSub ingestion failed";
-      return this.#reject({
-        code: "EVENT_INGESTION_FAILED",
-        message: messageText,
-        exception: error,
-        ...getTwitchEventSubDiagnosticContext(message)
-      });
-    }
+  /** Records input an event source could not turn into an event, such as a payload that failed normalization. */
+  reject(diagnostic: Omit<EventIntakeDiagnostic, "referenceId">): Promise<Extract<EventIntakeResult, { status: "rejected" }>> {
+    return this.#reject(diagnostic);
   }
 
   async #deliverNormalizedEvent(
     event: unknown,
-    messages: { readonly duplicateMessage: string; readonly failureMessage: string },
+    failureMessage: string,
     effectTriggers?: readonly EffectTrigger[]
-  ): Promise<EventIngestionResult> {
+  ): Promise<EventIntakeResult> {
     const parsed = normalizedStreamEventSchema.safeParse(event);
     if (!parsed.success) {
       return this.#reject({
@@ -225,12 +158,6 @@ export class EventIngestionService {
     const diagnosticContext = getNormalizedEventDiagnosticContext(normalizedEvent);
     if (this.#seenMessageIds.has(normalizedEvent.id) || this.#inFlightMessageIds.has(normalizedEvent.id)) {
       this.#recordDuplicate({ sourceKind: normalizedEvent.ingestProvider, kind: "canonical", eventType: normalizedEvent.type });
-      this.#status = {
-        ...this.#status,
-        state: this.#status.state === "idle" ? "ready" : this.#status.state,
-        duplicateCount: this.#status.duplicateCount + 1,
-        message: messages.duplicateMessage
-      };
       return { status: "duplicate", messageId: normalizedEvent.id };
     }
 
@@ -238,14 +165,14 @@ export class EventIngestionService {
     try {
       const outcome = await this.#sink.handleEvent(normalizedEvent, parsedTriggers.data);
       this.#rememberMessageId(normalizedEvent.id);
-      if (outcome?.status === "duplicate") return this.#markDuplicate(normalizedEvent.id, messages.duplicateMessage);
-      if (outcome?.status === "merged") return this.#markDuplicate(normalizedEvent.id, "Event already received from another source; merged");
-      this.#markAccepted();
+      if (outcome?.status === "duplicate" || outcome?.status === "merged") {
+        return { status: "duplicate", messageId: normalizedEvent.id };
+      }
       return { status: "accepted", event: normalizedEvent };
     } catch (error) {
       return this.#reject({
         code: "EVENT_INGESTION_FAILED",
-        message: messages.failureMessage,
+        message: failureMessage,
         exception: error,
         ...diagnosticContext
       });
@@ -260,34 +187,11 @@ export class EventIngestionService {
     }
     // error-provenance: allow cleanup -- intake diagnostics are best effort; a recording failure must not change the duplicate result
     catch {
-      // The duplicate is still counted in the ingestion status.
+      // The caller still gets the duplicate result.
     }
   }
 
-  #markDuplicate(messageId: string, message: string): { readonly status: "duplicate"; readonly messageId: string } {
-    this.#status = {
-      ...this.#status,
-      state: this.#status.state === "idle" ? "ready" : this.#status.state,
-      duplicateCount: this.#status.duplicateCount + 1,
-      message
-    };
-    return { status: "duplicate", messageId };
-  }
-
-  #markAccepted(): void {
-    this.#status = {
-      state: "ready",
-      acceptedCount: this.#status.acceptedCount + 1,
-      duplicateCount: this.#status.duplicateCount,
-      rejectedCount: this.#status.rejectedCount,
-      lastEventAt: this.#now().toISOString(),
-      lastErrorAt: this.#status.lastErrorAt,
-      message: null,
-      referenceId: null
-    };
-  }
-
-  async #reject(diagnostic: Omit<EventIngestionDiagnostic, "referenceId">): Promise<{
+  async #reject(diagnostic: Omit<EventIntakeDiagnostic, "referenceId">): Promise<{
     readonly status: "rejected";
     readonly message: string;
     readonly referenceId: string;
@@ -303,18 +207,9 @@ export class EventIngestionService {
         // The journal may be the reason intake failed.
       }
     }
-    this.#status = {
-      ...this.#status,
-      state: "degraded",
-      rejectedCount: this.#status.rejectedCount + 1,
-      lastErrorAt: this.#now().toISOString(),
-      message,
-      referenceId
-    };
     try {
       await this.#onDiagnostic({ ...diagnostic, referenceId });
     } catch (loggingError) {
-      this.#status = { ...this.#status, message: "Event ingestion diagnostics logging failed" };
       throw new AggregateError(
         diagnostic.exception === undefined ? [loggingError] : [diagnostic.exception, loggingError],
         "Event ingestion and diagnostic logging failed",
@@ -338,7 +233,7 @@ export class EventIngestionService {
   }
 }
 
-function getNormalizedEventDiagnosticContext(event: unknown): Omit<EventIngestionDiagnostic, "code" | "message" | "referenceId"> {
+function getNormalizedEventDiagnosticContext(event: unknown): Omit<EventIntakeDiagnostic, "code" | "message" | "referenceId"> {
   if (!isRecord(event) || (event.ingestProvider !== "twitch" && event.ingestProvider !== "streamerbot")) {
     return {};
   }
