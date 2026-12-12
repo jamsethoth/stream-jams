@@ -133,7 +133,9 @@ test("production Twitch source creation uses authoritative totals and read-only 
     await sources.getByRole("textbox", { name: "Follower value name" }).fill("Synthetic followers");
     await sources.getByRole("button", { name: "Create follower value" }).click();
     const values = page.getByRole("region", { name: "Values", exact: true });
-    await expect(values.getByRole("cell", { name: "990", exact: true })).toBeVisible();
+    // The value is saved as 0 and the total arrives in the background; the Data page reloads every 5 s, so allow one full cycle after the server has it.
+    await expect.poll(async () => dataOverlayStateSchema.parse(await (await fixture.request("/data-overlays")).json()).values.find(value => value.name === "Synthetic followers")?.content).toBe(990);
+    await expect(values.getByRole("cell", { name: "990", exact: true })).toBeVisible({ timeout: 10_000 });
     expect(fixture.requests).toBe(1);
     const state = dataOverlayStateSchema.parse(await (await fixture.request("/data-overlays")).json());
     const follower = state.values.find(value => value.name === "Synthetic followers")!;
