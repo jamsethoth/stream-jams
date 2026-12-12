@@ -5,7 +5,7 @@ updates:
     schedule:
       interval: "weekly"
     ignore:
-      # BL-069: axe-core 4.14's label-content-name-mismatch fails Storybook until the Label in Name fixes land.
+      # BL-110: axe-core 4.14's label-content-name-mismatch fails Storybook until the Label in Name fixes land.
       - dependency-name: "@axe-core/playwright"
         versions: [">=4.14.0"]
     groups:
