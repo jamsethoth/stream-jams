@@ -83,6 +83,15 @@ export class TwitchOAuthAuthorizationError extends Error {
   }
 }
 
+export class TwitchProtectedAccountError extends Error {
+  readonly code = "TWITCH_ACCOUNT_PROTECTED";
+
+  constructor() {
+    super("This Twitch account is protected from dev and test runs. Connect the Twitch test account instead.");
+    this.name = "TwitchProtectedAccountError";
+  }
+}
+
 export class TwitchOAuthProviderError extends Error {
   readonly code = "TWITCH_OAUTH_PROVIDER_ERROR";
 
@@ -306,7 +315,7 @@ export class TwitchOAuthService {
     });
     assertValidatedTokenMatchesClient(validatedToken, this.#clientId);
     if (this.#protectedAccountIds.has(validatedToken.userId)) {
-      throw new TwitchOAuthProviderError("This Twitch account is protected from dev and test runs. Connect the Twitch test account instead.");
+      throw new TwitchProtectedAccountError();
     }
     const user = await this.#apiClient.getCurrentUser({
       accessToken: tokenGrant.accessToken,
