@@ -191,6 +191,7 @@ export class DefaultTwitchApiClient implements TwitchApiClient, TwitchRewardApiC
 
   async validateToken(input: TwitchValidateTokenRequest): Promise<TwitchValidatedToken> {
     const body = await this.#requestJson(this.#authBaseUrl + "/validate", {
+      signal: AbortSignal.timeout(15_000),
       headers: {
         authorization: "OAuth " + input.accessToken
       }

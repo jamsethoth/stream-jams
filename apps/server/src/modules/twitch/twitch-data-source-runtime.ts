@@ -94,7 +94,8 @@ export class TwitchDataSourceRuntime {
     this.#goals.configure(account);
     const matches = this.dependencies.service.getState().values.filter(value => value.source?.kind === "follower-total" && value.source.broadcasterId === account?.accountId && !value.source.invalidated);
     this.#status.follower = { state: sources.every(value => value.source?.kind !== "follower-total") ? "unconfigured" : !account ? "disconnected" : "invalid", broadcasterId: account?.accountId ?? null, valueIds: matches.map(value => value.id), updatedAt: null };
-    if (account && matches.length > 0) await this.#refresh(epoch, account.accountId);
+    // Startup, restore resume and OAuth connect must not wait on Twitch's network.
+    if (account && matches.length > 0) this.#launch(() => this.#refresh(epoch, account.accountId));
   }
   /** A follow hint schedules an authoritative refresh, never a local increment. */
   requestEarlyRefresh(): void {

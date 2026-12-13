@@ -25,7 +25,7 @@ async function fixture(configured = true) {
 afterEach(() => vi.useRealTimers());
 describe("authoritative Twitch follower source", () => {
   it("refreshes canonical Streamer.bot follow hints and rejects explicit wrong-account hints", async () => {
-    const f = await fixture(); await f.runtime.connectionChanged();
+    const f = await fixture(); await f.runtime.connectionChanged(); await vi.advanceTimersByTimeAsync(0);
     const event: BusEvent = { kind: "canonical", sequence: 1, busId: "synthetic-bus", eventId: "synthetic-follow", sourceKind: "streamerbot", sourceRegistrationId: null, receivedAt: new Date().toISOString(), correlationKey: null, effectTriggers: [], event: { id: "synthetic-follow", type: "follow", providerId: "twitch", sourcePlatform: "twitch", ingestProvider: "streamerbot", occurredAt: new Date().toISOString(), actor: { id: "synthetic-viewer", displayName: "Synthetic" }, amount: null, message: null, metadata: {} } };
     expect(f.runtime.handleBusEvent(event)).toBe("admitted");
     if (event.kind === "canonical") expect(f.runtime.handleBusEvent({ ...event, event: { ...event.event, metadata: { twitchBroadcasterUserId: "wrong-account" } } })).toBe("no-match");
@@ -33,19 +33,19 @@ describe("authoritative Twitch follower source", () => {
     await f.runtime.close(); f.db.close();
   });
   it("does no network work without an explicitly configured source and keeps optional goal scope separate", async () => {
-    const f = await fixture(false); await f.runtime.connectionChanged();
+    const f = await fixture(false); await f.runtime.connectionChanged(); await vi.advanceTimersByTimeAsync(0);
     expect(f.getFollowerTotal).not.toHaveBeenCalled();
     expect(f.runtime.getStatus()).toMatchObject({ follower: { state: "unconfigured", broadcasterId: "broadcaster" }, goals: { state: "reauthorization-required", missingScopes: ["channel:read:goals"] } });
     const account = await f.repository.findConnectedAccount();
     f.setAccount({ ...account!, scopes: [...account!.scopes, "channel:read:goals"] });
-    await f.runtime.connectionChanged();
+    await f.runtime.connectionChanged(); await vi.advanceTimersByTimeAsync(0);
     expect(f.runtime.getStatus().goals).toMatchObject({ state: "waiting", missingScopes: [] });
     await f.runtime.createFollowerSource("Follower total"); await vi.advanceTimersByTimeAsync(0);
     expect(f.getFollowerTotal).toHaveBeenCalledOnce();
     await f.runtime.close(); f.db.close();
   });
   it("replaces authoritative totals including decreases, polls at60s and throttles early hints", async () => {
-    const f = await fixture(); await f.runtime.connectionChanged();
+    const f = await fixture(); await f.runtime.connectionChanged(); await vi.advanceTimersByTimeAsync(0);
     expect(f.service.getState().values[0]?.content).toBe(1000);
     f.getFollowerTotal.mockResolvedValue({ total: 990, rateResetEpochMs: null });
     for (let i = 0; i < 20; i++) f.runtime.requestEarlyRefresh();
@@ -60,20 +60,20 @@ describe("authoritative Twitch follower source", () => {
     const f = await fixture(); let resolve!: (value: { total: number; rateResetEpochMs: null }) => void;
     f.getFollowerTotal.mockImplementationOnce(() => new Promise(accept => { resolve = accept; }));
     const old = f.runtime.connectionChanged(); await vi.advanceTimersByTimeAsync(0);
-    await f.runtime.connectionChanged();
-    resolve({ total: 123, rateResetEpochMs: null }); await old;
+    await f.runtime.connectionChanged(); await vi.advanceTimersByTimeAsync(0);
+    resolve({ total: 123, rateResetEpochMs: null }); await old; await vi.advanceTimersByTimeAsync(0);
     expect(f.service.getState().values[0]?.content).toBe(1000);
     const oldAccount = await f.repository.findConnectedAccount(); f.setAccount({ ...oldAccount!, accountId: "different" });
-    await f.runtime.connectionChanged(); expect(f.statuses.get("value-1")).toEqual({ state: "invalid" });
+    await f.runtime.connectionChanged(); await vi.advanceTimersByTimeAsync(0); expect(f.statuses.get("value-1")).toEqual({ state: "invalid" });
     expect(f.runtime.getStatus().follower.state).toBe("invalid");
     expect(f.service.getState().values[0]?.source?.invalidated).toBe(true);
-    f.setAccount(oldAccount); await f.runtime.connectionChanged();
+    f.setAccount(oldAccount); await f.runtime.connectionChanged(); await vi.advanceTimersByTimeAsync(0);
     expect(f.runtime.getStatus().follower.state).toBe("invalid"); expect(f.runtime.getStatus().follower.valueIds).toEqual([]);
-    f.setAccount(null); await f.runtime.connectionChanged(); expect(f.runtime.getStatus().follower.state).toBe("disconnected");
+    f.setAccount(null); await f.runtime.connectionChanged(); await vi.advanceTimersByTimeAsync(0); expect(f.runtime.getStatus().follower.state).toBe("disconnected");
     await f.runtime.close(); f.db.close();
   });
   it("keeps stale grace from first failure and honors later reset and retry-after beyond nominal cap", async () => {
-    const f = await fixture(); await f.runtime.connectionChanged();
+    const f = await fixture(); await f.runtime.connectionChanged(); await vi.advanceTimersByTimeAsync(0);
     const reset = Date.now() + 700_000;
     f.getFollowerTotal.mockRejectedValueOnce(new TwitchApiHttpError(429, reset, 800_000));
     await vi.advanceTimersByTimeAsync(60_000);
@@ -86,7 +86,7 @@ describe("authoritative Twitch follower source", () => {
   });
   it("backs off exponentially and never lets failed initial fetch expose saved provider content", async () => {
     const f = await fixture(); f.service.replaceTwitchFollowerTotal("broadcaster", 500);
-    f.getFollowerTotal.mockRejectedValue(new TwitchApiHttpError(503)); await f.runtime.connectionChanged();
+    f.getFollowerTotal.mockRejectedValue(new TwitchApiHttpError(503)); await f.runtime.connectionChanged(); await vi.advanceTimersByTimeAsync(0);
     expect(f.statuses.get("value-1")).toEqual({ state: "invalid" });
     await vi.advanceTimersByTimeAsync(10_000); expect(f.getFollowerTotal).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(19_999); expect(f.getFollowerTotal).toHaveBeenCalledTimes(2);
@@ -94,7 +94,7 @@ describe("authoritative Twitch follower source", () => {
     await f.runtime.close(); f.db.close();
   });
   it("protects source writes and reset membership while allowing saved baseline goals", async () => {
-    const f = await fixture(); await f.runtime.connectionChanged(); const value = f.service.getState().values[0]!;
+    const f = await fixture(); await f.runtime.connectionChanged(); await vi.advanceTimersByTimeAsync(0); const value = f.service.getState().values[0]!;
     for (const command of [{ action: "set", content: 1, expectedRevision: value.revision }, { action: "add", amount: 1 }, { action: "subtract", amount: 1 }, { action: "reset" }] as const) expect(() => f.service.commandValue(value.id, command)).toThrow("read-only");
     expect(() => f.service.updateValue(value.id, { resetDefault: 2 })).toThrow("read-only");
     expect(() => f.service.updateValue(value.id, { resetGroupId: null })).toThrow("read-only");
@@ -106,20 +106,33 @@ describe("authoritative Twitch follower source", () => {
   it("chunks future rate deadlines to the Node timer maximum without a1ms retry loop", async () => {
     const f = await fixture(); const timer = vi.spyOn(globalThis, "setTimeout");
     f.getFollowerTotal.mockRejectedValue(new TwitchApiHttpError(429, Date.now() + 3_000_000_000));
-    await f.runtime.connectionChanged();
+    await f.runtime.connectionChanged(); await vi.advanceTimersByTimeAsync(0);
     expect(timer.mock.calls.at(-1)?.[1]).toBe(2_147_483_647);
     await vi.advanceTimersByTimeAsync(100); expect(f.getFollowerTotal).toHaveBeenCalledOnce();
     timer.mockRestore(); await f.runtime.close(); f.db.close();
   });
   it("invalidates in-flight source work before maintenance and revalidates after restore", async () => {
-    const f = await fixture(); await f.runtime.connectionChanged();
+    const f = await fixture(); await f.runtime.connectionChanged(); await vi.advanceTimersByTimeAsync(0);
     let resolve!: (value: { total: number; rateResetEpochMs: null }) => void;
     f.getFollowerTotal.mockImplementationOnce(() => new Promise(accept => { resolve = accept; }));
     f.runtime.requestEarlyRefresh(); await vi.advanceTimersByTimeAsync(10_000);
     f.runtime.suspendForMaintenance(); expect(f.statuses.get("value-1")).toEqual({ state: "invalid" });
     resolve({ total: 777, rateResetEpochMs: null }); await vi.advanceTimersByTimeAsync(0);
     expect(f.service.getState().values[0]?.content).toBe(1000);
-    f.getFollowerTotal.mockResolvedValue({ total: 990, rateResetEpochMs: null }); await f.runtime.resumeAfterMaintenance();
+    f.getFollowerTotal.mockResolvedValue({ total: 990, rateResetEpochMs: null }); await f.runtime.resumeAfterMaintenance(); await vi.advanceTimersByTimeAsync(0);
+    expect(f.service.getState().values[0]?.content).toBe(990); expect(f.statuses.get("value-1")).toEqual({ state: "current" });
+    await f.runtime.close(); f.db.close();
+  });
+  it("returns from connection changes and restore resume while a follower refresh is stalled", async () => {
+    const f = await fixture(); const resolvers: ((value: { total: number; rateResetEpochMs: null }) => void)[] = [];
+    f.getFollowerTotal.mockImplementation(() => new Promise(accept => { resolvers.push(accept); }));
+    let settled = 0;
+    void f.runtime.connectionChanged().then(() => settled++);
+    await vi.advanceTimersByTimeAsync(0); expect(settled).toBe(1); expect(f.getFollowerTotal).toHaveBeenCalledOnce();
+    f.runtime.suspendForMaintenance(); void f.runtime.resumeAfterMaintenance().then(() => settled++);
+    await vi.advanceTimersByTimeAsync(0); expect(settled).toBe(2); expect(f.getFollowerTotal).toHaveBeenCalledTimes(2);
+    for (const resolve of resolvers) resolve({ total: 990, rateResetEpochMs: null });
+    await vi.advanceTimersByTimeAsync(0);
     expect(f.service.getState().values[0]?.content).toBe(990); expect(f.statuses.get("value-1")).toEqual({ state: "current" });
     await f.runtime.close(); f.db.close();
   });
