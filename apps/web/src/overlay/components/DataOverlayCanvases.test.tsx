@@ -1,10 +1,10 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { projectDataOverlays, type DataOverlayProjection, type DataProjectedElement } from "@stream-jams/core";
 import { dataPreviewFixture } from "../../management/data-overlays/data-preview-fixtures.js";
 import { DataOverlayCanvases } from "./DataOverlayCanvases.js";
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.useRealTimers(); });
 function projection(): DataOverlayProjection {
   return projectDataOverlays(dataPreviewFixture(), { runtimeId: "preview", output: "browser", targetProfileId: "landscape",
     nowEpochMs: 0, moduleEnabled: true, outputPaused: false, resolveAssetId: () => true });
@@ -48,6 +48,18 @@ describe("DataOverlayCanvases", () => {
     expect(container.textContent).toBe("40 / 100Community challenge");
     rerender(<DataOverlayCanvases projection={data} resolveAssetUrl={() => "/tiny.svg?v=2"} />);
     expect(container.querySelector("img")).toHaveAttribute("src", "/tiny.svg?v=2");
+  });
+  it("retries a failed image at the same URL with bounded backoff", () => {
+    vi.useFakeTimers();
+    const { container } = render(<DataOverlayCanvases projection={projection()} resolveAssetUrl={() => "/tiny.svg"} />);
+    fireEvent.error(container.querySelector("img")!);
+    expect(container.querySelector("img")).toBeNull();
+    act(() => { vi.advanceTimersByTime(1_000); });
+    fireEvent.error(container.querySelector("img")!);
+    act(() => { vi.advanceTimersByTime(1_999); });
+    expect(container.querySelector("img")).toBeNull();
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(container.querySelector("img")).toHaveAttribute("src", "/tiny.svg");
   });
   it("preserves element DOM identities across revisions and renders shape order", () => {
     const data = projection();

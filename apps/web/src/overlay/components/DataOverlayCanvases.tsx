@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { timerProfileDimensions, type DataOverlayProjection, type DataProjectedElement } from "@stream-jams/core";
 import "./DataOverlayCanvases.css";
 
@@ -46,8 +46,15 @@ function DataElement({ element, index, resolveAssetUrl }: {
 }
 
 function DataImage({ src, fit, style, id }: { readonly src: string; readonly fit: "contain" | "cover" | "fill"; readonly style: CSSProperties; readonly id: string }) {
-  const [failed, setFailed] = useState(false);
-  if (failed) return null;
+  const [failures, setFailures] = useState(0);
+  const [waiting, setWaiting] = useState(false);
+  useEffect(() => {
+    if (!waiting) return;
+    // Asset authorization can refuse briefly (busy snapshot, rate limit), so retry hidden with bounded backoff.
+    const timer = setTimeout(() => setWaiting(false), Math.min(60_000, 1_000 * 2 ** (failures - 1)));
+    return () => clearTimeout(timer);
+  }, [waiting, failures]);
+  if (waiting) return null;
   return <img alt="" className="data-overlay-element" data-element-id={id} draggable={false} referrerPolicy="no-referrer"
-    src={src} style={{ ...style, objectFit: fit }} onError={() => setFailed(true)} />;
+    src={src} style={{ ...style, objectFit: fit }} onLoad={() => setFailures(0)} onError={() => { setFailures(count => count + 1); setWaiting(true); }} />;
 }
