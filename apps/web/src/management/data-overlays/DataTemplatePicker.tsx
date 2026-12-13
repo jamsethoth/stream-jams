@@ -64,7 +64,12 @@ export function DataTemplatePicker({ api, state, canvas, assetApi, onApplied, on
 
   }, [needsSource, twitchSourcesApi]);
 
-  const sourceReady = !needsSource || sourceError === null && (sourceStatus?.follower.state === "current" || sourceStatus?.follower.state === "stale");
+  const sourceReady = !needsSource || sourceError === null && sourceStatus !== null;
+  const sourceKinds = [...new Set(selected?.slots.flatMap(slot => slot.requiredSource ? [slot.requiredSource.kind] : []) ?? [])];
+  // Follower totals and Creator Goals report readiness separately; a slot accepts only values whose own source is ready.
+  const readySourceValueIds = sourceStatus === null ? [] : [
+    ...(sourceStatus.follower.state === "current" || sourceStatus.follower.state === "stale" ? sourceStatus.follower.valueIds : []),
+    ...sourceStatus.goals.bindings.filter(binding => binding.state === "current" || binding.state === "stale").map(binding => binding.valueId)];
 
   const mappingsReady = selected?.slots.every(slot => {
 
@@ -76,7 +81,7 @@ export function DataTemplatePicker({ api, state, canvas, assetApi, onApplied, on
 
     const valueId = entry.kind === "value" ? entry.valueId : entry.kind === "goal" ? state.goals.find(goal => goal.id === entry.goalId)?.valueId : undefined;
 
-    return valueId !== undefined && (sourceStatus?.follower.valueIds.includes(valueId) ?? false);
+    return valueId !== undefined && readySourceValueIds.includes(valueId);
 
   }) ?? false;
 
@@ -130,9 +135,9 @@ export function DataTemplatePicker({ api, state, canvas, assetApi, onApplied, on
 
           {canvas ? <Group><TextInput required label="Insert x" type="number" min={0} value={x} disabled={busy} onChange={event => setX(event.currentTarget.value)} /><TextInput required label="Insert y" type="number" min={0} value={y} disabled={busy} onChange={event => setY(event.currentTarget.value)} /></Group> : <TextInput required label="Template canvas name" value={name} disabled={busy} onChange={event => setName(event.currentTarget.value)} />}
 
-          {needsSource ? <p role="status">Twitch follower source: {sourceError ? "status unavailable. Check Data and retry." : sourceStatus?.follower.state ?? "checking readiness…"}. {sourceReady ? "" : "Configure or reconnect in Data before applying this template."}</p> : null}
+          {needsSource ? <p role="status">{sourceKinds.map(kind => `${kind === "creator-goal" ? "Twitch Creator Goals" : "Twitch follower source"}: ${sourceError ? "status unavailable. Check Data and retry" : (kind === "creator-goal" ? sourceStatus?.goals.state : sourceStatus?.follower.state) ?? "checking readiness…"}.`).join(" ")} {sourceReady && mappingsReady ? "" : "Configure or reconnect in Data before applying this template."}</p> : null}
 
-          {selected.slots.map(slot => <TemplateSlotMapping key={`${selected.id}:${slot.id}`} slot={slot} state={state} sourceValueIds={sourceStatus?.follower.valueIds} disabled={busy} onChange={mapping => setMappings(current => [...current.filter(item => item.slotId !== slot.id), mapping])} />)}
+          {selected.slots.map(slot => <TemplateSlotMapping key={`${selected.id}:${slot.id}`} slot={slot} state={state} sourceValueIds={readySourceValueIds} disabled={busy} onChange={mapping => setMappings(current => [...current.filter(item => item.slotId !== slot.id), mapping])} />)}
 
           <Group><Button type="submit" disabled={busy || deleting !== null || !sourceReady || !mappingsReady}>{canvas ? "Insert independent layers" : "Create disabled canvas"}</Button>{selected.origin === "user" ? <Button color="red" variant="light" disabled={busy} onClick={() => { setDeleting(selected); setError(null); }}>Delete saved template</Button> : null}</Group>
 

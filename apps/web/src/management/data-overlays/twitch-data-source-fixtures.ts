@@ -1,4 +1,4 @@
-import type { TwitchDataSourceStatus } from "@stream-jams/core";
+import type { DataOverlayState, TwitchDataSourceStatus } from "@stream-jams/core";
 import { dataPreviewFixture } from "./data-preview-fixtures.js";
 import type { TwitchDataSourcesApi } from "./twitch-data-sources-api.js";
 export function twitchDataStatus(follower: TwitchDataSourceStatus["follower"]["state"] = "unconfigured", goals: TwitchDataSourceStatus["goals"]["state"] = "waiting"): TwitchDataSourceStatus {
@@ -23,4 +23,11 @@ export function creatorGoalsStatus(state: TwitchDataSourceStatus["goals"]["state
   ];
   status.goals.bindings = [{ goalId: "goal", valueId: "counter", selectedGoalId: state === "ended" ? null : "follower-goal", state, units: "followers" }];
   return status;
+}
+/** Preview state whose "Challenge goal" is a native Creator Goal bound as in creatorGoalsStatus. */
+export function creatorGoalDataState(): DataOverlayState {
+  const state = dataPreviewFixture();
+  state.values = state.values.map(value => value.id === "counter" ? { ...value, content: 0, source: { provider: "twitch" as const, kind: "creator-goal" as const, broadcasterId: "123", binding: { mode: "active-type" as const, type: "follower" } } } : value);
+  state.goals = state.goals.map(goal => goal.id === "goal" ? { ...goal, mode: "fixed-target" as const, target: 1, source: { provider: "twitch" as const, kind: "creator-goal" as const } } : goal);
+  return state;
 }

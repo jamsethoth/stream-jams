@@ -6,7 +6,7 @@ import { createStoryAssetApi, createStoryManagementApi } from "../../stories/moc
 import { DataTemplatePicker } from "./DataTemplatePicker.js";
 import { SaveDataTemplateDialog } from "./SaveDataTemplateDialog.js";
 import { DataCanvasEditor } from "./DataCanvasEditor.js";
-import { createTwitchDataFixture } from "./twitch-data-source-fixtures.js";
+import { createTwitchDataFixture, creatorGoalDataState, creatorGoalsStatus } from "./twitch-data-source-fixtures.js";
 import { createDataTemplateFixture, dataTemplateFixture } from "./data-template-fixtures.js";
 import { dataPreviewFixture } from "./data-preview-fixtures.js";
 import { createDataManagementFixture } from "./data-management-fixtures.js";
@@ -38,6 +38,20 @@ describe("Data templates", () => {
     renderManagement(<DataTemplatePicker api={api} twitchSourcesApi={createTwitchDataFixture()} state={dataPreviewFixture()} onApplied={() => undefined} onCancel={() => undefined} />);
     await user.selectOptions(await screen.findByLabelText("Template"), template.id);
     expect(screen.getByRole("button", { name: "Create disabled canvas" })).toBeDisabled(); expect(screen.getByRole("link", { name: "Data" })).toHaveAttribute("href", "/manage/data"); expect(screen.queryByLabelText("Count initial value")).not.toBeInTheDocument();
+  });
+  it("maps a Creator Goal slot to a ready native goal and applies it", async () => {
+    const template = dataTemplateFixture("goal"); template.slots[0]!.requiredSource = { provider: "twitch", kind: "creator-goal" };
+    const api = createDataTemplateFixture([template]); const user = userEvent.setup();
+    const state = creatorGoalDataState();
+    const status = creatorGoalsStatus("current"); status.follower = { ...status.follower, state: "unconfigured", valueIds: [] };
+    const onApplied = vi.fn();
+    renderManagement(<DataTemplatePicker api={api} twitchSourcesApi={createTwitchDataFixture(status)} state={state} onApplied={onApplied} onCancel={() => undefined} />);
+    await user.selectOptions(await screen.findByLabelText("Template"), template.id);
+    await user.selectOptions(await screen.findByLabelText("Map Session"), await screen.findByRole("option", { name: "Challenge goal" }));
+    const apply = screen.getByRole("button", { name: "Create disabled canvas" });
+    await waitFor(() => expect(apply).toBeEnabled());
+    await user.click(apply);
+    await waitFor(() => expect(onApplied).toHaveBeenCalled());
   });
   it("saves a selection and replaces a user template only through an explicit submit", async () => {
     const template = { ...dataTemplateFixture(), id: "user-template", origin: "user" as const }; const api = createDataTemplateFixture([template]); api.save = vi.fn(api.save); const canvas = dataPreviewFixture().canvases[0]!; const user = userEvent.setup();
