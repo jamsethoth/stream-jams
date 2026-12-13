@@ -589,6 +589,36 @@ describe("optional Creator Goal subscriptions", () => {
     expect(harness.sockets).toHaveLength(1);
     expect(harness.sockets[0]?.closeCount).toBe(0);
   });
+  it("treats a 409 goal subscription as already active on setup and on retry", async () => {
+    const setup = createClientHarness();
+    setup.apiClient.failSubscriptionType = "channel.goal.progress";
+    setup.apiClient.subscriptionFailure = new TwitchEventSubApiError(409);
+    setup.client.connect(inputWithGoals()); await setup.sockets[0]?.emitMessage(sessionWelcome("session-1"));
+    expect(setup.client.getStatus()).toMatchObject({ state: "connected", goalSubscriptionFailure: null });
+    expect(setup.client.getStatus().subscriptionTypes.filter((type) => type.startsWith("channel.goal."))).toHaveLength(3);
+    expect(setup.scheduled).toEqual([]);
+    const retry = createClientHarness();
+    retry.apiClient.failSubscriptionType = "channel.goal.progress";
+    retry.apiClient.subscriptionFailure = new TwitchEventSubApiError(502);
+    retry.client.connect(inputWithGoals()); await retry.sockets[0]?.emitMessage(sessionWelcome("session-1"));
+    expect(retry.client.getStatus()).toMatchObject({ goalSubscriptionFailure: "temporary" });
+    retry.apiClient.subscriptionFailure = new TwitchEventSubApiError(409);
+    retry.runScheduled(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+    expect(retry.client.getStatus()).toMatchObject({ state: "connected", goalSubscriptionFailure: null });
+    expect(retry.client.getStatus().subscriptionTypes).toContain("channel.goal.progress");
+    expect(retry.scheduled).toEqual([1000]);
+  });
+  it("hands a 401 goal subscription failure to token refresh without closing alert intake", async () => {
+    let authorizationFailures = 0;
+    const harness = createClientHarness({ onAuthorizationFailure() { authorizationFailures += 1; } });
+    harness.apiClient.failSubscriptionType = "channel.goal.progress";
+    harness.apiClient.subscriptionFailure = new TwitchEventSubApiError(401);
+    harness.client.connect(inputWithGoals()); await harness.sockets[0]?.emitMessage(sessionWelcome("session-1"));
+    await Promise.resolve(); await Promise.resolve();
+    expect(authorizationFailures).toBe(1);
+    expect(harness.sockets[0]?.closeCount).toBe(0);
+    expect(harness.client.getStatus()).toMatchObject({ state: "connected", goalSubscriptionFailure: "reauthorization-required" });
+  });
   it("ignores optional retry callbacks after replacement or goal revocation", async () => {
     const harness = createClientHarness();
     harness.apiClient.failSubscriptionType = "channel.goal.progress";

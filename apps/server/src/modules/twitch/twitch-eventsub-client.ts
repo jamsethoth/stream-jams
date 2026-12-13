@@ -112,6 +112,11 @@ interface PersistentFailure {
   readonly referenceId: string;
 }
 
+/** Twitch answers 409 when the subscription already exists, for example after a lost create response. */
+function isExistingSubscription(error: unknown): boolean {
+  return error instanceof TwitchEventSubApiError && error.status === 409;
+}
+
 export class TwitchEventSubApiError extends Error {
   readonly code = "TWITCH_EVENTSUB_API_FAILED";
 
@@ -391,6 +396,7 @@ export class TwitchEventSubClient {
           } catch (error) {
             if (!this.#isCurrentConnection(connectionGeneration, socket)) return;
             if (!subscription.type.startsWith("channel.goal.")) throw error;
+            if (isExistingSubscription(error)) { activeSubscriptionTypes.push(subscription.type); continue; }
             this.#failedGoalSubscriptions.push(subscription);
             this.#recordGoalSubscriptionFailure(error);
           }
@@ -451,6 +457,11 @@ export class TwitchEventSubClient {
 
   #recordGoalSubscriptionFailure(error: unknown): void {
     const requiresAuthorization = error instanceof TwitchEventSubApiError && (error.status === 401 || error.status === 403);
+    // An expired token refreshes; the refreshed connection reconnects and recreates every subscription.
+    if (error instanceof TwitchEventSubApiError && error.status === 401) void Promise.resolve().then(() => this.#onAuthorizationFailure()).catch(
+      // error-provenance: allow expected -- the goal source already reports reauthorization; alert intake continues
+      () => {}
+    );
     this.#setStatus({ ...this.#status, goalSubscriptionFailure:
       requiresAuthorization || this.#status.goalSubscriptionFailure === "reauthorization-required"
         ? "reauthorization-required" : "temporary" });
@@ -476,8 +487,10 @@ export class TwitchEventSubClient {
     if (connection === null) return;
     for (const subscription of [...this.#failedGoalSubscriptions]) {
       try {
-        const created = await this.#apiClient.createSubscription({ accessToken: connection.accessToken, clientId: connection.clientId, subscription });
-        if (created.status !== "enabled" || created.type !== subscription.type) throw new TwitchEventSubResponseError();
+        try {
+          const created = await this.#apiClient.createSubscription({ accessToken: connection.accessToken, clientId: connection.clientId, subscription });
+          if (created.status !== "enabled" || created.type !== subscription.type) throw new TwitchEventSubResponseError();
+        } catch (error) { if (!isExistingSubscription(error)) throw error; }
         if (epoch !== this.#goalRetryEpoch || !this.#isCurrentConnection(connectionGeneration, socket)) return;
         this.#failedGoalSubscriptions = this.#failedGoalSubscriptions.filter((pending) => pending.type !== subscription.type);
         this.#setStatus({ ...this.#status, subscriptionTypes: [...this.#status.subscriptionTypes, subscription.type],
