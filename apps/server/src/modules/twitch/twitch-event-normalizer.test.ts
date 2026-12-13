@@ -611,6 +611,8 @@ describe("Creator Goal canonical notifications", () => {
   });
   it("preserves bounded unknown goal types for display without silently binding them", () => {
     expect(normalizeTwitchEventSubNotification(goalNotification("progress", { type: "future_goal_type" }))).toMatchObject({ goalType: "future_goal_type" });
+    // Real Twitch sends "follow" (dev account, 2026-12-13) where the Helix reference says "follower".
+    expect(normalizeTwitchEventSubNotification(goalNotification("begin", { type: "follow" }))).toMatchObject({ goalType: "follower" });
   });
   it.each([{ current_amount: -1 }, { current_amount: Number.MAX_SAFE_INTEGER + 1 }, { current_amount: 1.5 },
     { target_amount: 0 }, { type: "x".repeat(129) }, { description: "x".repeat(257) },

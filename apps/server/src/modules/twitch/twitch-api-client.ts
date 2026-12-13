@@ -83,6 +83,10 @@ export interface TwitchRewardApiClient {
 }
 export const twitchCreatorGoalSchema = twitchCreatorGoalRecordSchema;
 export type TwitchCreatorGoal = z.infer<typeof twitchCreatorGoalSchema>;
+/** Real Twitch reports follower goals as "follow" (seen on the dev account, 2026-12-13); the Helix reference says "follower". */
+export function normalizeTwitchGoalType(type: string): string {
+  return type === "follow" ? "follower" : type;
+}
 export interface TwitchDataApiClient {
   getFollowerTotal(input: TwitchCustomRewardsRequest): Promise<{ total: number; rateResetEpochMs: number | null }>;
   /** providerTimeEpochMs is the Helix response Date, so live goal events can be ordered on Twitch's clock. */
@@ -243,7 +247,7 @@ export class DefaultTwitchApiClient implements TwitchApiClient, TwitchRewardApiC
   }
   async getCreatorGoals(input: TwitchCustomRewardsRequest): Promise<{ goals: TwitchCreatorGoal[]; rateResetEpochMs: number | null; providerTimeEpochMs: number | null }> {
     const response = await this.#requestData("/goals", input);
-    const helixGoal = twitchCreatorGoalSchema.omit({ started_at: true }).extend({ created_at: z.string().datetime({ offset: true }) }).transform(({ created_at, ...goal }) => ({ ...goal, started_at: created_at }));
+    const helixGoal = twitchCreatorGoalSchema.omit({ started_at: true }).extend({ created_at: z.string().datetime({ offset: true }) }).transform(({ created_at, ...goal }) => ({ ...goal, type: normalizeTwitchGoalType(goal.type), started_at: created_at }));
     const parsed = z.object({ data: z.array(helixGoal).refine(goals => new Set(goals.map(goal => goal.id)).size === goals.length, "Duplicate goal IDs") }).safeParse(await readJsonResponse(response));
     if (!parsed.success || parsed.data.data.some(goal => goal.broadcaster_id !== input.broadcasterId)) throw new TwitchApiResponseError();
     const providerTime = Date.parse(response.headers.get("date") ?? "");

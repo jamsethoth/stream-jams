@@ -19,6 +19,9 @@ describe("Twitch documented data APIs", () => {
     const client = new DefaultTwitchApiClient({ fetch: async () => Response.json({ data: [goal, { ...goal, id: "goal-2", type: "future-goal" }] }) });
     const { created_at, ...fields } = goal;
     await expect(client.getCreatorGoals(request)).resolves.toMatchObject({ goals: [{ ...fields, started_at: created_at }, { id: "goal-2", type: "future-goal" }] });
+    // Real Twitch returned "follow" for a follower goal on the dev account (2026-12-13).
+    const real = new DefaultTwitchApiClient({ fetch: async () => Response.json({ data: [{ ...goal, type: "follow" }] }) });
+    await expect(real.getCreatorGoals(request)).resolves.toMatchObject({ goals: [{ type: "follower" }] });
     const dated = new DefaultTwitchApiClient({ fetch: async () => Response.json({ data: [] }, { headers: { date: "Sun, 11 Oct 2026 12:00:01 GMT" } }) });
     await expect(dated.getCreatorGoals(request)).resolves.toMatchObject({ providerTimeEpochMs: Date.parse("2026-10-11T12:00:01Z") });
     const undated = new DefaultTwitchApiClient({ fetch: async () => Response.json({ data: [] }, { headers: { date: "not a date" } }) });

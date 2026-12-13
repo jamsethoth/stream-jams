@@ -1,4 +1,5 @@
 import { normalizedStreamEventSchema } from "@stream-jams/core";
+import { normalizeTwitchGoalType } from "./twitch-api-client.js";
 import type {
   CheerEvent,
   CommunityGiftEvent,
@@ -156,7 +157,7 @@ function normalizeGoal(message: TwitchEventSubNotificationMessage, type: "goal_b
   }
   const result = normalizedStreamEventSchema.safeParse({
     ...baseEvent(message, broadcasterId, requiredString(event.broadcaster_user_name)),
-    type, amount: null, broadcasterId, goalId: event.id, goalType: event.type,
+    type, amount: null, broadcasterId, goalId: event.id, goalType: typeof event.type === "string" ? normalizeTwitchGoalType(event.type) : event.type,
     description: event.description, currentAmount: event.current_amount,
     targetAmount: event.target_amount, startedAt: event.started_at,
     ...(type === "goal_end" ? { endedAt: event.ended_at, isAchieved: event.is_achieved } : {})
