@@ -140,15 +140,20 @@ function registerWebSocketClient(
       clientId = result.clientId;
       if (closed) { overlayGateway.unregisterClient(clientId); return; }
       const ticket = overlayGateway.reserveComposition(clientId);
-      const composition = await dependencies.overlayCompositionService.resolveModuleOutput({ moduleId: accessRequest.moduleId!, overlayId: accessRequest.overlayId, purpose: accessRequest.purpose,
-        ...(accessRequest.targetProfileId == null ? {} : { targetProfileId: accessRequest.targetProfileId }) });
+      let composition: Awaited<ReturnType<typeof dependencies.overlayCompositionService.resolveModuleOutput>>;
+      try {
+        composition = await dependencies.overlayCompositionService.resolveModuleOutput({ moduleId: accessRequest.moduleId!, overlayId: accessRequest.overlayId, purpose: accessRequest.purpose,
+          ...(accessRequest.targetProfileId == null ? {} : { targetProfileId: accessRequest.targetProfileId }) });
+      }
+      // error-provenance: allow expected -- the client's own composition request reports this; live playback keeps the socket
+      catch { return; }
       overlayGateway.deliverComposition(clientId, composition, ticket);
     }
   }).catch(
-    // error-provenance: allow expected -- composition failures close transparently and retire registered recipients
+    // error-provenance: allow expected -- registration failures close transparently and retire registered recipients
     () => {
     if (clientId !== null) overlayGateway.unregisterClient(clientId);
-    socket.close(1011, "Overlay composition unavailable");
+    socket.close(1011, "Overlay registration unavailable");
   });
 }
 
