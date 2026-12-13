@@ -29,9 +29,12 @@ export class TwitchGoalSourceRuntime {
   configure(account: TwitchAccount | null): void {
     const accountChanged = account?.accountId !== this.#account?.accountId;
     if (accountChanged) { this.#ready = false; this.#session = ""; }
+    const confirmedAt = accountChanged ? null : this.#status.updatedAt;
     this.#invalidate(accountChanged); this.#account = account;
-    this.#status = { state: !account ? "disconnected" : !account.scopes.includes("channel:read:goals") ? "reauthorization-required" : "waiting", missingScopes: account && !account.scopes.includes("channel:read:goals") ? ["channel:read:goals"] : [], broadcasterId: account?.accountId ?? null, updatedAt: null, activeGoals: [], bindings: [] };
-    this.reconcile();
+    const scoped = account?.scopes.includes("channel:read:goals") ?? false;
+    this.#status = { state: !account ? "disconnected" : !scoped ? "reauthorization-required" : "waiting", missingScopes: account && !scoped ? ["channel:read:goals"] : [], broadcasterId: account?.accountId ?? null, updatedAt: scoped ? confirmedAt : null, activeGoals: [], bindings: [] };
+    // Values confirmed for this account stay visible as stale until the next snapshot.
+    if (scoped && confirmedAt !== null) this.#markUnavailable("stale"); else this.reconcile();
     if (this.#ready && account?.scopes.includes("channel:read:goals")) this.#launchSnapshot();
   }
   statusChanged(status: TwitchEventSubStatus): void {
@@ -41,8 +44,10 @@ export class TwitchGoalSourceRuntime {
     this.#session = session; this.#ready = ready;
     this.#invalidate();
     if (!this.#account || !this.#account.scopes.includes("channel:read:goals")) return;
-    if (ready) { this.#status.state = "waiting"; this.reconcile(); this.#launchSnapshot(); }
-    else { this.#markUnavailable(status.goalSubscriptionFailure === "reauthorization-required" ? "reauthorization-required" : status.state === "connected" ? this.#status.updatedAt === null ? "error" : "stale" : "disconnected"); }
+    // A short EventSub interruption or re-snapshot keeps confirmed values visible as stale.
+    const confirmed = this.#status.updatedAt !== null;
+    if (ready) { if (confirmed) this.#markUnavailable("stale"); else { this.#status.state = "waiting"; this.reconcile(); } this.#launchSnapshot(); }
+    else { this.#markUnavailable(status.goalSubscriptionFailure === "reauthorization-required" ? "reauthorization-required" : confirmed ? "stale" : status.state === "connected" ? "error" : "disconnected"); }
   }
   reconcile(): void {
     const values = this.dependencies.service.getState().values.filter(value => value.source?.kind === "creator-goal");

@@ -16,11 +16,15 @@ The system SHALL provide a read-only follower-total value from Twitch's follower
 - **THEN** the older response is discarded
 
 ### Requirement: Rate-limit-aware refresh
-Follower refresh SHALL back off exponentially on 429 and 5xx responses and honor Twitch's rate-limit reset. The nominal delay SHALL cap at five minutes; a later provider deadline SHALL take precedence. A failed refresh SHALL mark a previously validated source stale until the next success; an initial failure SHALL keep saved content hidden.
+Follower refresh SHALL back off exponentially on 429 and 5xx responses and honor Twitch's rate-limit reset. The nominal delay SHALL cap at five minutes; a later provider deadline SHALL take precedence. A failed refresh SHALL mark a previously validated source stale until the next success; an initial failure SHALL keep saved content hidden. A follower total or Creator Goal confirmed since startup SHALL stay stale, not invalid, while an EventSub interruption, a same-account reconnection or a newly added source makes it fetch again. Startup, an account change and a backup restore SHALL keep values hidden until their first successful fetch.
 
 #### Scenario: Rate limited
 - **WHEN** Twitch returns 429 with a reset 30 seconds away
 - **THEN** the next attempt waits at least until the reset and the source is stale meanwhile
+
+#### Scenario: Short interruption
+- **WHEN** EventSub reconnects mid-stream after a Creator Goal value was confirmed
+- **THEN** the value stays visible as stale until the new snapshot completes
 
 ### Requirement: Creator Goals as a list
 The goal source SHALL keep every active Creator Goal with its ID, type, current amount, target and timestamps. It SHALL snapshot after EventSub goal subscriptions are active, apply begin, progress and end events, and buffer at most 100 events during a snapshot, taking a new snapshot on overflow. Reconnect SHALL take a new snapshot.

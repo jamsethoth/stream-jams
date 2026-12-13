@@ -136,6 +136,24 @@ describe("authoritative Twitch follower source", () => {
     expect(f.service.getState().values[0]?.content).toBe(990); expect(f.statuses.get("value-1")).toEqual({ state: "current" });
     await f.runtime.close(); f.db.close();
   });
+  it("keeps a confirmed follower total visible as stale while reconnecting or adding another source", async () => {
+    const f = await fixture(); await f.runtime.connectionChanged(); await vi.advanceTimersByTimeAsync(0);
+    expect(f.statuses.get("value-1")).toEqual({ state: "current" });
+    const resolvers: ((value: { total: number; rateResetEpochMs: null }) => void)[] = [];
+    f.getFollowerTotal.mockImplementation(() => new Promise(accept => { resolvers.push(accept); }));
+    const seen: DataSourceStatus[] = []; const setStatus = f.statuses.set.bind(f.statuses);
+    f.statuses.set = (id, status) => { if (id === "value-1") seen.push(status); return setStatus(id, status); };
+    await f.runtime.connectionChanged(); await vi.advanceTimersByTimeAsync(0);
+    expect(f.statuses.get("value-1")).toEqual({ state: "stale", staleSinceEpochMs: Date.now() });
+    expect(seen.some(status => status.state === "invalid")).toBe(false);
+    expect(f.runtime.getStatus().follower.state).toBe("stale");
+    await f.runtime.createFollowerSource("Second followers"); await vi.advanceTimersByTimeAsync(0);
+    expect(f.statuses.get("value-1")).toMatchObject({ state: "stale" }); expect(f.statuses.get("value-2")).toEqual({ state: "invalid" });
+    for (const resolve of resolvers) resolve({ total: 990, rateResetEpochMs: null });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.statuses.get("value-1")).toEqual({ state: "current" }); expect(f.statuses.get("value-2")).toEqual({ state: "current" });
+    await f.runtime.close(); f.db.close();
+  });
   it("fails closed if source status is absent after restore", async () => {
     const f = await fixture(); f.service.createCanvas({ name: "Source", enabled: true, order: 0, targetProfileId: "landscape", outputs: { browser: true, desktop: true }, elements: [{ id: "text", kind: "text", order: 0, x: 0, y: 0, width: 100, height: 30, visible: true, stalePolicy: "retain-last", binding: { kind: "value", valueId: "value-1" }, literalText: "", format: { thousandsSeparator: false, prefix: "", suffix: "", overflow: "wrap" }, style: { fontSizePx: 16, color: "#FFFFFFFF", fontWeight: 400, align: "left" } }] });
     expect(projectDataOverlays(f.service.getState(), { runtimeId: "test", output: "browser", targetProfileId: "landscape", nowEpochMs: Date.now(), moduleEnabled: true, outputPaused: false, resolveAssetId: () => false }).canvases[0]?.elements).toEqual([]);

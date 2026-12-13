@@ -99,6 +99,25 @@ describe("live Creator Goal source", () => {
     expect(f.runtime.getStatus().bindings).toHaveLength(1);
     await f.runtime.close(); f.db.close();
   });
+  it("keeps confirmed goal values visible as stale through EventSub reconnects and same-account reconfiguration", async () => {
+    const f = fixture(); f.runtime.statusChanged(ready); await vi.advanceTimersByTimeAsync(0);
+    const valueId = f.service.getState().values[0]!.id;
+    expect(f.statuses.get(valueId)).toEqual({ state: "current" });
+    const reconnectAt = Date.now();
+    f.runtime.statusChanged({ ...ready, state: "reconnecting", sessionId: null, subscriptionTypes: [] });
+    expect(f.statuses.get(valueId)).toEqual({ state: "stale", staleSinceEpochMs: reconnectAt });
+    let resolve!: (value: { goals: typeof goal[]; rateResetEpochMs: null }) => void;
+    f.getCreatorGoals.mockImplementationOnce(() => new Promise(accept => { resolve = accept; }));
+    await vi.advanceTimersByTimeAsync(1_000); f.runtime.statusChanged({ ...ready, sessionId: "session-2" }); await vi.advanceTimersByTimeAsync(0);
+    expect(f.statuses.get(valueId)).toEqual({ state: "stale", staleSinceEpochMs: reconnectAt });
+    resolve({ goals: [goal], rateResetEpochMs: null }); await vi.advanceTimersByTimeAsync(0);
+    expect(f.statuses.get(valueId)).toEqual({ state: "current" });
+    f.runtime.configure(f.account);
+    expect(f.statuses.get(valueId)).toMatchObject({ state: "stale" });
+    f.runtime.configure({ ...f.account, accountId: "other" });
+    expect(f.statuses.get(valueId)).toEqual({ state: "invalid" });
+    await f.runtime.close(); f.db.close();
+  });
   it("distinguishes temporary optional subscription failures from permission revocation", async () => {
     const f = fixture();
     const incomplete = { ...ready, subscriptionTypes: ["channel.follow"] };

@@ -80,20 +80,28 @@ export class TwitchDataSourceRuntime {
     const epoch = ++this.#epoch;
     clearTimeout(this.#timer);
     clearTimeout(this.#staleExpiry);
+    const previous = this.#status.follower;
+    const staleSince = this.#staleSince ?? this.#now();
     this.#failures = 0; this.#staleSince = null; this.#notBefore = 0;
     const sources = this.dependencies.service.getState().values.filter(value => value.source);
+    // Totals confirmed in this run stay visible as stale while they are fetched again; goal values are settled by the goal source.
+    const confirmed = new Set(previous.updatedAt === null ? [] : previous.valueIds);
     const currentIds = new Set(sources.map(value => value.id));
     for (const id of this.#ownedIds) if (!currentIds.has(id)) this.dependencies.setStatus(id, null);
     this.#ownedIds = currentIds;
     this.#fingerprint = JSON.stringify(sources.filter(value => value.source?.kind === "follower-total").map(value => [value.id, value.source]));
-    for (const value of sources) this.dependencies.setStatus(value.id, { state: "invalid" });
+    for (const value of sources) if (value.source?.kind === "follower-total" && !confirmed.has(value.id)) this.dependencies.setStatus(value.id, { state: "invalid" });
     const account = await this.dependencies.repository.findConnectedAccount();
     if (this.#closed || epoch !== this.#epoch) return;
     if (account) this.dependencies.service.invalidateTwitchBindingsExcept(account.accountId);
     if (epoch !== this.#epoch) return;
     this.#goals.configure(account);
     const matches = this.dependencies.service.getState().values.filter(value => value.source?.kind === "follower-total" && value.source.broadcasterId === account?.accountId && !value.source.invalidated);
-    this.#status.follower = { state: sources.every(value => value.source?.kind !== "follower-total") ? "unconfigured" : !account ? "disconnected" : "invalid", broadcasterId: account?.accountId ?? null, valueIds: matches.map(value => value.id), updatedAt: null };
+    const kept = account?.accountId === previous.broadcasterId ? matches.filter(value => confirmed.has(value.id)) : [];
+    for (const value of sources) if (confirmed.has(value.id) && !kept.some(item => item.id === value.id)) this.dependencies.setStatus(value.id, { state: "invalid" });
+    for (const value of kept) this.dependencies.setStatus(value.id, { state: "stale", staleSinceEpochMs: staleSince });
+    if (kept.length > 0) this.#staleSince = staleSince;
+    this.#status.follower = { state: sources.every(value => value.source?.kind !== "follower-total") ? "unconfigured" : !account ? "disconnected" : kept.length > 0 ? "stale" : "invalid", broadcasterId: account?.accountId ?? null, valueIds: matches.map(value => value.id), updatedAt: kept.length > 0 ? previous.updatedAt : null };
     // Startup, restore resume and OAuth connect must not wait on Twitch's network.
     if (account && matches.length > 0) this.#launch(() => this.#refresh(epoch, account.accountId));
   }
