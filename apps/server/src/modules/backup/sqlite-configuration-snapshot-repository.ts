@@ -280,6 +280,7 @@ export class SqliteConfigurationSnapshotRepository implements ConfigurationSnaps
     if (errors.length > 0) throw new TypeError(`Invalid backup configuration: ${errors.join(" ")}`);
 
     runInTransaction(this.connection, () => {
+      const currentDataRevision = Number((this.connection.prepare("SELECT revision FROM data_overlay_meta WHERE id = 1").get() as { revision?: unknown } | undefined)?.revision ?? 0);
       this.connection.prepare("DELETE FROM overlay_keys").run();
       this.connection.prepare("DELETE FROM twitch_accounts").run();
       this.connection.prepare("DELETE FROM timer_automation_credential").run();
@@ -288,8 +289,10 @@ export class SqliteConfigurationSnapshotRepository implements ConfigurationSnaps
         this.connection.prepare(`DELETE FROM ${definition.name}`).run();
       }
       for (const definition of tableDefinitions) {
-        if (definition.name === "data_overlay_meta" && input.tables.data_overlay_meta === undefined) {
-          insertCapturedRows(this.connection, definition.name, [{ id: 1, revision: 0 }]);
+        if (definition.name === "data_overlay_meta") {
+          // Open Data and Operator pages drop lower revisions, so a restore always moves the revision forward.
+          const archivedRevision = Number(input.tables.data_overlay_meta?.[0]?.revision ?? 0);
+          insertCapturedRows(this.connection, definition.name, [{ id: 1, revision: Math.max(currentDataRevision, archivedRevision) + 1 }]);
           continue;
         }
         if (definition.name === "screen_effect_sets" && input.tables.screen_effect_sets === undefined) {

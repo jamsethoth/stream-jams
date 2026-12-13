@@ -51,14 +51,16 @@ describe("SqliteConfigurationSnapshotRepository", () => {
     const point = repository.captureRestorePoint();
     const snapshot = repository.snapshot();
     expect(repository.validate({ ...snapshot, appConfig: {} })).toEqual([]);
+    data.mutate(state => { state.revision += 200; });
     repository.replace({ tables: snapshot.tables, assets: [seededAsset()] });
-    expect(data.read()).toEqual({ ...before, canvases: before.canvases.map(canvas => ({ ...canvas, enabled: false })) });
+    // Open Data and Operator pages drop lower revisions, so a restore always moves the revision forward.
+    expect(data.read()).toEqual({ ...before, revision: before.revision + 201, canvases: before.canvases.map(canvas => ({ ...canvas, enabled: false })) });
     repository.restoreRestorePoint(point);
     expect(data.read()).toEqual(before);
     const legacy = structuredClone(snapshot.tables);
     dataOverlayBackupTables.forEach(name => { delete legacy[name]; });
     repository.replace({ tables: legacy, assets: [seededAsset()] });
-    expect(data.read()).toEqual({ revision: 0, values: [], goals: [], resetGroups: [], canvases: [], pinnedValueIds: [] });
+    expect(data.read()).toEqual({ revision: before.revision + 1, values: [], goals: [], resetGroups: [], canvases: [], pinnedValueIds: [] });
   });
 
   it("preserves Twitch source provenance in backups and rejects forged ownership before restore", () => {
@@ -81,7 +83,8 @@ describe("SqliteConfigurationSnapshotRepository", () => {
     const expected = service.getState();
     expect(repository.validate({ ...snapshot, appConfig: {} })).toEqual([]);
     repository.replace({ tables: snapshot.tables, assets: [seededAsset()] });
-    expect(service.getState()).toEqual(expected);
+    const restored = { ...expected, revision: expected.revision + 1 };
+    expect(service.getState()).toEqual(restored);
     for (const mutate of [
       (document: Record<string, unknown>) => { delete document.source; },
       (document: Record<string, unknown>) => { document.source = { provider: "twitch", kind: "creator-goal", token: "forged" }; }
@@ -89,11 +92,11 @@ describe("SqliteConfigurationSnapshotRepository", () => {
       const forged = structuredClone(snapshot); const row = forged.tables.data_goals![0]!;
       const document = JSON.parse(String(row.document)); mutate(document); row.document = JSON.stringify(document);
       expect(repository.validate({ ...forged, appConfig: {} }).length).toBeGreaterThan(0);
-      expect(service.getState()).toEqual(expected);
+      expect(service.getState()).toEqual(restored);
     }
     const invalidated = service.invalidateTwitchBindingsExcept("new-account");
     const invalidSnapshot = repository.snapshot(); repository.replace({ tables: invalidSnapshot.tables, assets: [seededAsset()] });
-    expect(service.getState()).toEqual(invalidated);
+    expect(service.getState()).toEqual({ ...invalidated, revision: invalidated.revision + 1 });
   });
   it("rejects malformed state, mismatched or foreign references, duplicate names and incompatible images before mutation", () => {
     const data = seedData(database);
