@@ -21,4 +21,5 @@
 - [x] 4.3 Playwright: an overlay reloaded during an outage shows the fallback page, then the live overlay returns without action; management is not controlled.
 - [x] 4.4 Real OBS: OBS restarted during an outage and a shutdown-when-hidden source shown during an outage both recover once Stream Jams is listening.
 - [x] 4.5 Docs: runbook note on the Refresh-while-down limitation and a backlog row for an OBS WebSocket refresh follow-up.
-- [ ] 4.6 Maintainer starts their own OBS scene collection before Stream Jams and confirms every Stream Jams source appears once Stream Jams starts.
+- [x] 4.6 Maintainer starts their own OBS scene collection before Stream Jams and confirms every Stream Jams source appears once Stream Jams starts.
+  - Checked 2026-12-13 on the dev OBS (`C:\StreamJamsDev\obs`, collection `StreamJamsDev`, a copy of the maintainer's scenes with 6 Stream Jams sources: alerts landscape and vertical, timers, screen effects, videos, music), with the maintainer's approval to use the dev OBS for this. With Stream Jams running, all 6 loaded live and registered `/overlay/offline-worker.js`. OBS was closed and Stream Jams stopped; OBS then started during the outage and all 6 showed the transparent fallback for 30 s (no browser error page). Stream Jams was started and all 6 were live by the first check after it reported healthy, with no action in OBS.
