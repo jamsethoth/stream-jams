@@ -14,6 +14,20 @@ describe("independent Creator Goal snapshot algorithms", () => {
     state.update(epoch, { kind: "end", goalId: goal.id, occurredAtEpochMs: 1003 });
     state.update(epoch, { kind: "upsert", goal, occurredAtEpochMs: 1002 }); expect(state.list()).toEqual([]);
   });
+  it("orders live updates after a snapshot on Twitch's clock, not the local clock", () => {
+    // Local clock 30 s fast: the snapshot starts at local 31_000 while Twitch's response is dated 1_000.
+    const fast = new TwitchGoalSnapshotState(); const epoch = fast.beginSnapshot(31_000);
+    fast.update(epoch, { kind: "upsert", goal: { ...goal, current_amount: 6 }, occurredAtEpochMs: 1_500 });
+    expect(fast.finishSnapshot(epoch, [goal], 1_000)).toBe("applied");
+    expect(fast.list()[0]?.current_amount).toBe(6);
+    fast.update(epoch, { kind: "upsert", goal: { ...goal, current_amount: 7 }, occurredAtEpochMs: 2_000 });
+    expect(fast.list()[0]?.current_amount).toBe(7);
+    // Local clock slow: a replayed update from before Twitch's response must not overwrite it.
+    const slow = new TwitchGoalSnapshotState(); const next = slow.beginSnapshot(0);
+    expect(slow.finishSnapshot(next, [goal], 30_000)).toBe("applied");
+    slow.update(next, { kind: "upsert", goal: { ...goal, current_amount: 3 }, occurredAtEpochMs: 10_000 });
+    expect(slow.list()[0]?.current_amount).toBe(5);
+  });
   it("enforces epoch invalidation and the100-event buffer bound requiring a fresh snapshot", () => {
     const state = new TwitchGoalSnapshotState(); const epoch = state.beginSnapshot(1000);
     for (let i = 0; i <= 100; i++) state.update(epoch, { kind: "upsert", goal, occurredAtEpochMs: 1001 + i });

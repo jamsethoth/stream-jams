@@ -48,10 +48,11 @@ export class TwitchGoalSnapshotState {
       this.#buffer.push(structuredClone(update));
     } else this.#apply(update);
   }
-  finishSnapshot(epoch: number, goals: readonly TwitchCreatorGoal[]): "applied" | "obsolete" | "resnapshot-required" {
+  /** Live updates carry Twitch timestamps, so the snapshot is placed on Twitch's clock when the response says when it was made. */
+  finishSnapshot(epoch: number, goals: readonly TwitchCreatorGoal[], providerTimeEpochMs: number | null = null): "applied" | "obsolete" | "resnapshot-required" {
     if (epoch !== this.#epoch || this.#snapshotAt === null) return "obsolete";
     if (this.#overflow) return "resnapshot-required";
-    const snapshotAt = this.#snapshotAt;
+    const snapshotAt = providerTimeEpochMs ?? this.#snapshotAt;
     this.#goals = new Map(goals.filter(goal => !this.#ended.has(goal.id)).map(goal => [goal.id, structuredClone(goal)]));
     this.#watermark = Math.max(this.#watermark, snapshotAt);
     this.#snapshotAt = null;

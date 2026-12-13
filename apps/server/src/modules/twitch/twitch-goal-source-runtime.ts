@@ -99,7 +99,7 @@ export class TwitchGoalSourceRuntime {
       const result = await this.dependencies.apiClient.getCreatorGoals({ broadcasterId: account.accountId, accessToken, clientId: this.dependencies.clientId });
       if (epoch !== this.#epoch || this.#closed) return;
       if (result.goals.some(goal => goal.broadcaster_id !== account.accountId)) throw new TwitchApiResponseError();
-      if (this.#snapshot.finishSnapshot(snapshotEpoch, result.goals) === "resnapshot-required") { this.#schedule(Math.max(this.dependencies.now(), result.rateResetEpochMs ?? 0), epoch); return; }
+      if (this.#snapshot.finishSnapshot(snapshotEpoch, result.goals, result.providerTimeEpochMs ?? null) === "resnapshot-required") { this.#schedule(Math.max(this.dependencies.now(), result.rateResetEpochMs ?? 0), epoch); return; }
       this.#status.state = "current"; this.#status.missingScopes = []; this.#status.updatedAt = new Date(this.dependencies.now()).toISOString();
       this.#staleSince = null; this.#failures = 0; clearTimeout(this.#expiry); this.reconcile();
     } catch (error) {

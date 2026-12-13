@@ -19,6 +19,10 @@ describe("Twitch documented data APIs", () => {
     const client = new DefaultTwitchApiClient({ fetch: async () => Response.json({ data: [goal, { ...goal, id: "goal-2", type: "future-goal" }] }) });
     const { created_at, ...fields } = goal;
     await expect(client.getCreatorGoals(request)).resolves.toMatchObject({ goals: [{ ...fields, started_at: created_at }, { id: "goal-2", type: "future-goal" }] });
+    const dated = new DefaultTwitchApiClient({ fetch: async () => Response.json({ data: [] }, { headers: { date: "Sun, 11 Oct 2026 12:00:01 GMT" } }) });
+    await expect(dated.getCreatorGoals(request)).resolves.toMatchObject({ providerTimeEpochMs: Date.parse("2026-10-11T12:00:01Z") });
+    const undated = new DefaultTwitchApiClient({ fetch: async () => Response.json({ data: [] }, { headers: { date: "not a date" } }) });
+    await expect(undated.getCreatorGoals(request)).resolves.toMatchObject({ providerTimeEpochMs: null });
     const misspelled = new DefaultTwitchApiClient({ fetch: async () => Response.json({ data: [{ ...fields, started_at: created_at }] }) });
     await expect(misspelled.getCreatorGoals(request)).rejects.toThrow("invalid");
     const wrong = new DefaultTwitchApiClient({ fetch: async () => Response.json({ data: [{ ...goal, broadcaster_id: "other" }] }) });

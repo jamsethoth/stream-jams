@@ -85,7 +85,8 @@ export const twitchCreatorGoalSchema = twitchCreatorGoalRecordSchema;
 export type TwitchCreatorGoal = z.infer<typeof twitchCreatorGoalSchema>;
 export interface TwitchDataApiClient {
   getFollowerTotal(input: TwitchCustomRewardsRequest): Promise<{ total: number; rateResetEpochMs: number | null }>;
-  getCreatorGoals(input: TwitchCustomRewardsRequest): Promise<{ goals: TwitchCreatorGoal[]; rateResetEpochMs: number | null }>;
+  /** providerTimeEpochMs is the Helix response Date, so live goal events can be ordered on Twitch's clock. */
+  getCreatorGoals(input: TwitchCustomRewardsRequest): Promise<{ goals: TwitchCreatorGoal[]; rateResetEpochMs: number | null; providerTimeEpochMs?: number | null }>;
 }
 
 export interface TwitchApiClientOptions {
@@ -240,12 +241,13 @@ export class DefaultTwitchApiClient implements TwitchApiClient, TwitchRewardApiC
     if (!parsed.success) throw new TwitchApiResponseError({ cause: parsed.error });
     return { total: parsed.data.total, rateResetEpochMs: rateReset(response) };
   }
-  async getCreatorGoals(input: TwitchCustomRewardsRequest): Promise<{ goals: TwitchCreatorGoal[]; rateResetEpochMs: number | null }> {
+  async getCreatorGoals(input: TwitchCustomRewardsRequest): Promise<{ goals: TwitchCreatorGoal[]; rateResetEpochMs: number | null; providerTimeEpochMs: number | null }> {
     const response = await this.#requestData("/goals", input);
     const helixGoal = twitchCreatorGoalSchema.omit({ started_at: true }).extend({ created_at: z.string().datetime({ offset: true }) }).transform(({ created_at, ...goal }) => ({ ...goal, started_at: created_at }));
     const parsed = z.object({ data: z.array(helixGoal).refine(goals => new Set(goals.map(goal => goal.id)).size === goals.length, "Duplicate goal IDs") }).safeParse(await readJsonResponse(response));
     if (!parsed.success || parsed.data.data.some(goal => goal.broadcaster_id !== input.broadcasterId)) throw new TwitchApiResponseError();
-    return { goals: parsed.data.data, rateResetEpochMs: rateReset(response) };
+    const providerTime = Date.parse(response.headers.get("date") ?? "");
+    return { goals: parsed.data.data, rateResetEpochMs: rateReset(response), providerTimeEpochMs: Number.isFinite(providerTime) ? providerTime : null };
   }
   async #requestData(path: string, input: TwitchCustomRewardsRequest): Promise<Response> {
     let response: Response;
