@@ -12,7 +12,9 @@ const defaultBudgets = {
   // @stream-jams/core as side-effect free (apps/web/vite.config.ts), which drops unused core
   // schema modules and recovers more than that: measured 148.04 KiB overlay, 182.21 KiB operator.
   // Budgets keep about 1 KiB headroom; do not raise them without a measured justification.
-  overlay: 149 * 1024,
+  // 2026-12-13: main measured 148.97 KiB overlay; the OBS offline-fallback worker registration adds 0.16 KiB
+  // (149.13 KiB), so the overlay budget moves to 149.5 KiB (maintainer approved).
+  overlay: 149.5 * 1024,
   operator: 183.5 * 1024,
   management: 250 * 1024
 };
