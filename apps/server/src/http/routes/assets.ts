@@ -246,14 +246,18 @@ function registerOverlayAssetRoutes(
       rawKey
     });
   };
-  // Share the budget across keys and asset URLs, independently of operator requests.
+  // Only refused requests (bad keys, unknown assets) spend the shared budget: every local overlay
+  // comes from 127.0.0.1 and re-fetches no-store media, so counting successes would throttle busy streams.
   const limiter = new LocalManagementRateLimiter({ maxRequests: 600, windowMs: 60_000 });
   const rateLimitPreHandler: preHandlerHookHandler = async (request, reply) => {
-    const decision = limiter.consume({ clientId: request.ip, routeId: "overlay-assets" });
-    if (!decision.allowed) {
-      reply.header("retry-after", String(decision.retryAfterSeconds));
+    const retryAfterSeconds = limiter.exhaustedFor({ clientId: request.ip, routeId: "overlay-assets" });
+    if (retryAfterSeconds !== null) {
+      reply.header("retry-after", String(retryAfterSeconds));
       return sendHttpError(reply, 429, { code: "OVERLAY_ASSET_RATE_LIMITED", message: "Too many overlay asset requests" });
     }
+  };
+  const countRefusal = async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+    if (reply.statusCode >= 400 && reply.statusCode < 500 && reply.statusCode !== 429) limiter.consume({ clientId: request.ip, routeId: "overlay-assets" });
   };
   const modulePreHandler = createOverlayAuthPreHandler({
     overlayAccessService: dependencies.overlayAccessService,
@@ -266,10 +270,10 @@ function registerOverlayAssetRoutes(
     onAuthorized
   });
 
-  app.get("/overlay/modules/:moduleId/:purpose/:overlayKey/assets/:assetId", { preHandler: [rateLimitPreHandler, modulePreHandler] }, async (request, reply) =>
+  app.get("/overlay/modules/:moduleId/:purpose/:overlayKey/assets/:assetId", { onResponse: countRefusal, preHandler: [rateLimitPreHandler, modulePreHandler] }, async (request, reply) =>
     sendOverlayAsset(request, reply, dependencies, authorizedAccess.get(request))
   );
-  app.get("/overlay/unified/:purpose/:overlayKey/assets/:assetId", { preHandler: [rateLimitPreHandler, unifiedPreHandler] }, async (request, reply) =>
+  app.get("/overlay/unified/:purpose/:overlayKey/assets/:assetId", { onResponse: countRefusal, preHandler: [rateLimitPreHandler, unifiedPreHandler] }, async (request, reply) =>
     sendOverlayAsset(request, reply, dependencies, authorizedAccess.get(request))
   );
 }

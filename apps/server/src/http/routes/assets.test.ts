@@ -94,6 +94,19 @@ describe("asset routes", () => {
       expect((await app.inject({ url: "/assets", headers: authHeaders })).statusCode).toBe(200);
     } finally { await app.close(); }
   });
+  it("never throttles authorized local overlay media while failed requests stay bounded", async () => {
+    const access = createOverlayAccessService(["ovl_busy"]);
+    const key = await access.seedHistoricalKey({ overlayId: "default", moduleId: "alerts", purpose: "live", scope: "module" });
+    const { app, authHeaders } = await createAppWithAssets({ overlayAccessService: access });
+    try {
+      await app.inject({ method: "POST", url: "/assets/import", headers: { ...authHeaders, "content-type": "application/octet-stream", "x-stream-jams-file-name": "test.png", "x-stream-jams-mime-type": "image/png" }, payload: pngBytes });
+      const url = `/overlay/modules/alerts/live/${key.rawKey}/assets/asset_1`;
+      // A sub bomb across landscape and vertical sources re-fetches no-store media far past 600 a minute.
+      for (let index = 0; index < 700; index += 1) expect((await app.inject({ url, headers: { range: "bytes=0-" } })).statusCode).toBe(206);
+      for (let index = 0; index < 600; index += 1) expect((await app.inject({ url: `/overlay/modules/alerts/live/wrong_${index}/assets/asset_1` })).statusCode).toBe(401);
+      expect((await app.inject({ url: "/overlay/modules/alerts/live/wrong_again/assets/asset_1" })).statusCode).toBe(429);
+    } finally { await app.close(); }
+  });
   it("serves scoped grants and exact owned overlay versions without granting management access", async () => {
     const access = createOverlayAccessService(["ovl_versions"]);
     const key = await access.seedHistoricalKey({ overlayId: "default", moduleId: "alerts", purpose: "live", scope: "module" });
