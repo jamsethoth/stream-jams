@@ -43,6 +43,8 @@ export function projectDataOverlays(state: DataOverlayState, options: DataProjec
           const goal = resolveGoal(element.binding.goalId, element);
           if (!goal) return null;
           content = goal[element.binding.field];
+          // Percentage and fill are the only fractional fields; on-stream text shows at most two decimals.
+          if (typeof content === "number" && !Number.isInteger(content)) content = Number(content.toFixed(2));
         }
         return { ...geometry, kind: "text", text: formatDataContent(content, element.format), overflow: element.format.overflow, style: { ...element.style } };
       }

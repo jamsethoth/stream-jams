@@ -115,6 +115,14 @@ describe("projection edge cases", () => {
     const invalidGoal = projectDataOverlays({ ...state, values: [{ ...value, kind: "text", content: "970", resetDefault: "0" }], canvases: [{ ...canvas, elements: [bar] }] }, projectionOptions);
     expect(invalidGoal.canvases[0]?.elements).toEqual([]);
   });
+  it("shows goal percentage and fill text with at most two decimals and no exponent", () => {
+    const fieldText = (additionalAmount: number, field: "percentage" | "fill") => projectDataOverlays({ ...state, values: [{ ...value, content: 1 }], goals: [{ ...goal, baseline: 0, additionalAmount }],
+      canvases: [{ ...canvas, elements: [{ ...text, binding: { kind: "goal", goalId: "goal", field }, format: { ...text.format, suffix: field === "percentage" ? "%" : "" } }] }] }, projectionOptions).canvases[0]?.elements[0];
+    expect(fieldText(3, "percentage")).toMatchObject({ text: "33.33%" });
+    expect(fieldText(3, "fill")).toMatchObject({ text: "0.33" });
+    expect(fieldText(10_000_000, "fill")).toMatchObject({ text: "0" });
+    expect(fieldText(1, "percentage")).toMatchObject({ text: "100%" });
+  });
   it("resolves only registered asset IDs and emits no paths or callback metadata", () => {
     expect(renderElements([image]).canvases[0]?.elements).toEqual([]);
     const result = renderElements([image], { resolveAssetId: id => id === "asset" });
