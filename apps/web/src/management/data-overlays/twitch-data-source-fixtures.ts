@@ -27,7 +27,7 @@ export function creatorGoalsStatus(state: TwitchDataSourceStatus["goals"]["state
 /** Preview state whose "Challenge goal" is a native Creator Goal bound as in creatorGoalsStatus. */
 export function creatorGoalDataState(): DataOverlayState {
   const state = dataPreviewFixture();
-  state.values = state.values.map(value => value.id === "counter" ? { ...value, content: 0, source: { provider: "twitch" as const, kind: "creator-goal" as const, broadcasterId: "123", binding: { mode: "active-type" as const, type: "follower" } } } : value);
+  state.values = state.values.map(value => value.id === "counter" && value.kind === "integer" ? { ...value, content: 0, source: { provider: "twitch" as const, kind: "creator-goal" as const, broadcasterId: "123", binding: { mode: "active-type" as const, type: "follower" } } } : value);
   state.goals = state.goals.map(goal => goal.id === "goal" ? { ...goal, mode: "fixed-target" as const, target: 1, source: { provider: "twitch" as const, kind: "creator-goal" as const } } : goal);
   return state;
 }
