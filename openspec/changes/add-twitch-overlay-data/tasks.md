@@ -28,4 +28,5 @@ The canonical capability now includes authoritative follow hints and live Creato
 
 - [x] 5.1 Run lint, typecheck, tests, build, Storybook gates, Playwright and strict OpenSpec validation for the live integration; record exact results in the integration evidence.
 - [ ] 5.2 Verify against a real Twitch account: follower total, creating and replacing a follower goal, and the missing-scope path. Record the result.
+  - 2026-12-13, dev instance with the dev test account (no `channel:read:goals`): the follower total read the real total (2) and became current in about 0.3 s; adding a second follower source kept the first current or stale, never invalid; the goal source reported `reauthorization-required` with `channel:read:goals` missing. Still open: reauthorize with the goals scope, then create and replace a follower goal on Twitch.
 - [x] 5.3 Sync canonical specs and remove BL-062. Remove creator goals from BL-020.
