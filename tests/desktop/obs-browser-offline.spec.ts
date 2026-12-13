@@ -17,6 +17,11 @@ test("actual OBS sources loaded during a Stream Jams outage recover without oper
   const installed = process.env.STREAM_JAMS_TEST_OBS_DIR;
   if (installed === undefined) throw new Error("Set STREAM_JAMS_TEST_OBS_DIR to an installed OBS 32.2.2 directory; this acceptance requires real OBS with browser and websocket plugins");
   await access(join(installed, "bin/64bit/obs64.exe"));
+  // Same CI renderer contract as obs-browser-security.spec.ts.
+  const renderer = process.env.STREAM_JAMS_TEST_OBS_RENDERER;
+  if (renderer !== undefined && renderer !== "d3d11-ci") throw new Error("STREAM_JAMS_TEST_OBS_RENDERER must be unset or d3d11-ci.");
+  if (renderer === "d3d11-ci" && process.env.GITHUB_ACTIONS !== "true") throw new Error("d3d11-ci is restricted to GITHUB_ACTIONS=true and the Microsoft Basic Render Driver.");
+  const rendererArguments = renderer === "d3d11-ci" ? ["--enable-gpu", "--use-gl=angle", "--use-angle=d3d11", "--ignore-gpu-blocklist"] : [];
   const root = await mkdtemp(join(tmpdir(), "stream-jams-obs-offline-"));
   const runtime = await createProviderSecurityRuntimeFixture();
   const [cdpPort, websocketPort] = [await unusedPort(), await unusedPort()];
@@ -57,7 +62,7 @@ test("actual OBS sources loaded during a Stream Jams outage recover without oper
     }));
     const executable = join(portable, "bin/64bit/obs64.exe");
     const startObs = async () => {
-      obs = spawn(executable, ["--portable", "--multi", "--minimize-to-tray", "--disable-updater", "--only-bundled-plugins", "--disable-missing-files-check", "--disable-shutdown-check", "--profile", "Offline", "--collection", "Offline", `--remote-debugging-port=${cdpPort}`], { cwd: dirname(executable), windowsHide: true, stdio: "ignore" });
+      obs = spawn(executable, [...rendererArguments, "--portable", "--multi", "--minimize-to-tray", "--disable-updater", "--only-bundled-plugins", "--disable-missing-files-check", "--disable-shutdown-check", "--profile", "Offline", "--collection", "Offline", `--remote-debugging-port=${cdpPort}`], { cwd: dirname(executable), windowsHide: true, stdio: "ignore" });
       await expect.poll(async () => (await fetch(`http://127.0.0.1:${cdpPort}/json/version`).catch(() => null))?.ok ?? false, { timeout: 60_000 }).toBe(true);
       control = await connectObsWebSocket(websocketPort);
     };
