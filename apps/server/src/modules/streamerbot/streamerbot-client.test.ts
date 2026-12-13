@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
   StreamerBotProtocolError,
+  parseEventsMap,
   type StreamerBotEventEnvelope,
   type StreamerBotInvalidEvent,
   type StreamerBotSocket,
@@ -226,6 +227,32 @@ describe("StreamerBotClient", () => {
     });
 
     await expect(events).resolves.toEqual(availableEvents);
+  });
+
+  it("rejects a GetEvents catalog over the shared bounds before reading any event type", async () => {
+    const types = (count: number) => Array.from({ length: count }, (_, index) => `Event${index}`);
+    const atBound = Object.fromEntries(Array.from({ length: 100 }, (_, index) => [`Source${index}`, types(index === 0 ? 500 : 1)]));
+    expect(parseEventsMap(atBound)).toEqual(atBound);
+
+    let reads = 0;
+    const counted = <T extends object>(target: T): T => new Proxy(target, {
+      get(object, key, receiver) {
+        if (typeof key === "string" && /^\d+$/.test(key)) reads += 1;
+        return Reflect.get(object, key, receiver) as unknown;
+      }
+    });
+    const tooManyTypes = { Twitch: counted(types(501)) };
+    const tooManySources = counted(Object.fromEntries(Array.from({ length: 101 }, (_, index) => [String(index), ["Follow"]])));
+
+    expect(() => parseEventsMap(tooManyTypes)).toThrow("Streamer.bot events response exceeded the catalog bounds");
+    expect(() => parseEventsMap(tooManySources)).toThrow("Streamer.bot events response exceeded the catalog bounds");
+    expect(reads).toBe(0);
+
+    const harness = createConnectedClientHarness({ requestIds: ["events-1"] });
+    const events = harness.client.getEvents();
+    await harness.sockets[0]?.emitMessage({ id: "events-1", request: "GetEvents", status: "ok", events: { Twitch: types(501) } });
+    await expect(events).rejects.toThrow("Streamer.bot events response exceeded the catalog bounds");
+    expect(harness.client.getStatus()).toMatchObject({ state: "error", message: "Streamer.bot response was invalid", pendingRequestCount: 0 });
   });
 
   it("gets events and preserves category key casing", async () => {

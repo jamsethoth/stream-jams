@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { buildLocalWebSocketUrl, type StreamerBotSubscriptionSelection } from "@stream-jams/core";
+import { buildLocalWebSocketUrl, streamerBotCatalogLimits, type StreamerBotSubscriptionSelection } from "@stream-jams/core";
 
 export type StreamerBotConnectionState = "idle" | "connecting" | "connected" | "reconnecting" | "degraded" | "error";
 
@@ -725,13 +725,22 @@ function validateOkResponse(): void {
   return undefined;
 }
 
-function parseEventsMap(value: unknown): Record<string, readonly string[]> {
+/** Rejects a catalog over the shared bounds before copying or validating any of its event types. */
+export function parseEventsMap(value: unknown): Record<string, readonly string[]> {
   if (!isRecord(value)) {
     throw new StreamerBotProtocolError("Streamer.bot events response was invalid");
   }
 
+  const sourceKeys = Object.keys(value);
+  if (sourceKeys.length > streamerBotCatalogLimits.sources) {
+    throw new StreamerBotProtocolError("Streamer.bot events response exceeded the catalog bounds");
+  }
   const events: Record<string, readonly string[]> = {};
-  for (const [sourceKey, eventTypes] of Object.entries(value)) {
+  for (const sourceKey of sourceKeys) {
+    const eventTypes = value[sourceKey];
+    if (Array.isArray(eventTypes) && eventTypes.length > streamerBotCatalogLimits.eventTypesPerSource) {
+      throw new StreamerBotProtocolError("Streamer.bot events response exceeded the catalog bounds");
+    }
     if (!Array.isArray(eventTypes) || !eventTypes.every((eventType) => typeof eventType === "string" && eventType.length > 0)) {
       throw new StreamerBotProtocolError("Streamer.bot events response was invalid");
     }
