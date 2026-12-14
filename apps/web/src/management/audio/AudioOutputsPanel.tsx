@@ -66,6 +66,14 @@ export const AudioOutputsPanel = forwardRef<AudioOutputsPanelHandle, AudioOutput
   ref
 ) {
   const { status, loading, error: refreshError, refresh } = useAudioStatus(audioApi);
+  const statusLoaded = status !== null;
+  const [statusError, setStatusError] = useState<ActionableManagementError | null>(null);
+  // One reference and one log line per status failure, not per render; the hook reports the failure as a message.
+  useEffect(() => {
+    setStatusError(refreshError === null ? null : statusLoaded
+      ? actionableError(new Error(refreshError), "Audio output status is stale", "The last known routes are retained. Check the device connection, then retry status refresh.")
+      : actionableError(new Error(refreshError), "Audio outputs could not be loaded", "Check the local service, then retry."));
+  }, [refreshError, statusLoaded]);
   const [drafts, setDrafts] = useState<readonly RouteDraft[]>([]);
   const [newName, setNewName] = useState("");
   const [newDeviceId, setNewDeviceId] = useState<string | null>(null);
@@ -302,7 +310,7 @@ export const AudioOutputsPanel = forwardRef<AudioOutputsPanelHandle, AudioOutput
     return (
       <section {...sectionLabel} className="audio-outputs" id="audio-outputs">
         {heading}
-        <ManagementErrorBanner error={actionableError(refreshError, "Audio outputs could not be loaded", "Check the local service, then retry." )} />
+        {statusError === null ? null : <ManagementErrorBanner error={statusError} />}
         <Button onClick={() => void refresh()} type="button">Retry loading audio outputs</Button>
       </section>
     );
@@ -326,9 +334,7 @@ export const AudioOutputsPanel = forwardRef<AudioOutputsPanelHandle, AudioOutput
         <p>Browser Source and local-device paths may have different latency. These controls do not change TTS routing.</p>
       </div>
 
-      {refreshError === null ? null : (
-        <ManagementErrorBanner error={actionableError(refreshError, "Audio output status is stale", "The last known routes are retained. Check the device connection, then retry status refresh.")} role="status" />
-      )}
+      {statusError === null ? null : <ManagementErrorBanner error={statusError} role="status" />}
       {actionError === null ? null : <ManagementErrorToast error={actionError} onDismiss={() => setActionError(null)} />}
       {notice === null ? null : <ManagementToast notice={notice} onDismiss={() => setNotice(null)} />}
 
