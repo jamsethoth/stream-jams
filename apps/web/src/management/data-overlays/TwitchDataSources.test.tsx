@@ -66,6 +66,15 @@ it("creates latest-of-type by default and labels unsupported goals and sub point
   await user.click(screen.getByRole("button", { name: "Create Creator Goal" }));
   expect(createGoal).toHaveBeenCalledWith({ name: "Live followers", binding: { mode: "active-type", type: "follower" } });
 });
+it("does not call an ended pinned goal unsupported once its type is unknown", async () => {
+  // The server reports "unsupported" units for a pinned goal that ended, because the goal and its type are gone.
+  const status = creatorGoalsStatus("ended");
+  status.goals.bindings = [{ goalId: "goal", valueId: "counter", selectedGoalId: null, state: "ended", units: "unsupported" }];
+  renderManagement(<TwitchDataSources api={createTwitchDataFixture(status)} onCreated={() => undefined} />);
+  const binding = await screen.findByRole("list", { name: "Creator Goal bindings" });
+  expect(binding).toHaveTextContent("ended");
+  expect(binding).not.toHaveTextContent("unsupported");
+});
 it("pins an active goal explicitly and offers rebind after it ends", async () => {
   const user = userEvent.setup(); const fixture = createTwitchDataFixture(creatorGoalsStatus()); const createGoal = vi.fn(fixture.createGoal); const rebindGoal = vi.fn(fixture.rebindGoal);
   renderManagement(<TwitchDataSources api={{ ...fixture, createGoal, rebindGoal }} onCreated={() => undefined} />);

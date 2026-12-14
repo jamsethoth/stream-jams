@@ -43,7 +43,7 @@ export function TwitchGoalControls({ status, dataState, disabled, onSave }: {
     {status.bindings.length === 0 ? null : <ul aria-label="Creator Goal bindings">{status.bindings.map(binding => {
       const goal = dataState?.goals.find(item => item.id === binding.goalId);
       const value = dataState?.values.find(item => item.id === binding.valueId);
-      return <li key={binding.goalId}>{goal?.name ?? binding.goalId} · {value?.source?.kind === "creator-goal" && value.source.binding.mode === "pinned" ? "Pinned" : "Latest of type"} · selected {binding.selectedGoalId ?? "none"} · {binding.state} · {binding.units}
+      return <li key={binding.goalId}>{goal?.name ?? binding.goalId} · {value?.source?.kind === "creator-goal" && value.source.binding.mode === "pinned" ? "Pinned" : "Latest of type"} · selected {binding.selectedGoalId ?? "none"} · {binding.state}{binding.selectedGoalId === null && binding.units === "unsupported" ? null : ` · ${binding.units}`}
         <Button variant="default" disabled={disabled || status.broadcasterId === null} onClick={() => {
           setEditingId(binding.goalId); setName(goal?.name ?? value?.name ?? "Twitch goal"); setError(undefined);
           if (value?.source?.kind === "creator-goal") { const current = value.source.binding; setMode(current.mode); if (current.mode === "pinned") setGoalId(current.goalId); else setType(current.type); }
