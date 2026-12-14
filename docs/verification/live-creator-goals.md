@@ -41,3 +41,14 @@ Remote main advanced after the branch's earlier `4dc22d3c` merge, and GitHub rep
 Implementation commit `64481812` was pushed to [PR #182](https://github.com/jamsethoth/stream-jams/pull/182), and its remote head, draft state and conflict status were verified. No fresh PR checks were present at that checkpoint; branch CI is requested separately. This delivery record does not claim remote checks have passed.
 
 The later [main reconciliation record](data-overlays-latest-main-merge.md) supersedes this checkpoint's conflict status and documents verification after incorporating the output refactor.
+
+## Real acceptance, 2026-12-13 and 2026-12-14
+
+Run on the dev profile (`STREAM_JAMS_HOME=C:\StreamJamsDev\home`, port 39287) with the dev Twitch test account, never the production install, account or OBS.
+
+- **Missing permission:** before reauthorization the goal source reported `reauthorization-required` for `channel:read:goals` while the follower total stayed current. Event sources then offered no way to reconnect, fixed by `25f09385`.
+- **Reauthorization:** a device-code reconnect granted `channel:read:goals`. Two earlier attempts approved with the protected production account were refused as designed; the refusal message was made specific by `7af41a17`.
+- **Create:** a follower goal (2 of 10) arrived over EventSub. Twitch reports its type as `follow`, not the documented `follower`, so it could not bind until `76ebfa19`. Afterwards a latest-follower binding and a pinned binding were both current at 2 of 10.
+- **Replace:** the goal was ended and replaced (target 12) while the instance was stopped. On the next start the latest binding was current on the new goal and the pinned binding was ended. The ended pinned binding was labelled "unsupported", fixed by `a4317d08`. The replacement was not observed as live EventSub events.
+- **Real OBS:** in the portable dev OBS 33.0.1 (obs-websocket on 4456), the Data module's Landscape Browser Source rendered a canvas bound to the live goal as "Followers 2 of 12" with the bar at 2/12 and a fully transparent background (alpha 0 outside the panel). Hiding the canvas from Operator left 0 visible pixels; showing it restored the panel without reloading the source.
+- **Private desktop overlay:** with the packaged desktop app on the dev profile, confined by `STREAM_JAMS_DEV_DISPLAY_LABEL` to one monitor while production OBS was closed, the overlay window covered that monitor and was topmost, click-through, layered and non-activating. Its on-screen appearance and behaviour over a running game were not observed, because the PC was locked; that check is still open.

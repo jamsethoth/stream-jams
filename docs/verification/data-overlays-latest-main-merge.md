@@ -30,3 +30,5 @@ Initial native tests started before packaging finished and failed to launch; the
 ## Acceptance limits
 
 Real Twitch, physical OBS and desktop/game acceptance remain unperformed. Automated native lifecycle checks do not establish hardware acceptance. Custom Data event-rule authoring and Streamer.bot global adapters remain separate work. The PR remains a draft; fresh remote CI must be assessed for the pushed head.
+
+Update 2026-12-14: real Twitch and real OBS acceptance have since been performed on the dev profile; see [live Creator Goals evidence](live-creator-goals.md#real-acceptance-2026-12-13-and-2026-12-14). Desktop overlay behaviour over a running game is still unobserved.
