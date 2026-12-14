@@ -67,38 +67,3 @@ export class DataOverlayOutputRuntime implements OverlayModuleRuntime {
   }
   close(): void { this.#closed = true; ++this.#generation; clearTimeout(this.#expiry); this.#listeners.clear(); }
 }
-
-/** One active refresh and one shared pending refresh, regardless of producer burst size. */
-export function createDataOutputRefreshQueue(work: () => Promise<void>): { enqueue(): Promise<void>; drain(): Promise<void> } {
-  let active: Promise<void> | null = null;
-  let pending: { promise: Promise<void>; resolve(): void; reject(error: unknown): void } | null = null;
-  const launch = (): Promise<void> => {
-    const result = Promise.resolve().then(work);
-    void result.catch(
-      // error-provenance: allow expected -- work reports diagnostics; enqueue callers retain rejection when needed
-      () => {});
-    active = result;
-    const finish = () => {
-      active = null;
-      const next = pending; pending = null;
-      if (next !== null) void launch().then(next.resolve, next.reject);
-    };
-    void result.then(finish, finish);
-    return result;
-  };
-  return {
-    enqueue() {
-      if (active === null) return launch();
-      if (pending === null) {
-        let resolve!: () => void; let reject!: (error: unknown) => void;
-        const promise = new Promise<void>((accept, fail) => { resolve = accept; reject = fail; });
-        void promise.catch(
-          // error-provenance: allow expected -- callers retain the rejecting promise; prevent idle pending notification rejection
-          () => {});
-        pending = { promise, resolve, reject };
-      }
-      return pending.promise;
-    },
-    async drain() { while (active !== null || pending !== null) await Promise.allSettled([active, pending?.promise]); }
-  };
-}

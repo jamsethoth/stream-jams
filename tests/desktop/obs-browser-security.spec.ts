@@ -199,6 +199,9 @@ test("actual portable OBS keeps ordinary module geometry local, retired sources 
         return access(join(coord, `command-${id}.json`)).then(() => true, () => false);
       }, { timeout: 15000, intervals: [100] }).toBe(true);
     };
+    const connectedIds = async (source: ObsSource) => (await api("/management/overlay-clients") as OverlayClientView[])
+      .filter(client => client.connectionState === "connected" && client.scope === "module" && client.purpose === "live" && client.moduleId === source.moduleId && (client.targetProfileId ?? "") === source.profile)
+      .map(client => client.id);
     const capture = async (phase: string) => {
       const images: string[] = [];
       const receipts: ObsReceipt[] = [];
@@ -208,8 +211,9 @@ test("actual portable OBS keeps ordinary module geometry local, retired sources 
         // obs-browser race on the software-paint path CI uses (Basic Render Driver, no shared texture): a frame
         // painted at the old size that lands after Update() applies the resize makes OnPaint copy that frame's
         // size back into the source, and GetViewRect then keeps CEF at it (obs-browser 9ecf652
-        // browser-client.cpp:349-359, obs-browser-source.cpp:528). Nothing re-applies the new size until the
-        // next settings update, so re-issue it (fixture-only; the app never sizes OBS).
+        // browser-client.cpp:349-359, obs-browser-source.cpp:528). Re-issuing the same size update on that
+        // source can wedge OBS's video thread or leave a stale old-size frame, so recreate the source at the
+        // requested size instead and wait for its new page (fixture-only; the app never sizes OBS).
         let receipt: ObsReceipt;
         for (const deadline = Date.now() + 15000; ;) {
           const id = await request("capture", `${phase}-${matte}`, matte);
@@ -217,7 +221,9 @@ test("actual portable OBS keeps ordinary module geometry local, retired sources 
           await expect.poll(() => access(join(coord, `capture-${id}.json`)).then(() => true, () => false), { timeout: 15000, intervals: [100] }).toBe(true);
           receipt = JSON.parse(await readFile(join(coord, `capture-${id}.json`), "utf8")) as ObsReceipt;
           if ((receipt.nativeWidth === viewport.width && receipt.nativeHeight === viewport.height) || Date.now() > deadline) break;
-          await command("resize", `${phase}-${matte}-reapply`, viewport);
+          const stale = await connectedIds(selected);
+          await command("reconnect", `${phase}-${matte}-recreate`, viewport);
+          await expect.poll(async () => { const ids = await connectedIds(selected); return ids.length === 1 && !stale.includes(ids[0]!); }, { timeout: 15000 }).toBe(true);
         }
         expect(receipt).toMatchObject({ sourceId: selected.id, moduleId: selected.moduleId, profile: selected.profile,
           nativeWidth: viewport.width, nativeHeight: viewport.height, settingsWidth: viewport.width, settingsHeight: viewport.height,
@@ -274,9 +280,6 @@ test("actual portable OBS keeps ordinary module geometry local, retired sources 
     playbackTriggered = true;
     await expect.poll(async () => (await capture("render")).pink, { timeout: 20000 }).toBeGreaterThan(100);
 
-    const connectedIds = async (source: ObsSource) => (await api("/management/overlay-clients") as OverlayClientView[])
-      .filter(client => client.connectionState === "connected" && client.scope === "module" && client.purpose === "live" && client.moduleId === source.moduleId && (client.targetProfileId ?? "") === source.profile)
-      .map(client => client.id);
     const waitConnected = async (source: ObsSource) => {
       await expect.poll(async () => (await connectedIds(source)).length, { timeout: 20000 }).toBe(1);
       return (await connectedIds(source))[0]!;
@@ -450,7 +453,9 @@ test("actual portable OBS keeps ordinary module geometry local, retired sources 
     expect(log).not.toMatch(/obs-websocket|aitum-stream-suite|obs_google_caption/iu);
     expect(log).not.toMatch(/Error loading script|Failed to load.*frontend-tools/iu);
     // CIM process and TCP enumeration can take longer than 10 s on a loaded runner after a long OBS session.
-    const listeners = await promisify(execFile)("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `$obsOwnedIds=[System.Collections.Generic.HashSet[int]]::new(); $null=$obsOwnedIds.Add(${child.pid}); $obsProcesses=Get-CimInstance Win32_Process; for($i=0;$i -lt 10;$i++){foreach($p in $obsProcesses){if($obsOwnedIds.Contains([int]$p.ParentProcessId)){$null=$obsOwnedIds.Add([int]$p.ProcessId)}}}; ConvertTo-Json -Compress -InputObject @(Get-NetTCPConnection -State Listen | Where-Object {$obsOwnedIds.Contains([int]$_.OwningProcess)} | Select-Object LocalAddress,LocalPort)`], { windowsHide: true, timeout: 30000 });
+    // Windows reuses PIDs and keeps a dead parent's PID on its children, so a process older than the owned
+    // parent it names is not its child (OBS once inherited wininit's dead parent PID and with it every service).
+    const listeners = await promisify(execFile)("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `$obsProcesses=Get-CimInstance Win32_Process; $obsOwned=@{}; foreach($p in $obsProcesses){if([int]$p.ProcessId -eq ${child.pid}){$obsOwned[[int]$p.ProcessId]=$p.CreationDate}}; for($i=0;$i -lt 10;$i++){foreach($p in $obsProcesses){$parent=[int]$p.ParentProcessId; if($obsOwned.ContainsKey($parent) -and $p.CreationDate -ge $obsOwned[$parent]){$obsOwned[[int]$p.ProcessId]=$p.CreationDate}}}; if($obsOwned.Count -eq 0){throw 'Owned OBS process is missing'}; ConvertTo-Json -Compress -InputObject @(Get-NetTCPConnection -State Listen | Where-Object {$obsOwned.ContainsKey([int]$_.OwningProcess)} | Select-Object LocalAddress,LocalPort)`], { windowsHide: true, timeout: 30000 });
     expect(listeners.stdout.trim()).toBe("[]");
   } catch (error) {
     failures.push(error);

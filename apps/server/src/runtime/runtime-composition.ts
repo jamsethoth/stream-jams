@@ -121,7 +121,7 @@ import { SqliteTimerRunRepository } from "../modules/timers/sqlite-timer-run-rep
 import { TimerEventService } from "../modules/timers/timer-event-service.js";
 import { SqliteDataOverlayRepository } from "../modules/data-overlays/sqlite-data-overlay-repository.js";
 import { SqliteDataTemplateRepository } from "../modules/data-overlays/sqlite-data-template-repository.js";
-import { DataOverlayOutputRuntime, createDataOutputRefreshQueue } from "../modules/data-overlays/data-overlay-output-runtime.js";
+import { DataOverlayOutputRuntime } from "../modules/data-overlays/data-overlay-output-runtime.js";
 import { SqliteOverlayModuleConfigRepository } from "../modules/overlay-modules/sqlite-module-config-repository.js";
 import { LocalOverlayAccessService } from "../modules/overlays/overlay-access-service.js";
 import {
@@ -207,6 +207,7 @@ import { NodePortAvailabilityChecker, type PortAvailabilityChecker } from "../se
 import { OverlayGateway } from "../websocket/overlay-gateway.js";
 import { syncEventSourceRuntimes } from "./event-source-runtime-coordinator.js";
 import type { EventSource, EventSourceState } from "../modules/events/event-source.js";
+import { ModuleOutputSync, selectModuleOutputClients } from "./module-output-sync.js";
 import { onceAsync } from "./once-async.js";
 import { trackRuntimeTask } from "./tracked-runtime-task.js";
 import { AudioOutputService } from "../modules/audio/audio-output-service.js";
@@ -728,7 +729,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     },
     deliverSignal: (clientId, signal) => overlayGateway.sendVideoMirrorSignal(clientId, signal),
     // Outputs connect only after composition; until then they read the current mode on connect.
-    onAvailabilityChanged: () => { if (videoOutputsReady) void trackRuntimeWork(() => Promise.all([queueVideoOutputSync("live")]).then(() => undefined)); },
+    onAvailabilityChanged: () => { if (videoOutputsReady) void moduleOutputSync.sync("videos"); },
     onError: (message, error) => { void runtimeLogger.error(message, { module: "videos", source: "videos.mirror.failed", correlationId: generateRuntimeReferenceId(), processingId: null, metadata: {} }, error); },
     now: () => now().getTime()
   });
@@ -738,8 +739,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     assets: assetRepository,
     browser: {
       play(instruction) {
-        const targets = new Map(overlayGateway.clients
-          .filter(client => client.purpose === "live" && (client.scope === "unified" || client.moduleId === "timers"))
+        const targets = new Map(selectModuleOutputClients(overlayGateway.clients, "timers")
           .map(client => [
             [client.overlayId, client.purpose, client.scope, client.targetProfileId ?? ""].join(":"),
             client
@@ -1729,127 +1729,66 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
       overlayGateway.deliverComposition(client.id, composition);
     }));
   };
-  const syncBrowserTimerCompositions = async () => {
-    const moduleIds = listUnifiedOverlayModuleIds(overlayModuleRegistry);
-    await Promise.all(overlayGateway.clients
-      .filter(client => client.purpose === "live" && (client.scope === "unified" || client.moduleId === "timers"))
-      .map(async client => {
-        const ticket = overlayGateway.reserveComposition(client.id);
-        const composition = client.scope === "module"
-          ? await overlayCompositionService.resolveModuleOutput({ moduleId: "timers", overlayId: client.overlayId, purpose: client.purpose,
-              ...(client.targetProfileId == null ? {} : { targetProfileId: client.targetProfileId }) })
-          : await overlayCompositionService.resolveUnifiedOutput({ overlayId: client.overlayId, purpose: client.purpose, enabledModuleIds: moduleIds });
-        overlayGateway.deliverComposition(client.id, composition, ticket);
-      }));
-  };
-  const syncTimerOutputs = async () => {
-    await Promise.all([syncBrowserTimerCompositions(), desktopModuleSnapshotSink?.sync()]);
-  };
-  let timerOutputSyncTail = Promise.resolve();
-  const queueTimerOutputSync = () => {
-    const pending = timerOutputSyncTail.then(syncTimerOutputs);
-    timerOutputSyncTail = pending.catch(
-      // error-provenance: allow expected -- pending preserves the rejection for tracked diagnostics; the tail only keeps later syncs live
-      () => undefined
-    );
-    return pending;
-  };
-  const unsubscribeTimerOutputs = timerRuntimeCoordinator.subscribe(() => { void trackRuntimeWork(queueTimerOutputSync); });
-  const syncMusicOutputs = async (includeTest: boolean) => {
-    const revision = musicRuntimeCoordinator.revision;
-    const generation = musicRuntimeCoordinator.generation;
-    const moduleIds = listUnifiedOverlayModuleIds(overlayModuleRegistry);
-    await Promise.all(overlayGateway.clients.filter(client =>
-      (includeTest || client.purpose === "live") && (client.scope === "unified" || client.moduleId === "music")
-    ).map(async client => {
-      const ticket = overlayGateway.reserveComposition(client.id);
-      const composition = client.scope === "module"
-        ? await overlayCompositionService.resolveModuleOutput({ moduleId: "music", overlayId: client.overlayId, purpose: client.purpose,
-          ...(client.targetProfileId == null ? {} : { targetProfileId: client.targetProfileId }) })
-        : await overlayCompositionService.resolveUnifiedOutput({ overlayId: client.overlayId, purpose: client.purpose, enabledModuleIds: moduleIds });
-      if (musicRuntimeCoordinator.revision === revision && musicRuntimeCoordinator.generation === generation) overlayGateway.deliverComposition(client.id, composition, ticket);
-    }));
-    if (musicRuntimeCoordinator.revision !== revision || musicRuntimeCoordinator.generation !== generation) return;
-    await desktopModuleSnapshotSink?.syncMusic();
-  };
-  let activeMusicOutputSync: Promise<void> | null = null;
-  let activeMusicIncludesTest = false;
-  let pendingMusicOutputSync: { includeTest: boolean; promise: Promise<void>; resolve(): void; reject(error: unknown): void } | null = null;
-  const launchMusicOutputSync = (includeTest: boolean): Promise<void> => {
-    activeMusicIncludesTest = includeTest;
-    const work = trackRuntimeWork(() => syncMusicOutputs(includeTest));
-    activeMusicOutputSync = work;
-    const finish = () => {
-      activeMusicOutputSync = null;
-      const pending = pendingMusicOutputSync;
-      pendingMusicOutputSync = null;
-      if (pending !== null) {
-        const next = launchMusicOutputSync(pending.includeTest);
-        void next.then(pending.resolve, pending.reject);
+  const moduleOutputSync: ModuleOutputSync = new ModuleOutputSync({
+    clients: () => overlayGateway.clients,
+    compositions: overlayCompositionService,
+    unifiedModuleIds: () => listUnifiedOverlayModuleIds(overlayModuleRegistry),
+    reserveDelivery: clientId => {
+      const ticket = overlayGateway.reserveComposition(clientId);
+      return composition => { overlayGateway.deliverComposition(clientId, composition, ticket); };
+    },
+    track: trackRuntimeWork,
+    modules: [{
+      moduleId: "timers",
+      ordering: "serialize",
+      syncDesktop: async () => { await desktopModuleSnapshotSink?.sync(); },
+      afterCommit: () => moduleOutputSync.sync("timers")
+    }, {
+      moduleId: "music",
+      ordering: "coalesce",
+      version: () => `${musicRuntimeCoordinator.revision}:${musicRuntimeCoordinator.generation}`,
+      syncDesktop: async () => { await desktopModuleSnapshotSink?.syncMusic(); },
+      async afterCommit(config) {
+        // Persistence has committed. Report runtime failures without turning a durable save into a failed request.
+        await Promise.allSettled([trackRuntimeWork(() => config.enabled ? musicRuntimeCoordinator.refreshConfig() : musicRuntimeCoordinator.reconcile())]);
+        await Promise.allSettled([moduleOutputSync.sync("music", { includeTest: true })]);
       }
-    };
-    void work.then(finish, finish);
-    return work;
-  };
-  const queueMusicOutputSync = (includeTest = false): Promise<void> => {
-    if (activeMusicOutputSync === null) return launchMusicOutputSync(includeTest);
-    if (pendingMusicOutputSync === null) {
-      let resolve!: () => void;
-      let reject!: (error: unknown) => void;
-      const promise = new Promise<void>((accept, fail) => { resolve = accept; reject = fail; });
-      void promise.catch(
-        // error-provenance: allow expected -- tracked output work records failures; callers choose whether refresh failure is fatal
-        () => {}
-      );
-      pendingMusicOutputSync = { includeTest: includeTest || activeMusicIncludesTest, promise, resolve, reject };
-    } else {
-      pendingMusicOutputSync.includeTest ||= includeTest;
-    }
-    return pendingMusicOutputSync.promise;
-  };
-  const unsubscribeMusicOutputs = musicRuntimeCoordinator.subscribe(() => { void queueMusicOutputSync(); });
-  const dataOutputRefreshQueue = createDataOutputRefreshQueue(() => trackRuntimeWork(async () => {
-      const generation = dataOutputRuntime.generation;
-      await Promise.all(overlayGateway.clients.filter(client => client.scope === "unified" || client.moduleId === "data-overlays").map(async client => {
-        const ticket = overlayGateway.reserveComposition(client.id);
-        const composition = client.scope === "module"
-          ? await overlayCompositionService.resolveModuleOutput({ moduleId: "data-overlays", overlayId: client.overlayId, purpose: client.purpose,
-            ...(client.targetProfileId == null ? {} : { targetProfileId: client.targetProfileId }) })
-          : await overlayCompositionService.resolveUnifiedOutput({ overlayId: client.overlayId, purpose: client.purpose, enabledModuleIds: listUnifiedOverlayModuleIds(overlayModuleRegistry) });
-        if (generation === dataOutputRuntime.generation) overlayGateway.deliverComposition(client.id, composition, ticket);
-      }));
-      if (generation === dataOutputRuntime.generation) await desktopModuleSnapshotSink?.syncData();
-      }));
-  const queueDataOutputSync = () => dataOutputRefreshQueue.enqueue();
-  const unsubscribeDataOutputs = dataOutputRuntime.subscribe(() => { void queueDataOutputSync(); });
-  const syncVideoOutputs = async (purpose: "live") => {
-    const moduleIds = listUnifiedOverlayModuleIds(overlayModuleRegistry);
-    await Promise.all(overlayGateway.clients
-      .filter(client => client.purpose === purpose && (client.scope === "unified" || client.moduleId === "videos"))
-      .map(async client => {
-        const ticket = overlayGateway.reserveComposition(client.id);
-        overlayGateway.deliverComposition(client.id, client.scope === "module"
-          ? await overlayCompositionService.resolveModuleOutput({
-            moduleId: "videos", overlayId: client.overlayId, purpose: client.purpose,
-            ...(client.targetProfileId == null ? {} : { targetProfileId: client.targetProfileId })
-          })
-          : await overlayCompositionService.resolveUnifiedOutput({ overlayId: client.overlayId, purpose: client.purpose, enabledModuleIds: moduleIds }), ticket);
-      }));
-    if (purpose === "live") await desktopModuleSnapshotSink?.syncVideos();
-  };
-  let videoOutputSyncTail = Promise.resolve();
+    }, {
+      moduleId: "videos",
+      ordering: "serialize",
+      syncDesktop: async () => { await desktopModuleSnapshotSink?.syncVideos(); },
+      async afterCommit(config) {
+        videosConfig = await readVideosConfig();
+        videoQueueService.reevaluateLimits();
+        videoMirror.director?.refreshOutput();
+        // Turning the module off ends playback; queued requests stay for later.
+        if (!config.enabled) {
+          for (const purpose of ["live"] as const) {
+            const view = videoQueueService.view(purpose);
+            if (view.current !== null || view.gapEndsAtEpochMs !== null) videoQueueService.command(purpose, view.revision, { kind: "stop" });
+          }
+        }
+        await Promise.allSettled([moduleOutputSync.sync("videos")]);
+      }
+    }, {
+      // Data overlays also update test sources, so every request includes them.
+      moduleId: "data-overlays",
+      ordering: "coalesce",
+      version: () => dataOutputRuntime.generation,
+      syncDesktop: async () => { await desktopModuleSnapshotSink?.syncData(); },
+      async afterCommit() {
+        dataOutputRuntime.refresh();
+        await moduleOutputSync.sync("data-overlays", { includeTest: true });
+      }
+    }]
+  });
   videoOutputsReady = true;
-  const queueVideoOutputSync = (purpose: "live") => {
-    const pending = videoOutputSyncTail.then(() => syncVideoOutputs(purpose));
-    videoOutputSyncTail = pending.catch(
-      // error-provenance: allow expected -- pending preserves the rejection for tracked diagnostics; the tail only keeps later syncs ordered
-      () => undefined
-    );
-    return pending;
-  };
+  const unsubscribeTimerOutputs = timerRuntimeCoordinator.subscribe(() => { void moduleOutputSync.sync("timers"); });
+  const unsubscribeMusicOutputs = musicRuntimeCoordinator.subscribe(() => { void moduleOutputSync.sync("music"); });
+  const unsubscribeDataOutputs = dataOutputRuntime.subscribe(() => { void moduleOutputSync.sync("data-overlays", { includeTest: true }); });
   const unsubscribeVideoOutputs = videoQueueService.subscribe((purpose, view) => {
     videoMirror.director?.queueChanged(purpose, view);
-    void trackRuntimeWork(() => queueVideoOutputSync(purpose));
+    void moduleOutputSync.sync("videos");
   });
   for (const surface of await surfaceRepository.list()) {
     if (surface.kind === "unified-browser") overlayGateway.setSurfaceLayers(surface);
@@ -1868,7 +1807,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     changed: async surface => {
       dataOutputRuntime.refresh();
       if (surface.kind === "unified-browser") overlayGateway.setSurfaceLayers(surface);
-      if (surface.kind === "desktop") await Promise.all([queueTimerOutputSync(), queueMusicOutputSync(), queueVideoOutputSync("live")]);
+      if (surface.kind === "desktop") await moduleOutputSync.syncAll();
     },
     runMutation: work => maintenanceGate.runIntake(work),
     logger: runtimeLogger,
@@ -1877,10 +1816,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
   if (options.desktopOverlayTransport !== undefined) {
     try {
       await surfaceSettingsService.initializeDesktop();
-      await queueTimerOutputSync();
-      await queueMusicOutputSync();
-      await queueDataOutputSync();
-      await queueVideoOutputSync("live");
+      await moduleOutputSync.syncAll();
     } catch (error) {
       await runtimeLogger.error("Desktop overlay could not be reconciled or configured. Other outputs remain available.", {
         module: "overlay-surfaces", source: "desktop-overlay.configure.failed", correlationId: generateRuntimeReferenceId(), processingId: null,
@@ -1912,24 +1848,6 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     },
     isStreamerBotSelectionConfigured
   });
-  const refreshCommittedMusicConfig = async (enabled: boolean): Promise<void> => {
-    // Persistence has committed. Report runtime failures without turning a durable save into a failed request.
-    await Promise.allSettled([trackRuntimeWork(() => enabled ? musicRuntimeCoordinator.refreshConfig() : musicRuntimeCoordinator.reconcile())]);
-    await Promise.allSettled([queueMusicOutputSync(true)]);
-  };
-  const refreshCommittedVideosConfig = async (enabled: boolean): Promise<void> => {
-    videosConfig = await readVideosConfig();
-    videoQueueService.reevaluateLimits();
-    videoMirror.director?.refreshOutput();
-    // Turning the module off ends playback; queued requests stay for later.
-    if (!enabled) {
-      for (const purpose of ["live"] as const) {
-        const view = videoQueueService.view(purpose);
-        if (view.current !== null || view.gapEndsAtEpochMs !== null) videoQueueService.command(purpose, view.revision, { kind: "stop" });
-      }
-    }
-    await Promise.allSettled([queueVideoOutputSync("live")]);
-  };
   const runtimeOverlayModuleConfigService: OverlayModuleConfigService = {
     getModuleConfig: (moduleId) => overlayModuleConfigService.getModuleConfig(moduleId),
     async saveModuleConfig(input) {
@@ -1945,10 +1863,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
         await effectPlaybackCoordinator.disable();
       }
       if (config.moduleId === "alerts" || config.moduleId === "screen-effects") await refreshBrowserConfigurations();
-      if (config.moduleId === "timers") await queueTimerOutputSync();
-      if (config.moduleId === "music") await refreshCommittedMusicConfig(config.enabled);
-      if (config.moduleId === "data-overlays") { dataOutputRuntime.refresh(); await queueDataOutputSync(); }
-      if (config.moduleId === "videos") await refreshCommittedVideosConfig(config.enabled);
+      await moduleOutputSync.afterCommit(config);
       return config;
     },
     async setModuleEnabled(moduleId, enabled) {
@@ -1959,10 +1874,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
         await effectPlaybackCoordinator.disable();
       }
       if (config.moduleId === "alerts" || config.moduleId === "screen-effects") await refreshBrowserConfigurations();
-      if (config.moduleId === "timers") await queueTimerOutputSync();
-      if (config.moduleId === "music") await refreshCommittedMusicConfig(config.enabled);
-      if (config.moduleId === "data-overlays") { dataOutputRuntime.refresh(); await queueDataOutputSync(); }
-      if (config.moduleId === "videos") await refreshCommittedVideosConfig(config.enabled);
+      await moduleOutputSync.afterCommit(config);
       return config;
     }
   };
@@ -2032,7 +1944,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     musicRuntimeCoordinator,
     isDesktopMusicVisible: async () => (await surfaceRepository.list()).some(surface => surface.kind === "desktop" && surface.enabled && surface.displayId !== null &&
       surface.layers.some(layer => layer.moduleId === "music" && layer.visible)),
-    onAssetReplaced: async () => { await queueMusicOutputSync(true); },
+    onAssetReplaced: async () => { await moduleOutputSync.sync("music", { includeTest: true }); },
     mediaPreviewService,
     assetLibraryService,
     playbackCoordinator,
@@ -2111,9 +2023,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     videoMirror.director?.close();
     videoMetadataEnricher.dispose();
     videoQueueService.dispose();
-    await videoOutputSyncTail;
-    await timerOutputSyncTail;
-    await dataOutputRefreshQueue.drain();
+    await moduleOutputSync.close();
     await desktopModuleSnapshotSink?.close();
   });
 

@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { dataOverlayStateSchema, type DataOverlayState, type DesktopModuleSync, type OverlayModuleSnapshot } from "@stream-jams/core";
-import { DataOverlayOutputRuntime, createDataOutputRefreshQueue } from "./data-overlay-output-runtime.js";
+import { DataOverlayOutputRuntime } from "./data-overlay-output-runtime.js";
 import { DesktopModuleSnapshotSink } from "../overlay-surfaces/desktop-module-snapshot-sink.js";
 
 const seed = (): DataOverlayState => dataOverlayStateSchema.parse({ revision: 7, values: [{ id: "value", name: "Private definition", kind: "integer", content: 42, resetDefault: 0, revision: 3, createdAt: "2026-10-08T12:00:00Z", updatedAt: "2026-10-08T12:00:00Z", resetGroupId: null }], goals: [], resetGroups: [], pinnedValueIds: [], canvases: [{ id: "canvas", name: "Private canvas", enabled: true, order: 0, targetProfileId: "landscape", outputs: { browser: true, desktop: true }, elements: [{ id: "text", order: 0, kind: "text", x: 0, y: 0, width: 100, height: 40, visible: true, binding: { kind: "value", valueId: "value" }, format: { prefix: "", suffix: "", thousandsSeparator: false, overflow: "wrap" }, style: { color: "#FFFFFFFF", fontSizePx: 24, fontWeight: 400, align: "left" } }, { id: "image", kind: "image", order: 1, x: 100, y: 0, width: 40, height: 40, visible: true, assetId: "asset", fit: "contain" }] }] });
@@ -43,15 +43,6 @@ it("drops late private grants after hide/close and revokes replaced owners witho
   expect(releaseDataOwner).toHaveBeenCalledWith("late");
   expect(syncModule.mock.calls.every(call => call[0]?.moduleId === "data-overlays")).toBe(true);
   await sink.close(); runtime.close();
-});
-
-it("coalesces a ten-thousand command burst into one pending refresh behind slow asset resolution", async () => {
-  let release!: () => void;
-  const work = vi.fn().mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; })).mockResolvedValue(undefined);
-  const queue = createDataOutputRefreshQueue(work);
-  const first = queue.enqueue(); await vi.waitFor(() => expect(work).toHaveBeenCalledOnce());
-  const next = queue.enqueue(); for (let i = 0; i < 10000; i++) expect(queue.enqueue()).toBe(next);
-  release(); await Promise.all([first, next]); await queue.drain(); expect(work).toHaveBeenCalledTimes(2);
 });
 
 it("projects scoped browser/desktop profiles and hides unavailable images without catalog leakage", async () => {
