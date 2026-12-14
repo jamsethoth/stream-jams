@@ -18,6 +18,10 @@
       "types": "./dist/event-bus/schemas.d.ts",
       "default": "./dist/event-bus/schemas.js"
     },
+    "./streamerbot-catalog": {
+      "types": "./dist/management/streamerbot-catalog.d.ts",
+      "default": "./dist/management/streamerbot-catalog.js"
+    },
     "./music-style-policy": {
       "types": "./dist/music/style-policy.d.ts",
       "default": "./dist/music/style-policy.js"

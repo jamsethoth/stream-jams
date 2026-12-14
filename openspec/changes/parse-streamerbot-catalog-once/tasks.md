@@ -5,6 +5,7 @@
 - [x] 1.1 Add `streamerBotEventsMapSchema`: count bounds from `streamerBotCatalogLimits`, checked before any event type is read, then a record of safe identities that allows an empty source.
 - [x] 1.2 Add `isStreamerBotCatalogBoundsError` so callers can tell an over-bound map from a malformed one.
 - [x] 1.3 Refuse raw identities with surrounding whitespace and an own `__proto__` key (Codex review of #248).
+- [x] 1.4 Keep the schema in a server-only subpath module so the web bundles stay within their gzip budgets (operator 183.33 / 183.50 KiB).
 
 ## 2. Server
 
@@ -20,5 +21,5 @@
 
 ## 4. Verification
 
-- [x] 4.1 `corepack pnpm lint`, `corepack pnpm typecheck`, affected tests and `corepack pnpm test` (web timeouts under shared machine load pass when rerun alone).
+- [x] 4.1 `corepack pnpm lint`, `corepack pnpm typecheck`, affected tests, `corepack pnpm build` (route bundle budgets) and `corepack pnpm test` (web timeouts under shared machine load pass when rerun alone).
 - [x] 4.2 Live check on the dev instance through the dev Streamer.bot relay: the real 1.0.7 catalog loads, and an oversize frame is refused and recovered.

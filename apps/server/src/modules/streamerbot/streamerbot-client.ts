@@ -1,10 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import {
-  buildLocalWebSocketUrl,
-  isStreamerBotCatalogBoundsError,
-  streamerBotEventsMapSchema,
-  type StreamerBotSubscriptionSelection
-} from "@stream-jams/core";
+import { buildLocalWebSocketUrl, type StreamerBotSubscriptionSelection } from "@stream-jams/core";
+import { isStreamerBotCatalogBoundsError, streamerBotEventsMapSchema } from "@stream-jams/core/streamerbot-catalog";
 
 export type StreamerBotConnectionState = "idle" | "connecting" | "connected" | "reconnecting" | "degraded" | "error";
 
