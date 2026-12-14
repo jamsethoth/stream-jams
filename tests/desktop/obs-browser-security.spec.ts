@@ -453,7 +453,9 @@ test("actual portable OBS keeps ordinary module geometry local, retired sources 
     expect(log).not.toMatch(/obs-websocket|aitum-stream-suite|obs_google_caption/iu);
     expect(log).not.toMatch(/Error loading script|Failed to load.*frontend-tools/iu);
     // CIM process and TCP enumeration can take longer than 10 s on a loaded runner after a long OBS session.
-    const listeners = await promisify(execFile)("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `$obsOwnedIds=[System.Collections.Generic.HashSet[int]]::new(); $null=$obsOwnedIds.Add(${child.pid}); $obsProcesses=Get-CimInstance Win32_Process; for($i=0;$i -lt 10;$i++){foreach($p in $obsProcesses){if($obsOwnedIds.Contains([int]$p.ParentProcessId)){$null=$obsOwnedIds.Add([int]$p.ProcessId)}}}; ConvertTo-Json -Compress -InputObject @(Get-NetTCPConnection -State Listen | Where-Object {$obsOwnedIds.Contains([int]$_.OwningProcess)} | Select-Object LocalAddress,LocalPort)`], { windowsHide: true, timeout: 30000 });
+    // Windows reuses PIDs and keeps a dead parent's PID on its children, so a process older than the owned
+    // parent it names is not its child (OBS once inherited wininit's dead parent PID and with it every service).
+    const listeners = await promisify(execFile)("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `$obsProcesses=Get-CimInstance Win32_Process; $obsOwned=@{}; foreach($p in $obsProcesses){if([int]$p.ProcessId -eq ${child.pid}){$obsOwned[[int]$p.ProcessId]=$p.CreationDate}}; for($i=0;$i -lt 10;$i++){foreach($p in $obsProcesses){$parent=[int]$p.ParentProcessId; if($obsOwned.ContainsKey($parent) -and $p.CreationDate -ge $obsOwned[$parent]){$obsOwned[[int]$p.ProcessId]=$p.CreationDate}}}; if($obsOwned.Count -eq 0){throw 'Owned OBS process is missing'}; ConvertTo-Json -Compress -InputObject @(Get-NetTCPConnection -State Listen | Where-Object {$obsOwned.ContainsKey([int]$_.OwningProcess)} | Select-Object LocalAddress,LocalPort)`], { windowsHide: true, timeout: 30000 });
     expect(listeners.stdout.trim()).toBe("[]");
   } catch (error) {
     failures.push(error);
