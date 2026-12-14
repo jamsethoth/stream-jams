@@ -530,6 +530,8 @@ function createManagementApi(): ManagementApi {
       replacedProviderId: "provider-twitch",
       impact: { matchedAlertCount: 0, unmatchedAlertCount: 0, blockers: [], warnings: [] }
     }),
+    // The focused-editor recovery test needs the document load to fail.
+    getAlertEditorDocument: async () => { throw new Error("not called"); },
     listAssetLibraryItems: async () => [],
     updateAssetMetadata: async () => { throw new Error("not called"); },
     getDiagnosticsWorkspace: async () => diagnosticsWorkspace()
