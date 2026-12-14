@@ -14,6 +14,7 @@ import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ManagementApi } from "../management-api.js";
+import { ManagementHttpError } from "../management-http-client.js";
 import { AlertSetsPage } from "./AlertSetsPage.js";
 
 describe("AlertSetsPage", () => {
@@ -324,9 +325,11 @@ describe("AlertSetsPage", () => {
 
   it("links a failed inline alert test to the server Diagnostics record", async () => {
     const sendSavedAlertTest = vi.fn(async () => {
-      throw new Error(
+      throw new ManagementHttpError(
         "Finish reviewing and enable the landscape profile before sending it to an output. "
-        + "(ALERT_EDITOR_TEST_BLOCKED, err_inline_test_blocked)"
+        + "(ALERT_EDITOR_TEST_BLOCKED, err_inline_test_blocked)",
+        "ALERT_EDITOR_TEST_BLOCKED",
+        "err_inline_test_blocked"
       );
     });
     const user = userEvent.setup();

@@ -1,3 +1,4 @@
+import { actionableError } from "../foundation/actionable-error.js";
 import { Button, NativeSelect } from "@mantine/core";
 import { eventBusReplayAgeDefaultSeconds, type ActionableManagementError, type EventBusSettings } from "@stream-jams/core";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
@@ -26,7 +27,7 @@ export function EventReplaySettings({ api }: { readonly api: EventReplaySettings
       setSaved(settings);
       setDraft(settings.replayAgeSeconds);
     } catch (cause) {
-      setError(actionable("Event replay settings could not be loaded", cause, "Check that the local service is running, then retry."));
+      setError(actionableError(cause, "Event replay settings could not be loaded", "Check that the local service is running, then retry."));
     }
   }, [api]);
 
@@ -56,7 +57,7 @@ export function EventReplaySettings({ api }: { readonly api: EventReplaySettings
       await save();
       setStatus("Event replay age saved.");
     } catch (cause) {
-      setError(actionable("Event replay age was not saved", cause, "Choose a replay age from Off to 30 minutes and try again."));
+      setError(actionableError(cause, "Event replay age was not saved", "Choose a replay age from Off to 30 minutes and try again."));
     } finally {
       setBusy(false);
     }
@@ -96,16 +97,4 @@ export function replayAgeLabel(seconds: number): string {
     ? `${seconds} seconds`
     : seconds % 60 === 0 ? `${seconds / 60} ${seconds === 60 ? "minute" : "minutes"}` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
   return seconds === eventBusReplayAgeDefaultSeconds ? `${label} (default)` : label;
-}
-
-function actionable(summary: string, cause: unknown, nextStep: string): ActionableManagementError {
-  return {
-    summary,
-    cause: cause instanceof Error ? cause.message : "The operation did not complete.",
-    nextStep,
-    severity: "error",
-    occurredAt: new Date().toISOString(),
-    referenceId: null,
-    correction: null
-  };
 }

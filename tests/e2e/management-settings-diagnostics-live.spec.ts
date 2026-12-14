@@ -20,7 +20,8 @@ test("rebuilt Settings and Diagnostics retain disposable drafts, scope decisions
     expect((await fixture.request("/management/overlay-outputs/keys", "POST", { overlayId: "default", moduleId: "alerts", purpose: "live", scope: "module", targetProfileId: "landscape" })).status).toBe(200);
     const errors: string[] = [];
     page.on("pageerror", error => errors.push(error.message));
-    page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+    // The deliberately invalid backup file below logs one generated reference.
+    page.on("console", message => { if (message.type() === "error" && !/^\[ui-[a-z0-9]+-[a-z0-9]+\] Backup file is invalid /u.test(message.text())) errors.push(message.text()); });
     await page.setViewportSize({ width: 1280, height: 900 });
     const response = await page.goto(`${fixture.runtime.url}/manage/settings#audio-outputs`);
     expect(response?.headers()["content-security-policy"]).toContain("frame-ancestors 'none'");

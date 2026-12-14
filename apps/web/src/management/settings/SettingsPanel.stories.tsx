@@ -10,6 +10,7 @@ import type { ManagementApi } from "../management-api.js";
 import type { AudioApi } from "../audio/audio-api.js";
 import { SettingsPanel, type SettingsPanelProps } from "./SettingsPanel.js";
 import { ManagementHttpError } from "../management-http-client.js";
+import { allowActionErrorLogs } from "../../stories/expected-action-errors.js";
 import { DirtyNavigationProvider, useManagementNavigation } from "../navigation/dirty-navigation.js";
 
 const meta = {
@@ -38,6 +39,7 @@ export const EventReplayExpanded: Story = {
 };
 
 export const AudioSaveAndLeaveFailure: Story = {
+  beforeEach: () => allowActionErrorLogs("Audio output was not saved"),
   args: { audioApi: { ...createAudioStoryApi(), updateRoute: fn(async () => { throw new ManagementHttpError("Device settings could not be written", "AUDIO_SAVE_FAILED", "ref-disposable-story", "Reconnect the selected endpoint, then retry."); }) } },
   render: args => <DirtyNavigationProvider><NavigationSaveScenario {...args} /></DirtyNavigationProvider>,
   play: async ({ canvasElement, args }) => {
@@ -63,6 +65,7 @@ function NavigationSaveScenario(props: SettingsPanelProps) {
 }
 
 export const AudioRebindSaveAndLeaveReview: Story = {
+  beforeEach: () => allowActionErrorLogs("Audio output was not saved"),
   tags: ["mantine-stage6b-fix"],
   args: { audioApi: { ...createAudioStoryApi(), updateRoute: fn(async (routeId: string, input: Parameters<AudioApi["updateRoute"]>[1]) => {
     if (!input.confirmLiveImpact) throw new ManagementHttpError("Changing this binding affects saved items", "AUDIO_ROUTE_CONFIRMATION_REQUIRED", "ref-disposable-rebind", "Review the affected items, then confirm the binding change.", [], [{ moduleId: "alerts", ownerId: "alert-a", ownerName: "New follower", variantId: null }]);
@@ -113,6 +116,7 @@ export const CollapsedServerDraftRemainsAvailable: Story = {
 };
 
 export const InitialLoadFailure: Story = {
+  beforeEach: () => allowActionErrorLogs("Settings could not be loaded"),
   args: {
     managementApi: createSettingsStoryApi({
       getServerConfig: async () => { throw new Error("The local service is unavailable."); }
@@ -171,10 +175,11 @@ export const LiveBlockedRestore: Story = {
 };
 
 export const SafetyBackupFailure: Story = {
+  beforeEach: () => allowActionErrorLogs("Configuration was not restored"),
   args: {
     managementApi: createSettingsStoryApi({
       restoreConfiguration: async () => {
-        throw new Error("Safety backup could not be created. Check storage permissions and try again. (SAFETY_BACKUP_FAILED, ref_story_backup)");
+        throw new ManagementHttpError("Safety backup could not be created. Check storage permissions and try again. (SAFETY_BACKUP_FAILED, ref_story_backup)", "SAFETY_BACKUP_FAILED", "ref_story_backup");
       }
     })
   },
@@ -237,10 +242,11 @@ export const MaintenanceBusy: Story = {
 };
 
 export const MaintenanceFailure: Story = {
+  beforeEach: () => allowActionErrorLogs("Data folder was not opened"),
   args: {
     managementApi: createSettingsStoryApi({
       openDataFolder: fn(async () => {
-        throw new Error("A server error occurred. Use the error ID to find details in backend logs. (INTERNAL_SERVER_ERROR, err_story_folder)");
+        throw new ManagementHttpError("A server error occurred. Use the error ID to find details in backend logs. (INTERNAL_SERVER_ERROR, err_story_folder)", "INTERNAL_SERVER_ERROR", "err_story_folder");
       })
     })
   },

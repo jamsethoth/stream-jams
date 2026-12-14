@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { allowActionErrorLogs } from "../../stories/expected-action-errors.js";
 import { expect, fn, userEvent, within } from "storybook/test";
 import { EventReplaySettings, type EventReplaySettingsApi } from "./EventReplaySettings.js";
 
@@ -43,6 +44,7 @@ export const ReplayOff: Story = {
 export const Loading: Story = { args: { api: { ...api(), getEventBusSettings: async () => new Promise(() => {}) } } };
 
 export const ServiceUnavailable: Story = {
+  beforeEach: () => allowActionErrorLogs("Event replay settings could not be loaded"),
   args: { api: { ...api(), getEventBusSettings: async () => { throw new Error("The local service is unavailable."); } } },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);

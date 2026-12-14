@@ -169,9 +169,9 @@ export function AlertSetsPage({ initialSetId, managementApi, onEditAlert }: Aler
       } catch (cause) {
         if (!cancelled && !browserSourceRefreshFailed.current) {
           browserSourceRefreshFailed.current = true;
-          setBrowserSourceRefreshError(toActionableError(
-            "Unable to refresh browser-source status",
+          setBrowserSourceRefreshError(actionableError(
             cause,
+            "Unable to refresh browser-source status",
             "Check the local service and Diagnostics. Live status will retry automatically."
           ));
         }
@@ -299,7 +299,7 @@ export function AlertSetsPage({ initialSetId, managementApi, onEditAlert }: Aler
       setDetail(selectedDetail);
       setBrowserSourceStatusUpdatedAt(new Date().toISOString());
     } catch (cause) {
-      setError(toActionableError("The alert set could not be opened", cause, "Refresh the alert-set list and try again."));
+      setError(actionableError(cause, "The alert set could not be opened", "Refresh the alert-set list and try again."));
     } finally {
       setLoading(false);
     }
@@ -333,7 +333,7 @@ export function AlertSetsPage({ initialSetId, managementApi, onEditAlert }: Aler
     } catch (cause) {
       if (isStale()) return;
       setInitialLoadFailed(detail === null);
-      setError(toActionableError("Alert sets could not be loaded", cause, "Refresh the page and try again."));
+      setError(actionableError(cause, "Alert sets could not be loaded", "Refresh the page and try again."));
       if (!handleFailure) throw cause;
     } finally {
       if (!isStale()) setLoading(false);
@@ -356,7 +356,7 @@ export function AlertSetsPage({ initialSetId, managementApi, onEditAlert }: Aler
       setNotice({ tone: "success", message: `Alerts module is now ${nextEnabled ? "enabled" : "disabled"}.` });
       setModuleConfirmation(null);
     } catch (cause) {
-      setConfirmationError(toActionableError("Alerts module could not be updated", cause, "Try again or open Diagnostics for the server reference."));
+      setConfirmationError(actionableError(cause, "Alerts module could not be updated", "Try again or open Diagnostics for the server reference."));
     } finally {
       confirmationInFlight.current = false;
       setBusy(false);
@@ -390,7 +390,7 @@ export function AlertSetsPage({ initialSetId, managementApi, onEditAlert }: Aler
       });
       setNameDialog(null);
     } catch (cause) {
-      setError(toActionableError("The alert set was not saved", cause, "Check the name and try again."));
+      setError(actionableError(cause, "The alert set was not saved", "Check the name and try again."));
     } finally {
       setBusy(false);
     }
@@ -447,9 +447,9 @@ export function AlertSetsPage({ initialSetId, managementApi, onEditAlert }: Aler
       setCreateAlertOpen(false);
       setNotice({ tone: "warning", message: `${created.name} created disabled and marked Needs review.` });
     } catch (cause) {
-      setCreateAlertError(toActionableError(
-        "The alert was not created",
+      setCreateAlertError(actionableError(
         cause,
+        "The alert was not created",
         "Review the event type and alert name, then try again."
       ));
     } finally {
@@ -478,9 +478,9 @@ export function AlertSetsPage({ initialSetId, managementApi, onEditAlert }: Aler
       setVariationParent(null);
       setNotice({ tone: "warning", message: `${created.name} created disabled and marked Needs review.` });
     } catch (cause) {
-      setVariationError(toActionableError(
-        "The variation was not created",
+      setVariationError(actionableError(
         cause,
+        "The variation was not created",
         "Choose a unique name for this alert, then try again."
       ));
     } finally {
@@ -501,7 +501,7 @@ export function AlertSetsPage({ initialSetId, managementApi, onEditAlert }: Aler
       setManualExpandedEventKeys((current) => new Set([...current, groupKey]));
       setNotice({ tone: "warning", message: `${created.name} duplicated disabled and marked Needs review.` });
     } catch (cause) {
-      setError(toActionableError("The alert was not duplicated", cause, "Review the alert and try again."));
+      setError(actionableError(cause, "The alert was not duplicated", "Review the alert and try again."));
     } finally {
       setBusy(false);
     }
@@ -534,9 +534,9 @@ export function AlertSetsPage({ initialSetId, managementApi, onEditAlert }: Aler
       });
       setAlertMutation(null);
     } catch (cause) {
-      setConfirmationError(toActionableError(
-        action === "reset" ? "The alert was not reset" : "The alert was not deleted",
+      setConfirmationError(actionableError(
         cause,
+        action === "reset" ? "The alert was not reset" : "The alert was not deleted",
         action === "reset" ? "Review the alert state and try again." : "Confirm the alert still exists, then try again."
       ));
     } finally {
@@ -555,7 +555,7 @@ export function AlertSetsPage({ initialSetId, managementApi, onEditAlert }: Aler
       setActivationImpact(await managementApi.getAlertSetActivationImpact(set.id));
     } catch (cause) {
       setActivationSet(null);
-      setError(toActionableError("Activation impact could not be loaded", cause, "Refresh the alert set and try again."));
+      setError(actionableError(cause, "Activation impact could not be loaded", "Refresh the alert set and try again."));
     } finally {
       setBusy(false);
     }
@@ -575,7 +575,7 @@ export function AlertSetsPage({ initialSetId, managementApi, onEditAlert }: Aler
       setActivationSet(null);
       setActivationImpact(null);
     } catch (cause) {
-      setConfirmationError(toActionableError("The alert set was not activated", cause, "Resolve blockers or review warnings, then try again."));
+      setConfirmationError(actionableError(cause, "The alert set was not activated", "Resolve blockers or review warnings, then try again."));
     } finally {
       confirmationInFlight.current = false;
       setBusy(false);
@@ -593,7 +593,7 @@ export function AlertSetsPage({ initialSetId, managementApi, onEditAlert }: Aler
       replaceOverview(overview);
       setNotice({ tone: "warning", message: "Starter review marked complete.", detail: "Alerts remain disabled until you enable them." });
     } catch (cause) {
-      setError(toActionableError("Starter review was not updated", cause, "Try the action again."));
+      setError(actionableError(cause, "Starter review was not updated", "Try the action again."));
     } finally {
       setBusy(false);
     }
@@ -609,7 +609,7 @@ export function AlertSetsPage({ initialSetId, managementApi, onEditAlert }: Aler
       replaceOverview(updated.overview);
       setNotice({ tone: "success", message: `${alert.name} ${alert.enabled ? "disabled" : "enabled"}.` });
     } catch (cause) {
-      setError(toActionableError("The alert was not updated", cause, "Review its validation state and try again."));
+      setError(actionableError(cause, "The alert was not updated", "Review its validation state and try again."));
     } finally {
       setBusy(false);
     }
@@ -630,7 +630,7 @@ export function AlertSetsPage({ initialSetId, managementApi, onEditAlert }: Aler
         setTestMenuAlertId(alert.id);
       }
     } catch (cause) {
-      setError(toActionableError("The alert test was not sent", cause, "Reload the saved alert and review its audio outputs and browser sources, then retry."));
+      setError(actionableError(cause, "The alert test was not sent", "Reload the saved alert and review its audio outputs and browser sources, then retry."));
     } finally {
       setTestingAlertId(null);
     }
@@ -649,9 +649,9 @@ export function AlertSetsPage({ initialSetId, managementApi, onEditAlert }: Aler
       const result = await managementApi.sendSavedAlertTest(alert.id, testRequest);
       setNotice(alertTestNotice(result));
     } catch (cause) {
-      setError(toActionableError(
-        "The alert test was not sent",
+      setError(actionableError(
         cause,
+        "The alert test was not sent",
         "Review the alert's selected Audio outputs in Settings, or connect and review its browser source, then try again."
       ));
     } finally {
@@ -668,7 +668,7 @@ export function AlertSetsPage({ initialSetId, managementApi, onEditAlert }: Aler
       await refresh(detail?.overview.id ?? null);
       setNotice({ tone: "success", message: `${formatProfile(source.targetProfileId)} URL created.` });
     } catch (cause) {
-      setError(toActionableError("The browser-source URL was not created", cause, "Check Diagnostics, then try again."));
+      setError(actionableError(cause, "The browser-source URL was not created", "Check Diagnostics, then try again."));
     } finally {
       setBusy(false);
     }
@@ -691,7 +691,7 @@ export function AlertSetsPage({ initialSetId, managementApi, onEditAlert }: Aler
       });
       setRegenerateDialog(null);
     } catch (cause) {
-      setConfirmationError(toActionableError("The browser-source URL was not regenerated", cause, "Keep the current URL and retry after checking Diagnostics."));
+      setConfirmationError(actionableError(cause, "The browser-source URL was not regenerated", "Keep the current URL and retry after checking Diagnostics."));
     } finally {
       confirmationInFlight.current = false;
       setBusy(false);
@@ -707,7 +707,7 @@ export function AlertSetsPage({ initialSetId, managementApi, onEditAlert }: Aler
       await navigator.clipboard.writeText(source.url);
       setNotice({ tone: "success", message: `${formatProfile(source.targetProfileId)} URL copied.` });
     } catch (cause) {
-      setError(toActionableError("The browser-source URL was not copied", cause, "Reveal the URL and copy it manually."));
+      setError(actionableError(cause, "The browser-source URL was not copied", "Reveal the URL and copy it manually."));
     }
   }
 
@@ -724,7 +724,7 @@ export function AlertSetsPage({ initialSetId, managementApi, onEditAlert }: Aler
       setNotice({ tone: "success", message: `${deleteSet.name} deleted.` });
       setDeleteSet(null);
     } catch (cause) {
-      setConfirmationError(toActionableError("The alert set was not deleted", cause, "Activate another set first, then retry."));
+      setConfirmationError(actionableError(cause, "The alert set was not deleted", "Activate another set first, then retry."));
     } finally {
       confirmationInFlight.current = false;
       setBusy(false);
@@ -1472,12 +1472,4 @@ function formatProvider(value: string): string {
 
 function formatProfile(value: "landscape" | "vertical"): string {
   return value === "landscape" ? "Landscape" : "Vertical";
-}
-
-function toActionableError(summary: string, cause: unknown, nextStep: string): ActionableManagementError {
-  // Legacy alert clients may carry the server reference in their message.
-  const legacyReference = cause instanceof Error ? /\b(?:ref|err)[_-][A-Za-z0-9_-]+\b/u.exec(cause.message)?.[0] : undefined;
-  const contextualCause = cause instanceof Error && legacyReference !== undefined && !("referenceId" in cause)
-    ? Object.assign(new Error(cause.message), cause, { referenceId: legacyReference }) : cause;
-  return actionableError(contextualCause, summary, nextStep);
 }

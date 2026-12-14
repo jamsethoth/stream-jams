@@ -1,3 +1,4 @@
+import { actionableError } from "../foundation/actionable-error.js";
 import { ModuleSection } from "../foundation/ModulePageLayout.js";
 import { Button, Group, NativeSelect, TextInput } from "@mantine/core";
 import { pearConfigurationSchema, type ActionableManagementError, type MusicManagementStatus, type MusicPairingAttemptView, type PearConfiguration, type ProviderValidationResult, type RegisteredProviderView } from "@stream-jams/core";
@@ -57,7 +58,7 @@ export function MusicSourcesPage({ api, initialProviderId }: { readonly api: Mus
       setSelectedId(current => current !== null && nextProviders.some(provider => provider.id === current)
         ? current : nextProviders.find(provider => provider.active)?.id ?? nextProviders[0]?.id ?? null);
       setLoading(false);
-    }).catch((cause: unknown) => { if (live) { setError(actionError(cause, "Unable to load Music sources", "Refresh the page and check the local service.")); setLoading(false); } });
+    }).catch((cause: unknown) => { if (live) { setError(actionableError(cause, "Unable to load Music sources", "Refresh the page and check the local service.")); setLoading(false); } });
     return () => { live = false; mounted.current = false; generation.current += 1; detailGeneration.current += 1; statusGeneration.current += 1; if (pairRef.current !== null) void api.cancelMusicPairing(pairRef.current).catch(
       // error-provenance: allow cleanup -- server expiry is authoritative if navigation cancellation fails
       () => undefined
@@ -71,7 +72,7 @@ export function MusicSourcesPage({ api, initialProviderId }: { readonly api: Mus
       if (document.visibilityState !== "hidden") {
         const request = ++statusGeneration.current;
         try { const next = await api.getMusicStatus(); if (live && request === statusGeneration.current) { setStatus(next); setRefreshError(null); } }
-        catch (cause) { if (live && request === statusGeneration.current) setRefreshError(actionError(cause, "Music status is stale", "Check the local service, then reconnect the selected source if needed.")); }
+        catch (cause) { if (live && request === statusGeneration.current) setRefreshError(actionableError(cause, "Music status is stale", "Check the local service, then reconnect the selected source if needed.")); }
       }
       if (live) timer = window.setTimeout(() => void poll(), 4_000);
     };
@@ -87,7 +88,7 @@ export function MusicSourcesPage({ api, initialProviderId }: { readonly api: Mus
       const parsed = pearConfigurationSchema.safeParse(detail.configuration);
       if (parsed.success) setConfig(parsed.data);
       setName(detail.provider.name);
-    }).catch((cause: unknown) => { if (request === detailGeneration.current) setError(actionError(cause, "Unable to load Music source", "Select the source again or refresh the list.")); });
+    }).catch((cause: unknown) => { if (request === detailGeneration.current) setError(actionableError(cause, "Unable to load Music source", "Select the source again or refresh the list.")); });
   }, [api, selectedId, adding]);
 
   useEffect(() => {
@@ -97,7 +98,7 @@ export function MusicSourcesPage({ api, initialProviderId }: { readonly api: Mus
     const timer = window.setTimeout(() => {
       void api.getMusicPairing(attemptId).then(next => {
         if (live && pairRef.current === attemptId) setPairing(next);
-      }).catch((cause: unknown) => { if (live) setError(actionError(cause, "Unable to check Pear approval", "Start a new pairing request.")); });
+      }).catch((cause: unknown) => { if (live) setError(actionableError(cause, "Unable to check Pear approval", "Start a new pairing request.")); });
     }, 1_000);
     return () => { live = false; window.clearTimeout(timer); };
   }, [api, pairing]);
@@ -145,7 +146,7 @@ export function MusicSourcesPage({ api, initialProviderId }: { readonly api: Mus
       if (request !== generation.current) { await api.cancelMusicPairing(next.attemptId); return; }
       // The service may have switched to HTTPS after finding Pear serving TLS on the requested port.
       pairRef.current = next.attemptId; setPairing(next); setConfig(next.configuration);
-    } catch (cause) { if (request === generation.current) setError(actionError(cause, "Unable to start Pear pairing", "Open Pear Desktop on this computer and retry.")); }
+    } catch (cause) { if (request === generation.current) setError(actionableError(cause, "Unable to start Pear pairing", "Open Pear Desktop on this computer and retry.")); }
     finally { if (request === generation.current) setBusy(false); }
   }
 
@@ -158,7 +159,7 @@ export function MusicSourcesPage({ api, initialProviderId }: { readonly api: Mus
       const next = await api.acceptMusicPairingCertificate(attemptId, sha256);
       if (request === generation.current && pairRef.current === attemptId) setPairing(next);
     } catch (cause) {
-      if (request === generation.current) { cancelPairing(); setError(actionError(cause, "Unable to trust the Pear certificate", "Start a new pairing request.")); }
+      if (request === generation.current) { cancelPairing(); setError(actionableError(cause, "Unable to trust the Pear certificate", "Start a new pairing request.")); }
     }
     finally { if (request === generation.current) setBusy(false); }
   }
@@ -170,7 +171,7 @@ export function MusicSourcesPage({ api, initialProviderId }: { readonly api: Mus
     try {
       const result = await api.validateProvider({ kind: "pear-desktop", name, configuration: pairing.configuration, pairingAttemptId: pairing.attemptId });
       if (request === generation.current) setValidation(result);
-    } catch (cause) { if (request === generation.current) setError(actionError(cause, "Unable to test Pear connection", "Check Pear Desktop and retry pairing.")); }
+    } catch (cause) { if (request === generation.current) setError(actionableError(cause, "Unable to test Pear connection", "Check Pear Desktop and retry pairing.")); }
     finally { if (request === generation.current) setBusy(false); }
   }
 
@@ -198,7 +199,7 @@ export function MusicSourcesPage({ api, initialProviderId }: { readonly api: Mus
       pairRef.current = null; setPairing(null); setValidation(null);
       await refresh();
       setNotice(current => current?.tone === "warning" ? current : { tone: "success", message: "Music source saved and validated." });
-    } catch (cause) { if (request === generation.current) setError(actionError(cause, "Unable to save Music source", "Your previous source remains available. Retry pairing and save.")); }
+    } catch (cause) { if (request === generation.current) setError(actionableError(cause, "Unable to save Music source", "Your previous source remains available. Retry pairing and save.")); }
     finally { if (request === generation.current) setBusy(false); }
   }
 
@@ -207,7 +208,7 @@ export function MusicSourcesPage({ api, initialProviderId }: { readonly api: Mus
     statusGeneration.current += 1;
     setBusy(true); setError(null);
     try { await action(); if (request !== generation.current || !mounted.current) return; await refresh(); if (request === generation.current && mounted.current) setNotice({ tone: "success", message: success }); }
-    catch (cause) { if (request === generation.current && mounted.current) setError(actionError(cause, "Unable to update Music source", "Check the local service and retry.")); }
+    catch (cause) { if (request === generation.current && mounted.current) setError(actionableError(cause, "Unable to update Music source", "Check the local service and retry.")); }
     finally { if (request === generation.current && mounted.current) setBusy(false); }
   }
 
@@ -267,9 +268,4 @@ function pairingStatusLabel(status: MusicPairingAttemptView["status"]): string {
   if (status === "certificate-review") return "Review Pear Desktop's certificate to continue";
   if (status === "pending") return "Waiting for approval in Pear Desktop";
   return status;
-}
-
-function actionError(cause: unknown, summary: string, nextStep: string): ActionableManagementError {
-  const referenceId = typeof cause === "object" && cause !== null && "referenceId" in cause && typeof cause.referenceId === "string" ? cause.referenceId : null;
-  return { summary, cause: cause instanceof Error ? cause.message : null, nextStep, severity: "error", occurredAt: new Date().toISOString(), referenceId, correction: referenceId === null ? null : { label: "Open Diagnostics", route: `/manage/diagnostics?reference=${encodeURIComponent(referenceId)}` } };
 }

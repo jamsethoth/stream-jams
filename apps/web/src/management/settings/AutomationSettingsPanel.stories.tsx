@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { allowActionErrorLogs } from "../../stories/expected-action-errors.js";
 import { expect, fn, userEvent, within } from "storybook/test";
 import { AutomationSettingsPanel } from "./AutomationSettingsPanel.js";
 import type { AutomationSettingsApi, AutomationPairingView, AutomationGrantView } from "./automation-api.js";
@@ -13,7 +14,7 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 export const Empty: Story = {};
 export const Loading: Story = { args: { api: { ...api(), listPairings: async () => new Promise(() => {}) } } };
-export const ServiceUnavailable: Story = { args: { api: { ...api(), listPairings: async () => { throw new Error("The local service is unavailable. Check Diagnostics, then refresh."); } } } };
+export const ServiceUnavailable: Story = { beforeEach: () => allowActionErrorLogs("Automation status could not be refreshed"), args: { api: { ...api(), listPairings: async () => { throw new Error("The local service is unavailable. Check Diagnostics, then refresh."); } } } };
 export const PendingApproval: Story = { args: { api: api([pairing]) }, play: async ({ canvasElement }) => { const canvas = within(canvasElement); await expect(await canvas.findByText("A1B2C3D4")).toBeVisible(); await userEvent.click(canvas.getByRole("button", { name: "Approve Stream Deck" })); await expect(await canvas.findByText("Approved. Waiting for the client to finish pairing.")).toBeVisible(); } };
 export const GrantedClients: Story = { args: { api: api([], [grant]) }, play: async ({ canvasElement }) => { const canvas = within(canvasElement); await userEvent.click(await canvas.findByRole("button", { name: "Revoke Local deck" })); await expect(await canvas.findByText("Access revoked")).toBeVisible(); } };
 
