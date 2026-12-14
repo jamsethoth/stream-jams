@@ -9,7 +9,9 @@ import {
   createScreenEffectDocument,
   moduleOverlayWebSocketPath,
   type AlertEditorDocument,
-  type AlertRule,
+  type AlertInventoryRow,
+  type AlertSetDetail,
+  type AlertSetOverview,
   type AppConfig,
   type AppConfigUpdate,
   type AudioPlaybackSink,
@@ -40,6 +42,7 @@ import type {
 import { runtimeSecretStoreUnavailableMessage } from "../modules/security/runtime-secret-store.js";
 import type { StreamerBotSocket } from "../modules/streamerbot/streamerbot-client.js";
 import type { SpeakerBotSocket } from "../modules/tts/speakerbot-client.js";
+import { SqliteAlertRepository } from "../modules/alerts/sqlite-alert-repository.js";
 import { SqliteAssetRepository } from "../modules/assets/sqlite-asset-repository.js";
 import { SqliteEffectRepository } from "../modules/screen-effects/sqlite-effect-repository.js";
 import { SqliteEventBusJournalRepository } from "../modules/events/sqlite-event-bus-journal-repository.js";
@@ -292,11 +295,13 @@ describe("runtime app composition smoke", () => {
     runtimeCompositions.push(composition);
     const session = await composition.app.inject({ method: "POST", url: "/auth/management/sessions" });
     const headers = managementAuthHeaders(session);
+    // Home creates the active starter set; the backup requires exactly one active set.
+    await composition.app.inject({ method: "GET", url: "/management/home", headers });
     const collection = await composition.app.inject({
       method: "POST",
-      url: "/alert-collections",
+      url: "/management/alert-sets",
       headers,
-      payload: { name: "Backup policy", enabled: true }
+      payload: { name: "Backup policy" }
     });
     const backup = await composition.app.inject({ method: "GET", url: "/management/settings/backup", headers });
     const unmuted = await composition.app.inject({ method: "POST", url: "/playback/unmute", headers });
@@ -343,6 +348,59 @@ describe("runtime app composition smoke", () => {
     });
   });
 
+  it("answers the retired legacy Alert write routes with the normal 404 and changes nothing", async () => {
+    const testRoot = await createTemporaryDirectory();
+    const composition = await createRuntimeAppComposition({
+      homeDirectory: testRoot,
+      webBuildDirectory: await createWebBuildFixture(testRoot),
+      configStore: new StaticConfigStore(createConfig(testRoot)),
+      environment: { TWITCH_CLIENT_ID: "test-client" },
+      secretStore: new InMemorySecretStore(),
+      twitchApiClient: new ThrowingTwitchApiClient(),
+      twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
+      twitchEventSubSocketFactory: createForbiddenTwitchSocket
+    });
+    runtimeCompositions.push(composition);
+    const session = await composition.app.inject({ method: "POST", url: "/auth/management/sessions" });
+    const headers = managementAuthHeaders(session);
+    await composition.app.inject({ method: "GET", url: "/management/home", headers });
+    const followAlert = await starterFollowAlert(composition, headers);
+    const repository = new SqliteAlertRepository(composition.database.connection);
+    const [rulesBefore, collectionsBefore] = [await repository.listRules(), await repository.listCollections()];
+    const ruleId = followAlert.id;
+    const setId = followAlert.setId;
+    const retired = [
+      ["GET", "/alerts/rules"],
+      ["POST", "/alerts/rules"],
+      ["PUT", `/alerts/rules/${ruleId}`],
+      ["PATCH", `/alerts/rules/${ruleId}/enabled`],
+      ["DELETE", `/alerts/rules/${ruleId}`],
+      ["PUT", `/alerts/rules/${ruleId}/variants/variant_retired`],
+      ["DELETE", `/alerts/rules/${ruleId}/variants/variant_retired`],
+      ["GET", "/alert-collections"],
+      ["POST", "/alert-collections"],
+      ["PUT", `/alert-collections/${setId}`],
+      ["PATCH", `/alert-collections/${setId}/enabled`],
+      ["DELETE", `/alert-collections/${setId}`]
+    ] as const;
+
+    for (const [method, url] of retired) {
+      const response = await composition.app.inject({
+        method,
+        url,
+        headers,
+        ...(method === "GET" || method === "DELETE" ? {} : { payload: { name: "Retired", enabled: false } })
+      });
+      expect(response.statusCode, `${method} ${url}`).toBe(404);
+      expect(response.json()).toEqual({ message: `Route ${method}:${url} not found`, error: "Not Found", statusCode: 404 });
+    }
+    await expect(repository.listRules()).resolves.toEqual(rulesBefore);
+    await expect(repository.listCollections()).resolves.toEqual(collectionsBefore);
+    const activation = await composition.app.inject({ method: "GET", url: "/alerts/activation", headers });
+    expect(activation.statusCode, activation.body).toBe(200);
+    expect(activation.json()).toMatchObject({ enabledCollectionIds: [setId] });
+  });
+
   it("wires the authenticated variation sibling context through the real runtime", async () => {
     const testRoot = await createTemporaryDirectory();
     const composition = await createRuntimeAppComposition({
@@ -359,12 +417,8 @@ describe("runtime app composition smoke", () => {
     const session = await composition.app.inject({ method: "POST", url: "/auth/management/sessions" });
     const authHeaders = managementAuthHeaders(session);
     await composition.app.inject({ method: "GET", url: "/management/home", headers: authHeaders });
-    const rules = (await composition.app.inject({
-      method: "GET",
-      url: "/alerts/rules",
-      headers: authHeaders
-    })).json() as AlertRule[];
-    const followRule = rules.find((candidate) => candidate.eventType === "follow")!;
+    const followAlert = await starterFollowAlert(composition, authHeaders);
+    const followRule = (await new SqliteAlertRepository(composition.database.connection).findRuleById(followAlert.id))!;
 
     const response = await composition.app.inject({
       method: "GET",
@@ -441,8 +495,7 @@ describe("runtime app composition smoke", () => {
     const session = await first.app.inject({ method: "POST", url: "/auth/management/sessions" });
     const authHeaders = managementAuthHeaders(session);
     await first.app.inject({ method: "GET", url: "/management/home", headers: authHeaders });
-    const rules = (await first.app.inject({ method: "GET", url: "/alerts/rules", headers: authHeaders })).json() as AlertRule[];
-    const followRule = rules.find((rule) => rule.eventType === "follow")!;
+    const followRule = await starterFollowAlert(first, authHeaders);
     const document = (await first.app.inject({ method: "GET", url: `/management/alerts/${followRule.id}/editor`, headers: authHeaders })).json() as AlertEditorDocument;
     const layer = testTextLayer(`${followRule.id}-text`, "Thanks {actor.displayName}");
     const saved = await first.app.inject({
@@ -629,8 +682,7 @@ describe("runtime app composition smoke", () => {
     const session = await composition.app.inject({ method: "POST", url: "/auth/management/sessions" });
     const authHeaders = managementAuthHeaders(session);
     await composition.app.inject({ method: "GET", url: "/management/home", headers: authHeaders });
-    const rules = (await composition.app.inject({ method: "GET", url: "/alerts/rules", headers: authHeaders })).json() as AlertRule[];
-    const followRule = rules.find((rule) => rule.eventType === "follow")!;
+    const followRule = await starterFollowAlert(composition, authHeaders);
     const document = (await composition.app.inject({
       method: "GET",
       url: `/management/alerts/${followRule.id}/editor`,
@@ -1677,8 +1729,7 @@ describe("runtime app composition smoke", () => {
     const session = await composition.app.inject({ method: "POST", url: "/auth/management/sessions" });
     const authHeaders = managementAuthHeaders(session);
     await composition.app.inject({ method: "GET", url: "/management/home", headers: authHeaders });
-    const rules = (await composition.app.inject({ method: "GET", url: "/alerts/rules", headers: authHeaders })).json() as AlertRule[];
-    const followRule = rules.find((rule) => rule.eventType === "follow")!;
+    const followRule = await starterFollowAlert(composition, authHeaders);
     const document = (await composition.app.inject({
       method: "GET",
       url: `/management/alerts/${followRule.id}/editor`,
@@ -1865,12 +1916,7 @@ describe("runtime app composition smoke", () => {
     expect(moderation.statusCode, moderation.body).toBe(200);
 
     await composition.app.inject({ method: "GET", url: "/management/home", headers: authHeaders });
-    const rules = (await composition.app.inject({
-      method: "GET",
-      url: "/alerts/rules",
-      headers: authHeaders
-    })).json() as AlertRule[];
-    const followRule = rules.find((rule) => rule.eventType === "follow")!;
+    const followRule = await starterFollowAlert(composition, authHeaders);
     const document = (await composition.app.inject({
       method: "GET",
       url: `/management/alerts/${followRule.id}/editor`,
@@ -2305,6 +2351,16 @@ async function createTemporaryDirectory(): Promise<string> {
   const directory = await mkdtemp(join(tmpdir(), "stream-jams-runtime-smoke-"));
   temporaryDirectories.push(directory);
   return directory;
+}
+
+/** The starter set's default Follow alert, found through the management API. */
+async function starterFollowAlert(
+  composition: RuntimeAppComposition,
+  headers: ReturnType<typeof managementAuthHeaders>
+): Promise<AlertInventoryRow> {
+  const [starter] = (await composition.app.inject({ method: "GET", url: "/management/alert-sets", headers })).json() as AlertSetOverview[];
+  const detail = (await composition.app.inject({ method: "GET", url: `/management/alert-sets/${starter!.id}`, headers })).json() as AlertSetDetail;
+  return detail.inventory.find((row) => row.eventType === "follow" && row.kind === "default")!;
 }
 
 function managementAuthHeaders(sessionResponse: { json(): unknown }): {

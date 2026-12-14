@@ -287,7 +287,7 @@ describe("AlertSetManagementService", () => {
         expect.objectContaining({ key: "eventType" })
       ]
     });
-    await fixture.alertService.setRuleEnabled(created.id, true);
+    await fixture.alertRepository.saveRule({ ...(await fixture.alertRepository.findRuleById(created.id))!, enabled: true });
     const warning = expect.objectContaining({
       code: "EXTERNAL_EVENT_NOT_SUBSCRIBED",
       severity: "warning",
@@ -302,13 +302,15 @@ describe("AlertSetManagementService", () => {
     expect(detail.inventory.find((row) => row.id === created.id)?.externalIdentitySubscribed).toBe(true);
   });
 
-  it("rejects external alerts without an identity and canonical alerts with one", async () => {
+  it("rejects external alerts without a valid identity and canonical alerts with one", async () => {
     const fixture = createFixture();
     const [starter] = await fixture.service.listSets();
     const identity = { providerKind: "streamerbot" as const, sourceKey: "General", eventType: "Custom" };
 
     await expect(fixture.service.createAlert(starter!.id, { eventType: "external_event", name: "Missing" })).rejects.toThrow(/external identity/u);
     await expect(fixture.service.createAlert(starter!.id, { eventType: "follow", name: "Follow", externalIdentity: identity })).rejects.toThrow(/external identity/u);
+    await expect(fixture.service.createAlert(starter!.id, { eventType: "external_event", name: "Control", externalIdentity: { ...identity, eventType: "\u0085" } })).rejects.toThrow();
+    expect((await fixture.service.getSet(starter!.id)).inventory.some((row) => row.eventType === "external_event")).toBe(false);
   });
 
   it("creates an empty document in the same aggregate as its rule and metadata", async () => {
@@ -724,7 +726,10 @@ describe("AlertSetManagementService", () => {
     const variation = await fixture.service.createAlertVariation(defaultAlert.id, { name: "VIP follower" });
     const rule = (await fixture.alertService.listRules()).find((candidate) => candidate.id === defaultAlert.id)!;
     const selected = rule.variants.find((candidate) => candidate.id === variation.id)!;
-    await fixture.alertService.saveVariant(rule.id, { ...selected, textTemplate: "Custom variation" });
+    await fixture.alertRepository.saveRule({
+      ...rule,
+      variants: rule.variants.map((candidate) => candidate.id === selected.id ? { ...selected, textTemplate: "Custom variation" } : candidate)
+    });
 
     const reset = await fixture.service.resetManagedAlert(variation.id, false);
     expect(reset.previewText).toBe(rule.variants[0]!.textTemplate);
@@ -787,11 +792,8 @@ function createFixture(options: { readonly subscribed?: (identity: ExternalAlert
   const alertRepository = new InMemoryAlertRepository();
   let nextId = 0;
   const generateId = (kind: "collection" | "rule" | "variant") => `${kind}-${(nextId += 1)}`;
-  const alertService = new DefaultAlertService({
-    repository: alertRepository,
-    generateId
-  });
-  const metadataRepository = new InMemoryAlertSetMetadataRepository(alertService);
+  const alertService = new DefaultAlertService({ repository: alertRepository });
+  const metadataRepository = new InMemoryAlertSetMetadataRepository(alertRepository);
   const documents = new InMemoryAlertEditorDocumentRepository();
   const mutationStore = createInMemoryMutationStore(alertRepository, metadataRepository, documents);
   const alertEditorService = new AlertEditorService({
@@ -966,10 +968,10 @@ class InMemoryAlertRepository implements AlertRepository {
 class InMemoryAlertSetMetadataRepository implements AlertSetMetadataRepository {
   readonly #setMetadata = new Map<string, AlertSetMetadata>();
   readonly #ruleMetadata = new Map<string, AlertRuleManagementMetadata>();
-  readonly #alertService: DefaultAlertService;
+  readonly #alerts: InMemoryAlertRepository;
 
-  constructor(alertService: DefaultAlertService) {
-    this.#alertService = alertService;
+  constructor(alerts: InMemoryAlertRepository) {
+    this.#alerts = alerts;
   }
 
   async findSet(setId: string): Promise<AlertSetMetadata | null> {
@@ -1013,9 +1015,11 @@ class InMemoryAlertSetMetadataRepository implements AlertSetMetadataRepository {
   }
 
   async activateSet(setId: string): Promise<string | null> {
-    const collections = await this.#alertService.listCollections();
+    const collections = await this.#alerts.listCollections();
     const replaced = collections.find((collection) => collection.enabled)?.id ?? null;
-    await this.#alertService.setCollectionEnabled(setId, true);
+    const target = collections.find((collection) => collection.id === setId);
+    if (target === undefined) throw new Error(`Alert collection "${setId}" was not found`);
+    await this.#alerts.saveCollection({ ...target, enabled: true });
     return replaced === setId ? null : replaced;
   }
 }

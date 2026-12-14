@@ -119,17 +119,8 @@ export {
 export {
   AlertCollectionNotFoundError,
   LastActiveAlertCollectionError,
-  AlertRuleNotFoundError,
-  AlertVariantIdConflictError,
-  AlertVariantNotFoundError,
-  LastAlertVariantError,
   DefaultAlertService,
-  createAlertCollectionInputSchema,
-  createAlertRuleInputSchema,
-  createAlertVariantInputSchema,
-  updateAlertCollectionInputSchema,
-  updateAlertRuleInputSchema,
-  updateAlertVariantInputSchema
+  updateAlertCollectionInputSchema
 } from "./alerts/alert-service.js";
 export {
   alertActivationStateSchema,

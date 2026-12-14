@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import type { AlertEditorDocument, AlertRule, SurfaceSettingsView } from "../../packages/core/dist/index.js";
+import type { AlertEditorDocument, SurfaceSettingsView } from "../../packages/core/dist/index.js";
 import { _electron, expect, test, type ElectronApplication } from "@playwright/test";
 import { windowByUrl } from "./audio-harness.js";
 import { isolatedDesktopEnvironment } from "./desktop-environment.js";
@@ -78,7 +78,8 @@ test("packaged production host renders an isolated silent Landscape event withou
 
     const home = await api<{ activeAlertSet: { active: boolean } }>("/management/home");
     expect(home.activeAlertSet.active).toBe(true);
-    const rule = (await api<AlertRule[]>("/alerts/rules")).find(candidate => candidate.eventType === "follow")!;
+    const [starter] = await api<{ id: string }[]>("/management/alert-sets");
+    const rule = (await api<{ inventory: { id: string; eventType: string; kind: string }[] }>(`/management/alert-sets/${starter!.id}`)).inventory.find(candidate => candidate.eventType === "follow" && candidate.kind === "default")!;
     const document = await api<AlertEditorDocument>(`/management/alerts/${rule.id}/editor`);
     const layer: AlertEditorDocument["layers"][number] = {
       id: `${rule.id}:desktop-fixture:text`,

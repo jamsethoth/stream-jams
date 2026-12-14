@@ -130,7 +130,8 @@ test("@hardware native audio stalls after advancing onset, detaches only its lay
       expect(response.ok).toBe(true); return (await response.json() as { id: string }).id;
     }
     const stalledAsset = await importPcm(stalledBytes, "silent-stall.wav"), healthyAsset = await importPcm(healthyBytes, "silent-healthy.wav");
-    const rule = (await api<{ id: string; eventType: string }[]>("/alerts/rules")).find(candidate => candidate.eventType === "follow")!;
+    const [starter] = await api<{ id: string }[]>("/management/alert-sets");
+    const rule = (await api<{ inventory: { id: string; eventType: string; kind: string }[] }>(`/management/alert-sets/${starter!.id}`)).inventory.find(candidate => candidate.eventType === "follow" && candidate.kind === "default")!;
     const document = await api<AlertEditorDocument>(`/management/alerts/${rule.id}/editor`);
     async function queue(durationMs: number, includeStalled: boolean) {
       const layers = [ ...(includeStalled ? [{ id: "stalled", assetId: stalledAsset }] : []), { id: "healthy", assetId: healthyAsset } ].map((layer, order) => ({ ...layer, type: "audio", name: layer.id, visible: true, order, volume: 0, animation: { mode: "preset", entrance: "fade", exit: "fade", durationMs: 0, delayMs: 0, easing: "ease-out" } }));

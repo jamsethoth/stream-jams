@@ -23,6 +23,7 @@ import {
   type AlertInventoryRow,
   type AlertRule,
   type AlertService,
+  type CreateAlertRuleInput,
   type AlertSetActivationImpact,
   type AlertSetActivationResult,
   type AlertSetDetail,
@@ -66,21 +67,7 @@ export interface AlertSetMetadataRepository {
   activateSet(setId: string): Promise<string | null>;
 }
 
-type ManagedAlertService = Pick<
-  AlertService,
-  | "listCollections"
-  | "createCollection"
-  | "updateCollection"
-  | "deleteCollection"
-  | "listRules"
-  | "createRule"
-  | "updateRule"
-  | "setRuleEnabled"
-  | "deleteRule"
-  | "createVariant"
-  | "saveVariant"
-  | "deleteVariant"
->;
+type ManagedAlertService = Pick<AlertService, "listCollections" | "updateCollection" | "listRules">;
 
 export interface AlertSetManagementServiceOptions {
   readonly alertService: ManagedAlertService;
@@ -790,7 +777,7 @@ export class AlertSetManagementService {
     }
   }
 
-  #materializeRule(input: Parameters<ManagedAlertService["createRule"]>[0]): AlertRule {
+  #materializeRule(input: CreateAlertRuleInput): AlertRule {
     const rule = alertRuleSchema.parse({
       ...input,
       id: this.#generateId("rule"),
@@ -970,7 +957,7 @@ function starterRuleInput(
   definition: (typeof alertStarterTemplates)[number],
   name: string = definition.defaultName,
   conditions: readonly AlertCondition[] = []
-): Parameters<ManagedAlertService["createRule"]>[0] {
+): CreateAlertRuleInput {
   return {
     name,
     eventType: definition.eventType,
