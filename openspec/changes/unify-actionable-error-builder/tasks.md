@@ -16,8 +16,10 @@
 
 - [x] 3.1 Alert editor tests expect `ui-` generated references.
 - [x] 3.2 Alert Sets, Settings and Alert editor fixtures that modelled server failures as plain `Error` throw `ManagementHttpError` with the reference, as the real client does.
+- [x] 3.3 Stories that show an expected action error filter only that error's console line through `allowActionErrorLogs`; Desktop stories stub the overlay surfaces API.
+- [x] 3.4 Live Playwright specs allow only the expected `[reference] summary` console lines of the failures they trigger.
 
 ## 4. Verification
 
-- [ ] 4.1 Lint with the error-provenance check, typecheck, web Vitest suite and Storybook gates.
-- [ ] 4.2 Live check on the dev instance: trigger one error on a changed page and confirm the text and the Diagnostics link.
+- [x] 4.1 Lint with the error-provenance check, typecheck, web Vitest suite and Storybook gates.
+- [x] 4.2 Live check on the dev instance: trigger one error on a changed page and confirm the text and the Diagnostics link.
