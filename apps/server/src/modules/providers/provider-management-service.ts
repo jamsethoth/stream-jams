@@ -12,7 +12,6 @@ import {
   providerValidationResultSchema,
   providerVoiceTestResultSchema,
   registeredProviderDetailSchema,
-  streamerBotSubscriptionCatalogSchema,
   streamerBotForwardingUpdateInputSchema,
   streamerBotSubscriptionUpdateInputSchema,
   ttsProviderSafetySettingsSchema,
@@ -141,15 +140,6 @@ export class StreamerBotSubscriptionSelectionUnavailableError extends Error {
   constructor(readonly unavailableSelections: readonly StreamerBotSubscriptionSelection[]) {
     super("One or more selected Streamer.bot events are no longer advertised");
     this.name = "StreamerBotSubscriptionSelectionUnavailableError";
-  }
-}
-
-export class StreamerBotSubscriptionCatalogInvalidError extends Error {
-  readonly code = "STREAMERBOT_SUBSCRIPTION_CATALOG_INVALID";
-
-  constructor(options?: ErrorOptions) {
-    super("Streamer.bot advertised a subscription catalog outside the supported bounds", options);
-    this.name = "StreamerBotSubscriptionCatalogInvalidError";
   }
 }
 
@@ -585,7 +575,6 @@ export class ProviderManagementService {
     if (unavailable.length > 0) {
       throw new StreamerBotSubscriptionSelectionUnavailableError(unavailable);
     }
-    // Built before any mutation so an out-of-bounds catalog fails without changing live or saved subscriptions.
     const response = toStreamerBotSubscriptionCatalog(providerId, {
       ...configuration,
       twitchBroadcasterId: parsed.twitchBroadcasterId,
@@ -664,15 +653,7 @@ export class ProviderManagementService {
     const catalog = await subscriptions.getCatalog(providerId).catch(
     // error-provenance: allow expected -- a reconnect still in progress or failed leaves the catalog unavailable, not the save
     () => null);
-    try {
-      return toStreamerBotSubscriptionCatalog(providerId, configuration, catalog);
-    } catch (error) {
-      // The forwarding change is already saved; an out-of-bounds catalog reports as unavailable, not as a failed save.
-      if (error instanceof StreamerBotSubscriptionCatalogInvalidError) {
-        return toStreamerBotSubscriptionCatalog(providerId, configuration, null);
-      }
-      throw error;
-    }
+    return toStreamerBotSubscriptionCatalog(providerId, configuration, catalog);
   }
 
   async getTtsSafety(providerId: string): Promise<TtsProviderSafetySettings> {
@@ -829,9 +810,11 @@ function toStreamerBotSubscriptionCatalog(
   const sources = catalog === null
     ? []
     : Object.entries(catalog)
+        .filter(([, eventTypes]) => eventTypes.length > 0)
         .sort(([left], [right]) => left.localeCompare(right))
         .map(([sourceKey, eventTypes]) => ({ sourceKey, eventTypes: [...eventTypes].sort() }));
-  const parsed = streamerBotSubscriptionCatalogSchema.safeParse({
+  // The catalog was parsed by the protocol client and the configuration by readStreamerBotConfiguration.
+  return {
     providerId,
     forwardTwitchEvents: configuration.forwardTwitchEvents,
     available: catalog !== null,
@@ -841,15 +824,13 @@ function toStreamerBotSubscriptionCatalog(
       ? configuration.externalSubscriptions
       : unavailableSelections(configuration.externalSubscriptions, catalog),
     twitchBroadcasterId: configuration.twitchBroadcasterId
-  });
-  if (!parsed.success) throw new StreamerBotSubscriptionCatalogInvalidError({ cause: parsed.error });
-  return parsed.data;
+  };
 }
 
 function unavailableSelections(
   selections: readonly StreamerBotSubscriptionSelection[],
   catalog: Record<string, readonly string[]>
-): StreamerBotSubscriptionSelection[] {
+): StreamerBotSubscriptionCatalog["unavailableSelections"] {
   return selections.flatMap((selection) => {
     const available = new Set(catalog[selection.sourceKey] ?? []);
     const eventTypes = selection.eventTypes.filter((eventType) => !available.has(eventType));

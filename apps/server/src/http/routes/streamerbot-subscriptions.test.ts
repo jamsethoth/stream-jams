@@ -6,10 +6,7 @@ import type {
 import { describe, expect, it, vi } from "vitest";
 import { createStreamerBotSubscriptionRouteTestApp as createServerApp } from "./test-support/route-test-app.js";
 import { LocalManagementSessionService } from "../../modules/auth/management-session-service.js";
-import {
-  StreamerBotSubscriptionCatalogInvalidError,
-  StreamerBotSubscriptionInactiveError
-} from "../../modules/providers/provider-management-service.js";
+import { StreamerBotSubscriptionInactiveError } from "../../modules/providers/provider-management-service.js";
 import { StreamerBotProtocolError } from "../../modules/streamerbot/streamerbot-client.js";
 import { createLocalManagementRateLimitPreHandler, LocalManagementRateLimiter } from "../middleware/local-management-rate-limit.js";
 import { createTestManagementSecurity, managementTestHeaders } from "../test-support/management-security-fixture.js";
@@ -110,7 +107,7 @@ describe("Streamer.bot subscription routes", () => {
   });
 
   it.each([
-    ["an out-of-bounds catalog", new StreamerBotSubscriptionCatalogInvalidError()],
+    ["an out-of-bounds catalog", new StreamerBotProtocolError("Streamer.bot events response exceeded the catalog bounds")],
     ["a malformed Streamer.bot response", new StreamerBotProtocolError("Streamer.bot events response was invalid")]
   ])("maps %s to a bounded, logged 502 for list and save", async (_case, error) => {
     const { app, headers } = await fixture({ error });
@@ -142,6 +139,22 @@ describe("Streamer.bot subscription routes", () => {
       expect.objectContaining({ err: error, code: error.code }),
       "Streamer.bot subscription catalog was unavailable"
     );
+  });
+
+  it("refuses to send a catalog that fails the response contract", async () => {
+    const { app, headers, service } = await fixture();
+    service.getStreamerBotSubscriptions = async () => ({ ...catalog, sources: [{ sourceKey: "OB\u0007S", eventTypes: ["SceneChanged"] }] });
+
+    const listed = await app.inject({ method: "GET", url: "/providers/provider-streamerbot/streamerbot-subscriptions", headers });
+
+    expect(listed.statusCode).toBe(502);
+    expect(listed.json()).toEqual({
+      error: {
+        code: "STREAMERBOT_SUBSCRIPTION_CATALOG_INVALID",
+        message: "Streamer.bot subscription catalog is temporarily unavailable"
+      }
+    });
+    expect(listed.body).not.toContain("OB");
   });
 });
 
