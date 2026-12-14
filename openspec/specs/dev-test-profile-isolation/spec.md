@@ -1,7 +1,7 @@
 # dev-test-profile-isolation Specification
 
 ## Purpose
-Keep development, automated tests and diagnostic checks from reading or changing the maintainer's production Stream Jams on the same PC. An explicit runtime profile selects isolated paths, port, credential names and desktop identity, and fails closed on production resources. See the [isolation evaluation](../../../docs/engineering/dev-environment-isolation.md). The camera-check refusal in "Hardware And Camera Checks Protect The Live Setup" applies once the camera effects check reaches `main`; until then it is tracked as BL-103.
+Keep development, automated tests and diagnostic checks from reading or changing the maintainer's production Stream Jams on the same PC. An explicit runtime profile selects isolated paths, port, credential names and desktop identity, and fails closed on production resources. See the [isolation evaluation](../../../docs/engineering/dev-environment-isolation.md).
 ## Requirements
 ### Requirement: Runtime Profile Selection
 The system SHALL resolve exactly one runtime profile, `production`, `dev` or `test`, from `STREAM_JAMS_PROFILE` before it reads configuration, opens SQLite, opens the credential store or sets Electron paths. An unset variable SHALL mean `production`, with today's paths, port, credential prefix and app identity. Any other value SHALL stop startup with an error naming the accepted values.

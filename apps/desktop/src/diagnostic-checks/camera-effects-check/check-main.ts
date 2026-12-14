@@ -4,7 +4,8 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import { release } from "node:os";
 import { join, resolve } from "node:path";
-import { app, BrowserWindow, contentTracing, session } from "electron";
+import { app, BrowserWindow, contentTracing, dialog, session } from "electron";
+import { cameraCheckObsRefusal } from "@stream-jams/test-support/obs-instance-guard";
 import { z } from "zod";
 import {
   cameraListSchema, commandSchema, defaultPipelineSettings, gpuBlockReason, isCheckOrigin, openResultSchema, probeResultSchema, publisherEnvelopeSchema,
@@ -32,6 +33,14 @@ export async function runCameraEffectsCheck(): Promise<void> {
   app.setPath("userData", join(app.getPath("temp"), "stream-jams-camera-effects-check"));
   app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
   await app.whenReady();
+  // BL-103: refuse before any window or camera opens while production OBS runs.
+  const refusal = await cameraCheckObsRefusal();
+  if (refusal !== null) {
+    console.error(refusal);
+    dialog.showErrorBox("Camera effects check refused", refusal);
+    app.exit(1);
+    return;
+  }
 
   const token = randomBytes(24).toString("base64url");
   const info = await app.getGPUInfo("basic").catch((error: unknown) => ({ error: String(error) }));

@@ -100,6 +100,33 @@ export async function windowsOwningProcessPath(port: number): Promise<string | n
   return stdout.trim() || null;
 }
 
+export const allowCameraWithProductionObsVariable = "STREAM_JAMS_ALLOW_CAMERA_WITH_PRODUCTION_OBS";
+
+/**
+ * Executable paths of the running obs64 processes, the same Get-Process lookup scripts/dev-obs.mjs
+ * uses. "" stands for a process whose path Windows hides, such as an elevated OBS seen from a normal shell.
+ */
+export async function windowsObsProcessPaths(): Promise<string[]> {
+  const { stdout } = await promisify(execFile)("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+    "Get-Process obs64 -ErrorAction SilentlyContinue | ForEach-Object { 'obs:' + $_.Path }"], { windowsHide: true, timeout: 20_000 });
+  return stdout.split(/\r?\n/u).filter(line => line.startsWith("obs:")).map(line => line.slice(4).trim());
+}
+
+/**
+ * BL-103: the camera check must not take the camera from the live setup. Every obs64 outside the dev
+ * OBS root counts as production, a hidden path included. Returns the refusal message, or null to go ahead.
+ */
+export async function cameraCheckObsRefusal(environment: NodeJS.ProcessEnv = process.env,
+  listObsProcessPaths: () => Promise<readonly string[]> = windowsObsProcessPaths): Promise<string | null> {
+  if (environment[allowCameraWithProductionObsVariable] === "1") return null;
+  const devRoot = devObsInstanceFromEnvironment(environment).root;
+  const production = (await listObsProcessPaths()).filter(executable => executable === "" || !isInsideOrEqual(executable, devRoot));
+  if (production.length === 0) return null;
+  const found = production.map(executable => executable || "obs64.exe, path hidden (elevated?)").join(", ");
+  return `Production OBS is running (${found}). Close it before the camera effects check so the check cannot take the camera from your live setup. `
+    + `To run anyway, set ${allowCameraWithProductionObsVariable}=1 for this run.`;
+}
+
 /**
  * `portable_mode.txt` switches an OBS folder to its local config. Written into an installed OBS it
  * would empty the production OBS's profiles, so harnesses may create it only inside a copy they own.

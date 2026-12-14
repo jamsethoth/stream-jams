@@ -12,5 +12,5 @@
     "tsBuildInfoFile": "../../dist-checks/tsconfig.tsbuildinfo"
   },
   "include": ["."],
-  "references": [{ "path": "../../../../packages/core" }]
+  "references": [{ "path": "../../../../packages/core" }, { "path": "../../../../packages/test-support" }]
 }
