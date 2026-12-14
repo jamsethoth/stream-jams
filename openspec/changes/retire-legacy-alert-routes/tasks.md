@@ -29,4 +29,4 @@
 
 - [x] 4.1 Lint, typecheck, unit tests, build and Playwright e2e.
 - [x] 4.2 Create and edit an Alert Set on a rebuilt isolated dev runtime.
-- [ ] 4.3 `overlay-host.spec.ts` passes in the CI `test:desktop` job; the three `@hardware` media-streaming specs pass on the maintainer's machine (`corepack pnpm test:desktop:media-streaming:hardware`).
+- [x] 4.3 `overlay-host.spec.ts` passes in the CI `test:desktop` job; the three `@hardware` media-streaming specs pass on the maintainer's machine (`corepack pnpm test:desktop:media-streaming:hardware`).
