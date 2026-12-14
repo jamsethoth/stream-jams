@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { allowActionErrorLogs } from "../../../stories/expected-action-errors.js";
 import { expect, userEvent, within } from "storybook/test";
 import { createStoryManagementApi } from "../../../stories/mock-apis.js";
 import { storyModerationExample } from "../../../stories/story-fixtures.js";
@@ -88,6 +89,7 @@ export const InvalidBounds: Story = {
 };
 
 export const SaveFailure: Story = {
+  beforeEach: () => allowActionErrorLogs("Safety settings were not saved"),
   args: {
     managementApi: createStoryManagementApi({
       async updateModerationSettings() {

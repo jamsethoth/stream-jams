@@ -4,7 +4,7 @@
 
 - [x] 1.1 Record each local copy's reference source, next-step handling, Diagnostics link and fallback cause, and ask the maintainer for the rule.
 - [x] 1.2 Type the shared builder's `referenceId` as always a string.
-- [x] 1.3 Replace the builder test with one table test: server reference, missing reference, blank server fields, non-Error cause, Diagnostics link.
+- [x] 1.3 Replace the builder test with one table test: server reference, missing reference, blank server fields, non-Error cause, deliberate null cause, Diagnostics link.
 
 ## 2. Pages
 

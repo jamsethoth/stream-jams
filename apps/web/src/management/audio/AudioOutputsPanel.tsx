@@ -156,7 +156,7 @@ export const AudioOutputsPanel = forwardRef<AudioOutputsPanelHandle, AudioOutput
     if (!newOutputDirty) return true;
     const name = newName.trim();
     if (name === "") {
-      recordSaveError(actionableError("The name is empty.", "Audio output needs a name", "Enter a unique name, then create the output."));
+      recordSaveError(actionableError(new Error("The name is empty."), "Audio output needs a name", "Enter a unique name, then create the output."));
       return false;
     }
     mutationInProgressRef.current = true;
@@ -188,11 +188,11 @@ export const AudioOutputsPanel = forwardRef<AudioOutputsPanelHandle, AudioOutput
   const saveAll = useCallback(async (): Promise<boolean> => {
     if (mutationInProgressRef.current) return false;
     if (newOutputDirty && newName.trim() === "") {
-      recordSaveError(actionableError("The name is empty.", "Audio output needs a name", "Enter a unique name, then create the output."));
+      recordSaveError(actionableError(new Error("The name is empty."), "Audio output needs a name", "Enter a unique name, then create the output."));
       return false;
     }
     if (drafts.some((draft) => isDirty(draft) && draft.name.trim() === "")) {
-      recordSaveError(actionableError("A saved route name is empty.", "Audio output needs a name", "Enter a unique name, then save the output."));
+      recordSaveError(actionableError(new Error("A saved route name is empty."), "Audio output needs a name", "Enter a unique name, then save the output."));
       return false;
     }
     for (const draft of drafts) {

@@ -6,7 +6,8 @@ export function actionableError(error: unknown, summary: string, nextStep: strin
   console.error(`[${referenceId}] ${summary}`, error);
   return {
     summary,
-    cause: error instanceof Error ? error.message : "The request failed for an unknown reason.",
+    // null is a caller's deliberate "no cause" (a local condition), not a thrown value.
+    cause: error instanceof Error ? error.message : error === null ? null : "The request failed for an unknown reason.",
     nextStep: readString(error, "nextStep") ?? nextStep,
     severity: "error",
     occurredAt: new Date().toISOString(),

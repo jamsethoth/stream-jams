@@ -231,7 +231,7 @@ export function SettingsPanel({ automationApi, audioApi = defaultAudioApi, surfa
     if (file.size > configurationBackupLimits.maxArchiveBytes) {
       setDataOpen(true);
       setError(actionableError(
-        `The selected file exceeds the ${formatBytes(configurationBackupLimits.maxArchiveBytes)} restore limit.`,
+        new Error(`The selected file exceeds the ${formatBytes(configurationBackupLimits.maxArchiveBytes)} restore limit.`),
         "Backup file is too large",
         "Remove unused assets in the source installation, export a smaller backup, and try again."
       ));
@@ -243,7 +243,7 @@ export function SettingsPanel({ automationApi, audioApi = defaultAudioApi, surfa
       const parsedJson = JSON.parse(await file.text()) as unknown;
       const parsedArchive = configurationBackupArchiveSchema.safeParse(parsedJson);
       if (!parsedArchive.success) {
-        setError(actionableError(parsedArchive.error.issues[0]?.message ?? "The archive structure is not supported.", "Backup file is invalid", "Choose an unmodified .streamjams-backup file."));
+        setError(actionableError(new Error(parsedArchive.error.issues[0]?.message ?? "The archive structure is not supported."), "Backup file is invalid", "Choose an unmodified .streamjams-backup file."));
         return;
       }
       setArchive(parsedArchive.data);

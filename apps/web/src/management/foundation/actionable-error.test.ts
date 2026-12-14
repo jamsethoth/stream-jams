@@ -28,6 +28,11 @@ it.each([
     expected: { cause: "The request failed for an unknown reason.", referenceId: generated, nextStep: "Retry" }
   },
   {
+    name: "deliberately missing cause",
+    error: null,
+    expected: { cause: null, referenceId: generated, nextStep: "Retry" }
+  },
+  {
     name: "plain object with a server reference",
     error: { referenceId: "err_object", nextStep: "Open Settings." },
     expected: { cause: "The request failed for an unknown reason.", referenceId: "err_object", nextStep: "Open Settings." }

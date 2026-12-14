@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Management Action Errors Follow One Rule
-Management pages SHALL build an action error from a failed request through the one shared builder. The error SHALL carry the server's reference ID when the failure has one, else a generated browser reference. It SHALL show the server's next step when the failure has one, else the page's own next step. It SHALL link to Diagnostics for its reference. When the thrown value is not an `Error`, the cause SHALL read "The request failed for an unknown reason." Purpose-built errors for a single page condition MAY keep their own builder.
+Management pages SHALL build an action error from a failed request through the one shared builder. The error SHALL carry the server's reference ID when the failure has one, else a generated browser reference. It SHALL show the server's next step when the failure has one, else the page's own next step. It SHALL link to Diagnostics for its reference. When the thrown value is not an `Error`, the cause SHALL read "The request failed for an unknown reason." When a page passes no cause on purpose, for a local condition, the error SHALL show no cause line. Purpose-built errors for a single page condition MAY keep their own builder.
 
 #### Scenario: Server failure with reference and next step
 - **WHEN** a management request fails with a server reference ID and next step

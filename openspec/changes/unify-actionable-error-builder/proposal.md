@@ -38,12 +38,14 @@ On 2026-12-14 the maintainer chose the shared builder's current rule for every p
 
 - The eleven local copies are deleted; each page calls `actionableError(error, summary, nextStep)` from `foundation/actionable-error.ts`.
 - The shared builder's return type states that `referenceId` is always a string, so the Alert editor can keep posting browser-made references to Diagnostics. The editor's report gate accepts both the shared `ui-` and its purpose-built `ui_` prefixes.
+- Five calls passed a message string on purpose, not a thrown value: three empty-name checks in Audio outputs and the backup size and structure checks in Settings. They now pass `new Error(message)`, as the Alert editor and Screen effects already do, so their text is unchanged under the shared fallback.
 - Visible changes, only on a failure:
   - Alert editor, Alert safety, Audio outputs, Home, Music sources, Providers, Automation, Event replay, Overlay surfaces and Settings show a reference and an `Open Diagnostics` link on every action error. Before, most showed only server references and no link.
   - Home, Music sources, Automation, Event replay and Settings show the server's next step when it sends one.
   - Automation errors show their time.
   - The Alert editor's generated references read `ui-…` instead of `ui_…`.
   - Thrown non-Error values read "The request failed for an unknown reason." on every page.
+  - A page that passes `null` on purpose, for a local condition with no thrown value, shows no cause line. ProviderPage already did this; the Audio outputs and Overlay surfaces navigation guards drop their "The operation did not complete." line. This is how the work reads the maintainer's fallback answer, which named thrown values.
 - Every page now writes one `console.error` line with the reference for each action error, as the shared importers already did.
 
 ## Out Of Scope
