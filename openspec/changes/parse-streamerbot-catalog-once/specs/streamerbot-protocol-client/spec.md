@@ -19,8 +19,9 @@ The protocol client SHALL refuse Streamer.bot messages larger than 1 MiB. It SHA
 
 #### Scenario: Unsafe identity is rejected while parsing
 
-- **WHEN** a `GetEvents` response has a source key or event type that is empty, longer than 120 characters, not a string or contains a control character, or the events value is not an object map
+- **WHEN** a `GetEvents` response has a source key or event type that is empty, longer than 120 characters, not a string, starts or ends with whitespace or contains a control character; or it has an own `__proto__` key; or the events value is not an object map
 - **THEN** the request is rejected as a protocol error saying the events response was invalid
+- **AND** no identity is trimmed, merged with another or dropped before it is checked
 
 #### Scenario: Empty source is accepted
 
