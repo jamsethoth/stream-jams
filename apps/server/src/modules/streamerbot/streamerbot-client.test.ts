@@ -260,7 +260,12 @@ describe("StreamerBotClient", () => {
     ["a control character in a source key", { "Twi\u001btch": ["Follow"] }],
     ["an identity over 120 characters", { Twitch: ["F".repeat(121)] }],
     ["a non-string event type", { Twitch: [7] }],
-    ["an array in place of the map", [["Twitch", ["Follow"]]]]
+    ["an array in place of the map", [["Twitch", ["Follow"]]]],
+    ["a trailing control character the shared schema would trim", { Twitch: ["Follow\t"] }],
+    ["a leading control character in a source key", { "\nTwitch": ["Follow"] }],
+    ["surrounding spaces that would merge two sources", { " Twitch": ["Follow"], Twitch: ["Cheer"] }],
+    ["a JSON __proto__ source with invalid event types", JSON.parse('{"Twitch":["Follow"],"__proto__":[7]}') as unknown],
+    ["a JSON __proto__ source with valid event types", JSON.parse('{"__proto__":["Follow"]}') as unknown]
   ])("refuses a GetEvents catalog with %s as an invalid protocol response", async (_case, events) => {
     expect(() => parseEventsMap(events)).toThrow(StreamerBotProtocolError);
     expect(() => parseEventsMap(events)).toThrow("Streamer.bot events response was invalid");
