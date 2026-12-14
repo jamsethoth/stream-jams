@@ -41,6 +41,11 @@ jobs:
       - name: Run real installed vendor and OBS acceptance
         env:
           STREAM_JAMS_TEST_OBS_RENDERER: d3d11-ci
+          # Keep the runtime's SQLite home and the portable OBS on the runner's work disk. With them on the
+          # OS disk, I/O on C: stalled the test process for seconds at a time and failed captures and Alert
+          # readiness (as in #232 for windows-desktop).
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: pnpm exec playwright test --config playwright.security-installed.config.ts
       - name: Retain sanitized failure evidence
         if: failure()
