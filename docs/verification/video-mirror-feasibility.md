@@ -2,13 +2,13 @@
 
 Dated record for the Videos desktop mirror gate: one hidden player in the desktop app, captured with its own audio, sent over loopback WebRTC to OBS browser sources and the desktop overlay, with audio fanned out to chosen devices.
 
-The check is built into the desktop app as a diagnostic mode. It runs instead of the normal app, uses its own temporary profile, changes no Stream Jams settings, and serves its pages on `127.0.0.1` behind a per-run token.
+The check runs from its own Electron entry in a dev checkout (`apps/desktop/src/diagnostic-checks/`); it is not part of the app or the installer (since 2026-12-14; the runs recorded below used the packaged app's `--video-mirror-check` switch). It uses its own temporary profile, changes no Stream Jams settings, and serves its pages on `127.0.0.1` behind a per-run token.
 
 ## How To Run It On Windows
 
-1. Download the `windows-desktop-package` artifact from the latest CI run on PR #158 and unzip it.
+1. In a dev checkout, run `corepack pnpm install`.
 2. Close Stream Jams if it is running.
-3. In PowerShell, from the unzipped folder, run `& ".\Stream Jams.exe" --video-mirror-check`.
+3. In PowerShell, from the checkout, run `corepack pnpm desktop:checks --video-mirror-check`. It builds the check, then starts it.
 4. In the check window:
    1. Choose **Test pattern** first, then **Load player** and **Start capture**.
    2. In OBS, add a Browser Source at 1280×720 with **Control audio via OBS** ticked, using the URL the window shows.
@@ -16,7 +16,7 @@ The check is built into the desktop app as a diagnostic mode. It runs instead of
    4. Tick one or more audio devices and press **Play captured audio on ticked devices**.
    5. Pick a YouTube link and press **Load player** again. The source changes inside the same player, so OBS and the desktop receiver should switch to it without any other step. Repeat with a Twitch clip and a Twitch VOD, trying the pause, play and jump buttons for each. Changing the player host or audio capture opens a new player; the outputs reconnect by themselves.
    6. Tick what you saw and heard, then press **Copy results** and paste them in the thread.
-5. Run it once more with `--video-mirror-check --video-mirror-check-gpu` to compare CPU with hardware acceleration, which the normal app turns off.
+5. Run it once more with `corepack pnpm desktop:checks --video-mirror-check --video-mirror-check-gpu` to compare CPU with hardware acceleration, which the normal app turns off.
 
 ## What The Results Mean
 

@@ -17,6 +17,7 @@
   },
   "scripts": {
     "desktop:package": "corepack pnpm build && node scripts/stage-desktop.mjs && corepack pnpm --filter @stream-jams/desktop package",
+    "desktop:checks": "corepack pnpm --filter @stream-jams/desktop checks",
     "desktop:installer": "node scripts/make-desktop-installer.mjs",
     "test:desktop": "playwright test --config playwright.desktop.config.ts",
     "test:desktop:hardware": "playwright test --config playwright.hardware.config.ts",

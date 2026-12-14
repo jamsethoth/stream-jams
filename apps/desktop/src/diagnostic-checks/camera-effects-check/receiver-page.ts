@@ -3,7 +3,7 @@ import { receiverCounterNames, type ReceiverId, type ReceiverState } from "./che
 import { containRect, frameLayout, isPackedFrame, opticalCellCentres, sceneHeight, sceneWidth } from "./frame-layout.js";
 import { adaptiveThreshold, decodeOpticalDelayMs } from "./optical-code.js";
 import { api, listen, pairSummary, pickCounters, pushBounded, report, reportError, signal } from "./page-api.js";
-import { decodeDelayMs } from "../video-mirror-check/timestamp-barcode.js";
+import { decodeDelayMs } from "../shared/timestamp-barcode.js";
 
 /*
  * A camera effects check receiver: the OBS browser source page and the desktop overlay
