@@ -614,6 +614,14 @@ describe("AlertSetManagementService", () => {
     expect((await fixture.alertRepository.listCollections()).filter((collection) => collection.enabled)).toHaveLength(1);
   });
 
+  it("rejects a first set named like the starter, because the starter is created first", async () => {
+    const fixture = createFixture();
+
+    await expect(fixture.service.createSet({ name: "default" })).rejects.toBeInstanceOf(AlertSetNameConflictError);
+    expect((await fixture.service.listSets()).map((set) => ({ name: set.name, active: set.active, starter: set.starter })))
+      .toEqual([{ name: "Default", active: true, starter: true }]);
+  });
+
   it("blocks deleting the active set or the only remaining set", async () => {
     const fixture = createFixture();
     const [starter] = await fixture.service.listSets();

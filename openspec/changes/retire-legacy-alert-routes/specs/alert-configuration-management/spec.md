@@ -29,6 +29,7 @@ This removal is an intentional public route change approved by the maintainer on
 - **WHEN** the first Alert call on a profile with no Alert Sets creates a set
 - **THEN** the active starter set is created first and the new set is created inactive
 - **AND** the profile has exactly one active Alert Set, so configuration backup can export
+- **AND** a first set named like the starter (`Default`, compared case-insensitively) is rejected as a name conflict, because the starter already holds that name
 
 #### Scenario: Activation read remains
 - **WHEN** an authenticated management client sends `GET /alerts/activation`

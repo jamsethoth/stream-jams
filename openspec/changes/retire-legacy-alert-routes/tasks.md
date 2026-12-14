@@ -24,6 +24,7 @@
 - [x] 3.5 Alert Set management tests: rename commits one guarded aggregate mutation and keeps which set is active; duplicate names and missing sets are rejected without a commit; `createSet` as the first call leaves the active starter plus the new inactive set.
 - [x] 3.6 Runtime backup smoke test creates a set as the profile's first Alert call, then exports, restores and reloads.
 - [x] 3.7 Store test: a stale collection or rule fails with `AlertAggregateConflictError` and writes nothing. Route tests: a set command and an editor save that lost a race answer `409`, and the editor save records its error with a reference ID.
+- [x] 3.8 Route test over the real SQLite store: a rename that read a stale set answers `409 ALERT_CONFIGURATION_CHANGED` and keeps the other writer's change. Service test: a first set named like the starter is rejected as a name conflict.
 
 ## 4. Verification
 
