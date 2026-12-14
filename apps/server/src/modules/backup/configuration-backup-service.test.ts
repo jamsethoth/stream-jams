@@ -440,6 +440,30 @@ describe("ConfigurationBackupService", () => {
     }
   });
 
+  it("keeps older backups restorable after the next migration without editing the schema rule", async () => {
+    // Simulates the app one migration ahead of this checkout: the restorable range must follow the current schema.
+    const next = createRealService({ schemaVersion: currentSchemaVersion + 1 });
+    const unsupported = (blockers: readonly { readonly summary: string }[]) => blockers.some(entry => entry.summary === "Backup schema is not supported");
+    try {
+      const archive = await next.service.exportArchive();
+      archive.manifest.schemaVersion = currentSchemaVersion;
+      const previous = await next.service.preflight(archive);
+      expect(previous.state).toBe("valid");
+      for (const schemaVersion of [19, 30, currentSchemaVersion]) {
+        archive.manifest.schemaVersion = schemaVersion;
+        expect(unsupported((await next.service.preflight(archive)).blockers)).toBe(false);
+      }
+      for (const schemaVersion of [18, currentSchemaVersion + 2]) {
+        archive.manifest.schemaVersion = schemaVersion;
+        const preflight = await next.service.preflight(archive);
+        expect(preflight.state).toBe("invalid");
+        expect(unsupported(preflight.blockers)).toBe(true);
+      }
+    } finally {
+      next.database.close();
+    }
+  });
+
   it("rolls back replaced route definitions, local bindings, and default/variation assignments together", async () => {
     const source = createRealService();
     const target = createRealService();
@@ -1154,6 +1178,7 @@ function createRealService(overrides: {
   readonly reloadRuntimeConfiguration?: () => void;
   readonly runExclusive?: ConfigurationBackupServiceOptions["runExclusive"];
   readonly writeSafetyBackup?: ConfigurationBackupServiceOptions["safetyBackupStore"]["write"];
+  readonly schemaVersion?: number;
 } = {}) {
   const database = overrides.database ?? createInMemoryStreamJamsDatabase();
   if (overrides.database === undefined) {
@@ -1167,7 +1192,7 @@ function createRealService(overrides: {
   const snapshotRepository = new SqliteConfigurationSnapshotRepository(database.connection);
   const options: ConfigurationBackupServiceOptions = {
     appVersion: "1.2.3",
-    schemaVersion: currentSchemaVersion,
+    schemaVersion: overrides.schemaVersion ?? currentSchemaVersion,
     now: () => new Date("2026-07-15T05:00:00.000Z"),
     generateReferenceId: () => "ref-backup-test",
     configStore: {
