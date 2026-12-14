@@ -1,6 +1,7 @@
 import { Button, Checkbox, NativeSelect } from "@mantine/core";
 import { alertFontPresets, musicLimits, type MusicAppearance, type MusicProfileConfig, type MusicTypography } from "@stream-jams/core";
 import { useEffect, useState } from "react";
+import { BoxShadowInputs, BoxShadowToggle, type BoxShadowPreset } from "../foundation/BoxShadowFields.js";
 import { MusicNumberField } from "./MusicNumberField.js";
 
 
@@ -17,6 +18,11 @@ interface Props {
   readonly onChange: (profile: MusicProfileConfig) => void;
   readonly onPickFont: (role: MusicFontRole) => void;
 }
+
+const musicShadowPresets: readonly BoxShadowPreset[] = [
+  { value: "subtle", label: "Subtle", shadow: { offsetX: 0, offsetY: 4, blur: 12, spread: 0, color: "#00000033" } },
+  { value: "strong", label: "Strong", shadow: { offsetX: 0, offsetY: 18, blur: 50, spread: 0, color: "#00000047" } }
+];
 
 export function MusicAppearanceEditor({ profile, view, onChange, onPickFont, selectedComponent = "widget", onSelectComponent }: Props) {
   const appearance = profile.views[view];
@@ -52,13 +58,11 @@ export function MusicAppearanceEditor({ profile, view, onChange, onPickFont, sel
     </div>
     <div className="music-editor__grid">{color("backgroundStart", "Background start RGBA")}{color("backgroundEnd", "Background end RGBA")}{color("border", "Border RGBA")}</div>
     <details><summary>Advanced spacing</summary><div className="music-editor__grid">{(["top", "right", "bottom", "left"] as const).map(inset)}</div></details>
-    <NativeSelect label="Shadow preset" value={appearance.shadow.color.endsWith("00") ? "off" : appearance.shadow.offsetX === 0 && appearance.shadow.offsetY === 4 && appearance.shadow.blur === 12 && appearance.shadow.spread === 0 && appearance.shadow.color === "#00000033" ? "subtle" : appearance.shadow.offsetX === 0 && appearance.shadow.offsetY === 18 && appearance.shadow.blur === 50 && appearance.shadow.spread === 0 && appearance.shadow.color === "#00000047" ? "strong" : "custom"} onChange={event => { const preset = event.currentTarget.value; if (preset === "custom") return; changeView({ ...appearance, shadow: preset === "off" ? { ...appearance.shadow, color: appearance.shadow.color.slice(0, 7) + "00" } : { offsetX: 0, offsetY: preset === "subtle" ? 4 : 18, blur: preset === "subtle" ? 12 : 50, spread: 0, color: preset === "subtle" ? "#00000033" : "#00000047" } }); }}>
-      <option value="off">Off</option><option value="subtle">Subtle</option><option value="strong">Strong</option><option value="custom">Custom</option>
-    </NativeSelect>
-    <details><summary>Custom shadow</summary><div className="music-editor__shadow"><div className="music-editor__grid music-editor__shadow-dimensions">
-      {([ ["offsetX", "Shadow X (px)", -128, 128], ["offsetY", "Shadow Y (px)", -128, 128], ["blur", "Shadow blur (px)", 0, 128], ["spread", "Shadow spread (px)", -64, 64] ] as const).map(([key, label, min, max]) => <MusicNumberField key={key} label={label} min={min} max={max} value={appearance.shadow[key]} onCommit={value => changeView({ ...appearance, shadow: { ...appearance.shadow, [key]: value } })} />)}
-    </div>
-      <MusicColorField label="Shadow RGBA" value={appearance.shadow.color} onCommit={color => changeView({ ...appearance, shadow: { ...appearance.shadow, color } })} />
+    <BoxShadowToggle shadow={appearance.shadow} presets={musicShadowPresets} onChange={shadow => changeView({ ...appearance, shadow })} />
+    <details><summary>Custom shadow</summary><div className="music-editor__shadow">
+      <BoxShadowInputs shadow={appearance.shadow} onChange={shadow => changeView({ ...appearance, shadow })} numbersClassName="music-editor__grid music-editor__shadow-dimensions"
+        numberInput={({ label, min, max }, value, set) => <MusicNumberField label={label} min={min} max={max} value={value} onCommit={set} />}
+        colorInput={(color, set) => <MusicColorField label="Shadow RGBA" value={color} onCommit={set} />} />
     </div></details></> : null}
     {selectedComponent === "artwork" ? <div className="music-editor__artwork"><div className="music-editor__grid">{number("Artwork size (px)", "artworkSizePx", musicLimits.artworkSizePx)}</div>{color("artworkPlaceholder", "Artwork placeholder RGBA")}</div> : null}
     {selectedComponent === "title" || selectedComponent === "details" ? <>

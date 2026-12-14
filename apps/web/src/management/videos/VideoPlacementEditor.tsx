@@ -1,8 +1,9 @@
 import { Button, Checkbox, NativeSelect, TextInput } from "@mantine/core";
-import { alertFontPresets, boxShadowLimits, boxShadowVisible, createDefaultVideosLayout, defaultVideoShadow, isValidVideosLayout, videosCanvas, videosShadowInsets, videosLayoutLimits, type BoxShadow, type VideoCaptionFont, type VideosLayout } from "@stream-jams/core";
+import { alertFontPresets, createDefaultVideosLayout, defaultVideoShadow, isValidVideosLayout, videosCanvas, videosShadowInsets, videosLayoutLimits, type BoxShadow, type VideoCaptionFont, type VideosLayout } from "@stream-jams/core";
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type KeyboardEvent, type PointerEvent, type Ref } from "react";
 import { VideoBox, VideoCaption, videoFrameStyle } from "../../overlay/components/OverlaySurface.js";
 import { snapEditorRect, type SnapGuide } from "../editor/snapping.js";
+import { BoxShadowInputs, BoxShadowToggle, type BoxShadowNumberField } from "../foundation/BoxShadowFields.js";
 import "./video-placement.css";
 
 export interface VideoPlacementEditorHandle {
@@ -19,11 +20,8 @@ export interface VideoPlacementEditorProps {
   readonly ref?: Ref<VideoPlacementEditorHandle> | undefined;
 }
 
-type ShadowNumber = "offsetX" | "offsetY" | "blur" | "spread";
-type FieldId = "width" | "height" | "x" | "y" | "scale" | ShadowNumber | "color";
+type FieldId = "width" | "height" | "x" | "y" | "scale" | BoxShadowNumberField["key"] | "color";
 const fieldOrder: readonly FieldId[] = ["width", "height", "x", "y", "scale", "offsetX", "offsetY", "blur", "spread", "color"];
-const shadowFields = [["offsetX", "Shadow X (px)", boxShadowLimits.offsetPx], ["offsetY", "Shadow Y (px)", boxShadowLimits.offsetPx],
-  ["blur", "Shadow blur (px)", boxShadowLimits.blurPx], ["spread", "Shadow spread (px)", boxShadowLimits.spreadPx]] as const;
 interface FieldRegistration { readonly invalid: boolean; readonly reveal: () => void }
 
 type Gesture = { readonly pointerId: number; readonly mode: "move" | "resize"; readonly clientX: number; readonly clientY: number; readonly factor: number; readonly start: VideosLayout };
@@ -195,11 +193,10 @@ export function VideoPlacementEditor({ value, onChange, disabled = false, onInva
     <details className="video-placement__more"><summary>Shadow</summary>
       <fieldset className="video-placement__fields" disabled={disabled}>
         <legend>Picture shadow (sizes the browser source margin)</legend>
-        <NativeSelect label="Shadow" value={boxShadowVisible(shadow) ? "on" : "off"} onChange={event => setShadow(event.currentTarget.value === "off"
-          ? { ...shadow, color: `${shadow.color.slice(0, 7)}00` } : defaultVideoShadow)}><option value="on">On</option><option value="off">Off</option></NativeSelect>
-        {shadowFields.map(([field, label, limit]) => <PlacementNumberField key={field} id={field} register={register} label={label} value={shadow[field]} min={limit.min} max={limit.max} whole
-          onCommit={next => setShadow({ ...shadow, [field]: next })} />)}
-        <ShadowColorField register={register} value={shadow.color} onCommit={color => setShadow({ ...shadow, color })} />
+        <BoxShadowToggle shadow={shadow} onShadow={defaultVideoShadow} onChange={setShadow} />
+        <BoxShadowInputs shadow={shadow} onChange={setShadow}
+          numberInput={({ key, label, min, max }, fieldValue, set) => <PlacementNumberField id={key} register={register} label={label} value={fieldValue} min={min} max={max} whole onCommit={set} />}
+          colorInput={(color, set) => <ShadowColorField register={register} value={color} onCommit={set} />} />
       </fieldset>
     </details>
     {isValidVideosLayout(value) ? null : <p className="videos-settings__error" role="alert">Keep content between 240 x 180 and 1920 x 1080 px, and reduce desktop scale or move the box to fit the scene before saving.</p>}
