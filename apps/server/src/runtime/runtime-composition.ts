@@ -342,8 +342,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
   const alertEditorDocumentRepository = new SqliteAlertEditorDocumentRepository(database.connection, now);
   const providerRegistrationRepository = new SqliteProviderRegistrationRepository(database.connection);
   const alertService = new DefaultAlertService({
-    repository: alertRepository,
-    generateId: generateAlertConfigurationId
+    repository: alertRepository
   });
   const assetRepository = new SqliteAssetRepository(database.connection);
   const assetDurationCatalog = new CachedAssetDurationCatalog(assetRepository);

@@ -7,6 +7,7 @@ import {
   compatibilityAlertTextStyle
 } from "@stream-jams/core";
 import { createManagementUiRouteTestApp as createServerApp } from "./test-support/route-test-app.js";
+import { AlertAggregateConflictError } from "../../modules/alerts/alert-aggregate-mutation-store.js";
 import { LocalManagementSessionService } from "../../modules/auth/management-session-service.js";
 import {
   createLocalManagementRateLimitPreHandler,
@@ -510,6 +511,56 @@ describe("management UI contract routes", () => {
     expect(safety.statusCode).toBe(200);
     expect(voice.statusCode).toBe(200);
     expect(voice.json()).toEqual({ delivered: true, error: null });
+  });
+
+  it("answers an alert set command that lost a race with a 409 the operator can retry", async () => {
+    const { app, authHeaders, service } = await createApp();
+    vi.spyOn(service, "renameAlertSet").mockRejectedValueOnce(new AlertAggregateConflictError("alert collection", "set-default"));
+
+    const response = await app.inject({
+      method: "PATCH",
+      url: "/management/alert-sets/set-default",
+      headers: authHeaders,
+      payload: { name: "Everyday" }
+    });
+
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toEqual({
+      error: {
+        code: "ALERT_CONFIGURATION_CHANGED",
+        message: "This alert set changed while your change was being saved. Refresh it and try again."
+      }
+    });
+  });
+
+  it("records an editor save that lost a race as a 409 with a reference ID", async () => {
+    const { app, authHeaders, service } = await createApp();
+    const document = (await app.inject({
+      method: "GET", url: "/management/alerts/alert-follow/editor", headers: authHeaders
+    })).json();
+    vi.spyOn(service, "saveAlertEditorDocument").mockRejectedValueOnce(new AlertAggregateConflictError("alert rule", "alert-follow"));
+
+    const response = await app.inject({
+      method: "PUT",
+      url: "/management/alerts/alert-follow/editor",
+      headers: authHeaders,
+      payload: { document, confirmLiveImpact: true }
+    });
+
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toMatchObject({
+      error: {
+        code: "ALERT_CONFIGURATION_CHANGED",
+        id: "err_settings_maintenance",
+        message: "This alert changed while your edit was being saved. Reload the editor to see the latest version, then reapply your edit."
+      }
+    });
+    expect(service.reportedEditorErrors.at(-1)).toMatchObject({
+      summary: "The alert was not saved",
+      cause: expect.stringContaining("changed while your edit was being saved"),
+      nextStep: "Reload the editor to see the latest version, then reapply your edit.",
+      referenceId: "err_settings_maintenance"
+    });
   });
 
   it("manages alert sets without routing commands through the legacy collection API", async () => {

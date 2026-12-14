@@ -3,7 +3,6 @@ import { createBaseServerApp, type BaseServerAppOptions } from "../../../app.js"
 import { registerAlertRoutes } from "../alerts.js";
 import { registerAssetRoutes } from "../assets.js";
 import { registerAudioOutputRoutes } from "../audio-outputs.js";
-import { registerAlertCollectionRoutes } from "../collections.js";
 import { registerConfigRoutes } from "../config.js";
 import { registerConfigurationBackupRoutes } from "../configuration-backup.js";
 import { registerDesktopConfigRoutes } from "../desktop-config.js";
@@ -61,7 +60,6 @@ export const createAudioOutputRouteTestApp = createRouteTestApp(
   registerManagementSessionRoutes,
   registerAudioOutputRoutes
 );
-export const createAlertCollectionRouteTestApp = createRouteTestApp(registerAlertCollectionRoutes);
 export const createConfigRouteTestApp = createRouteTestApp(registerConfigRoutes);
 export const createConfigurationBackupRouteTestApp = createRouteTestApp(registerConfigurationBackupRoutes);
 export const createDesktopConfigRouteTestApp = createRouteTestApp(

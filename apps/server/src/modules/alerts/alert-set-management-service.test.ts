@@ -15,6 +15,8 @@ import { describe, expect, it, vi } from "vitest";
 import {
   AlertSetActivationBlockedError,
   AlertSetDeleteBlockedError,
+  AlertSetNameConflictError,
+  AlertSetNotFoundError,
   AlertVariationNameConflictError,
   AlertManagedLiveImpactConfirmationRequiredError,
   AlertSetManagementService,
@@ -287,7 +289,7 @@ describe("AlertSetManagementService", () => {
         expect.objectContaining({ key: "eventType" })
       ]
     });
-    await fixture.alertService.setRuleEnabled(created.id, true);
+    await fixture.alertRepository.saveRule({ ...(await fixture.alertRepository.findRuleById(created.id))!, enabled: true });
     const warning = expect.objectContaining({
       code: "EXTERNAL_EVENT_NOT_SUBSCRIBED",
       severity: "warning",
@@ -302,13 +304,15 @@ describe("AlertSetManagementService", () => {
     expect(detail.inventory.find((row) => row.id === created.id)?.externalIdentitySubscribed).toBe(true);
   });
 
-  it("rejects external alerts without an identity and canonical alerts with one", async () => {
+  it("rejects external alerts without a valid identity and canonical alerts with one", async () => {
     const fixture = createFixture();
     const [starter] = await fixture.service.listSets();
     const identity = { providerKind: "streamerbot" as const, sourceKey: "General", eventType: "Custom" };
 
     await expect(fixture.service.createAlert(starter!.id, { eventType: "external_event", name: "Missing" })).rejects.toThrow(/external identity/u);
     await expect(fixture.service.createAlert(starter!.id, { eventType: "follow", name: "Follow", externalIdentity: identity })).rejects.toThrow(/external identity/u);
+    await expect(fixture.service.createAlert(starter!.id, { eventType: "external_event", name: "Control", externalIdentity: { ...identity, eventType: "\u0085" } })).rejects.toThrow();
+    expect((await fixture.service.getSet(starter!.id)).inventory.some((row) => row.eventType === "external_event")).toBe(false);
   });
 
   it("creates an empty document in the same aggregate as its rule and metadata", async () => {
@@ -557,6 +561,67 @@ describe("AlertSetManagementService", () => {
     });
   });
 
+  it("renames a set in one aggregate commit guarded by the stored set, keeping which set is active", async () => {
+    const fixture = createFixture();
+    const [starter] = await fixture.service.listSets();
+    const spare = await fixture.service.createSet({ name: "Spare" });
+    const commit = vi.spyOn(fixture.mutationStore, "commit");
+
+    const renamedActive = await fixture.service.renameSet(starter!.id, { name: "Everyday" });
+    const renamedSpare = await fixture.service.renameSet(spare.id, { name: "Holiday" });
+
+    expect(commit).toHaveBeenCalledTimes(2);
+    expect(commit).toHaveBeenNthCalledWith(1, {
+      expectedCollections: [{ id: starter!.id, name: "Default", enabled: true }],
+      saveCollections: [{ id: starter!.id, name: "Everyday", enabled: true }]
+    });
+    expect(commit).toHaveBeenNthCalledWith(2, {
+      expectedCollections: [{ id: spare.id, name: "Spare", enabled: false }],
+      saveCollections: [{ id: spare.id, name: "Holiday", enabled: false }]
+    });
+    expect(renamedActive).toMatchObject({ id: starter!.id, name: "Everyday", active: true });
+    expect(renamedSpare).toMatchObject({ id: spare.id, name: "Holiday", active: false });
+    expect(await fixture.alertRepository.listCollections()).toEqual(expect.arrayContaining([
+      { id: starter!.id, name: "Everyday", enabled: true },
+      { id: spare.id, name: "Holiday", enabled: false }
+    ]));
+  });
+
+  it("rejects renaming to another set's name or renaming a missing set without committing", async () => {
+    const fixture = createFixture();
+    const [starter] = await fixture.service.listSets();
+    const spare = await fixture.service.createSet({ name: "Spare" });
+    const commit = vi.spyOn(fixture.mutationStore, "commit");
+
+    await expect(fixture.service.renameSet(spare.id, { name: "default" })).rejects.toBeInstanceOf(AlertSetNameConflictError);
+    await expect(fixture.service.renameSet("missing-set", { name: "Anything" })).rejects.toBeInstanceOf(AlertSetNotFoundError);
+    expect(commit).not.toHaveBeenCalled();
+    expect((await fixture.service.getSet(starter!.id)).overview.name).toBe("Default");
+  });
+
+  it("creates the active starter set before a set created as the first alert call", async () => {
+    const fixture = createFixture();
+
+    const created = await fixture.service.createSet({ name: "First" });
+    const sets = await fixture.service.listSets();
+
+    expect(created).toMatchObject({ name: "First", active: false });
+    expect(sets.map((set) => ({ name: set.name, active: set.active, starter: set.starter }))).toEqual(expect.arrayContaining([
+      { name: "Default", active: true, starter: true },
+      { name: "First", active: false, starter: false }
+    ]));
+    expect(sets).toHaveLength(2);
+    expect((await fixture.alertRepository.listCollections()).filter((collection) => collection.enabled)).toHaveLength(1);
+  });
+
+  it("rejects a first set named like the starter, because the starter is created first", async () => {
+    const fixture = createFixture();
+
+    await expect(fixture.service.createSet({ name: "default" })).rejects.toBeInstanceOf(AlertSetNameConflictError);
+    expect((await fixture.service.listSets()).map((set) => ({ name: set.name, active: set.active, starter: set.starter })))
+      .toEqual([{ name: "Default", active: true, starter: true }]);
+  });
+
   it("blocks deleting the active set or the only remaining set", async () => {
     const fixture = createFixture();
     const [starter] = await fixture.service.listSets();
@@ -724,7 +789,10 @@ describe("AlertSetManagementService", () => {
     const variation = await fixture.service.createAlertVariation(defaultAlert.id, { name: "VIP follower" });
     const rule = (await fixture.alertService.listRules()).find((candidate) => candidate.id === defaultAlert.id)!;
     const selected = rule.variants.find((candidate) => candidate.id === variation.id)!;
-    await fixture.alertService.saveVariant(rule.id, { ...selected, textTemplate: "Custom variation" });
+    await fixture.alertRepository.saveRule({
+      ...rule,
+      variants: rule.variants.map((candidate) => candidate.id === selected.id ? { ...selected, textTemplate: "Custom variation" } : candidate)
+    });
 
     const reset = await fixture.service.resetManagedAlert(variation.id, false);
     expect(reset.previewText).toBe(rule.variants[0]!.textTemplate);
@@ -787,11 +855,8 @@ function createFixture(options: { readonly subscribed?: (identity: ExternalAlert
   const alertRepository = new InMemoryAlertRepository();
   let nextId = 0;
   const generateId = (kind: "collection" | "rule" | "variant") => `${kind}-${(nextId += 1)}`;
-  const alertService = new DefaultAlertService({
-    repository: alertRepository,
-    generateId
-  });
-  const metadataRepository = new InMemoryAlertSetMetadataRepository(alertService);
+  const alertService = new DefaultAlertService({ repository: alertRepository });
+  const metadataRepository = new InMemoryAlertSetMetadataRepository(alertRepository);
   const documents = new InMemoryAlertEditorDocumentRepository();
   const mutationStore = createInMemoryMutationStore(alertRepository, metadataRepository, documents);
   const alertEditorService = new AlertEditorService({
@@ -966,10 +1031,10 @@ class InMemoryAlertRepository implements AlertRepository {
 class InMemoryAlertSetMetadataRepository implements AlertSetMetadataRepository {
   readonly #setMetadata = new Map<string, AlertSetMetadata>();
   readonly #ruleMetadata = new Map<string, AlertRuleManagementMetadata>();
-  readonly #alertService: DefaultAlertService;
+  readonly #alerts: InMemoryAlertRepository;
 
-  constructor(alertService: DefaultAlertService) {
-    this.#alertService = alertService;
+  constructor(alerts: InMemoryAlertRepository) {
+    this.#alerts = alerts;
   }
 
   async findSet(setId: string): Promise<AlertSetMetadata | null> {
@@ -1013,9 +1078,11 @@ class InMemoryAlertSetMetadataRepository implements AlertSetMetadataRepository {
   }
 
   async activateSet(setId: string): Promise<string | null> {
-    const collections = await this.#alertService.listCollections();
+    const collections = await this.#alerts.listCollections();
     const replaced = collections.find((collection) => collection.enabled)?.id ?? null;
-    await this.#alertService.setCollectionEnabled(setId, true);
+    const target = collections.find((collection) => collection.id === setId);
+    if (target === undefined) throw new Error(`Alert collection "${setId}" was not found`);
+    await this.#alerts.saveCollection({ ...target, enabled: true });
     return replaced === setId ? null : replaced;
   }
 }

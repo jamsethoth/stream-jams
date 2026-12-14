@@ -250,7 +250,7 @@ async function countActiveRuleSelects(ruleCount: number): Promise<number> {
   using database = createInMemoryStreamJamsDatabase();
   const repository = new SqliteAlertRepository(database.connection);
   seedRuleAssets(database.connection);
-  const service = new DefaultAlertService({ repository, generateId: () => "unused" });
+  const service = new DefaultAlertService({ repository });
   await repository.saveCollection(createCollection("collection-1", "Main Alerts"));
   for (let index = 0; index < ruleCount; index += 1) {
     const rule = createRule(`rule-${index.toString().padStart(3, "0")}`, ["collection-1"]);

@@ -1,9 +1,10 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { AlertCollection, AlertRule } from "@stream-jams/core";
 import { runInTransaction } from "../db/database.js";
-import type {
-  AlertAggregateMutation,
-  AlertAggregateMutationStore
+import {
+  AlertAggregateConflictError,
+  type AlertAggregateMutation,
+  type AlertAggregateMutationStore
 } from "./alert-aggregate-mutation-store.js";
 import type { SqliteAlertEditorDocumentRepository } from "./sqlite-alert-editor-document-repository.js";
 import type { SqliteAlertRepository } from "./sqlite-alert-repository.js";
@@ -57,13 +58,13 @@ export class SqliteAlertAggregateMutationStore implements AlertAggregateMutation
 }
 
 function assertUnchanged<T extends AlertCollection | AlertRule>(
-  kind: string,
+  kind: AlertAggregateConflictError["kind"],
   id: string,
   expected: T,
   actual: T | null
 ): void {
   if (actual === null || JSON.stringify(actual) !== JSON.stringify(expected)) {
-    throw new Error(`The ${kind} "${id}" changed before the mutation could be committed`);
+    throw new AlertAggregateConflictError(kind, id);
   }
 }
 

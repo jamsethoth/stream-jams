@@ -28,3 +28,13 @@ export interface AlertAggregateMutation {
 export interface AlertAggregateMutationStore {
   commit(mutation: AlertAggregateMutation): void;
 }
+
+/** An expected collection or rule changed after it was read, so the commit wrote nothing. */
+export class AlertAggregateConflictError extends Error {
+  readonly code = "ALERT_CONFIGURATION_CHANGED";
+
+  constructor(readonly kind: "alert collection" | "alert rule", readonly id: string) {
+    super(`The ${kind} "${id}" changed before the mutation could be committed`);
+    this.name = "AlertAggregateConflictError";
+  }
+}
