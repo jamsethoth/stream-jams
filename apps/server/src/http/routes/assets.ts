@@ -255,9 +255,9 @@ function registerOverlayAssetRoutes(
       reply.header("retry-after", String(retryAfterSeconds));
       return sendHttpError(reply, 429, { code: "OVERLAY_ASSET_RATE_LIMITED", message: "Too many overlay asset requests" });
     }
-  };
-  const countRefusal = async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
-    if (reply.statusCode >= 400 && reply.statusCode < 500 && reply.statusCode !== 429) limiter.consume({ clientId: request.ip, routeId: "overlay-assets" });
+    reply.raw.once("finish", () => {
+      if (reply.statusCode >= 400 && reply.statusCode < 500 && reply.statusCode !== 429) limiter.consume({ clientId: request.ip, routeId: "overlay-assets" });
+    });
   };
   const modulePreHandler = createOverlayAuthPreHandler({
     overlayAccessService: dependencies.overlayAccessService,
@@ -270,10 +270,10 @@ function registerOverlayAssetRoutes(
     onAuthorized
   });
 
-  app.get("/overlay/modules/:moduleId/:purpose/:overlayKey/assets/:assetId", { onResponse: countRefusal, preHandler: [rateLimitPreHandler, modulePreHandler] }, async (request, reply) =>
+  app.get("/overlay/modules/:moduleId/:purpose/:overlayKey/assets/:assetId", { preHandler: [rateLimitPreHandler, modulePreHandler] }, async (request, reply) =>
     sendOverlayAsset(request, reply, dependencies, authorizedAccess.get(request))
   );
-  app.get("/overlay/unified/:purpose/:overlayKey/assets/:assetId", { onResponse: countRefusal, preHandler: [rateLimitPreHandler, unifiedPreHandler] }, async (request, reply) =>
+  app.get("/overlay/unified/:purpose/:overlayKey/assets/:assetId", { preHandler: [rateLimitPreHandler, unifiedPreHandler] }, async (request, reply) =>
     sendOverlayAsset(request, reply, dependencies, authorizedAccess.get(request))
   );
 }

@@ -34,8 +34,8 @@ CodeQL results upload to the repository's Security tab (code scanning). GitHub d
 - Location: `apps/server/src/http/routes/assets.ts`, both module and legacy unified asset endpoints.
 - Evidence: branch CI run `38196222906` reported these handlers despite the implemented limiter.
 - Reason: CodeQL does not recognize the custom Fastify pre-handler, as for the auth/config routes.
-- Control: `rateLimitPreHandler` runs before key verification and asset authorization. One 600-request/minute budget per IP spans route families, keys, asset IDs and GET/HEAD, independently of management limits. Retired unified routes still fail closed after this limiter.
-- Validation: `assets.test.ts` exhausts the budget across keys/routes/methods, verifies 429 precedes authorization, and confirms management requests retain their independent budget. This record does not dismiss a Security-tab alert; that status requires separate verification.
+- Control: `rateLimitPreHandler` runs before key verification and asset authorization and refuses with 429 once the budget is spent. One 600-request/minute budget per IP spans route families, keys, asset IDs and GET/HEAD, independently of management limits. Only refused requests (4xx other than 429, such as bad keys or unknown assets) spend it, so a busy local overlay re-fetching authorized media is never throttled. Retired unified routes still fail closed after this limiter.
+- Validation: `assets.test.ts` exhausts the budget with refused requests across keys/routes/methods, verifies 429 precedes authorization, shows 700 authorized requests are not throttled, and confirms management requests retain their independent budget. This record does not dismiss a Security-tab alert; that status requires separate verification.
 
 ## `js/disabling-certificate-validation` in Pear certificate inspection
 
