@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { canonicalPath, isInsideOrEqual } from "./environment-safety.js";
+import { canonicalPath, isInsideOrEqual } from "@stream-jams/core/runtime-profile-rules";
 
 /**
  * Every automated obs-websocket client goes through this guard, so tests can only change a

@@ -1,8 +1,8 @@
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { isAbsolute, join } from "node:path";
+import { isInsideOrEqual, productionAppName, productionElectronProfile } from "@stream-jams/core/runtime-profile-rules";
 import type { RuntimeProfileName } from "@stream-jams/server/runtime-profile";
 import { appUserModelId, devAppUserModelId } from "./app-identity.js";
 
-export const productionAppName = "Stream Jams";
 export const devAppName = "Stream Jams Dev";
 
 export interface DesktopProfileIdentity {
@@ -21,16 +21,14 @@ export function desktopProfileIdentity(profile: RuntimeProfileName): DesktopProf
 
 /**
  * Chooses the Electron profile. An explicit override wins (it must be absolute); otherwise
- * dev and test get `%APPDATA%\Stream Jams Dev`. Dev and test refuse the production profile.
+ * dev and test get `%APPDATA%\Stream Jams Dev`. Dev and test refuse the production profile, also when a link or junction leads to it.
  */
 export function resolveDesktopUserData(profile: RuntimeProfileName, appData: string, override: string | undefined, platform: NodeJS.Platform = process.platform): string | undefined {
   if (override !== undefined && (override.trim() === "" || !isAbsolute(override))) throw new Error("STREAM_JAMS_DESKTOP_USER_DATA_PATH must be absolute.");
   if (profile === "production") return override;
   const chosen = override ?? join(appData, devAppName);
-  const production = join(appData, productionAppName);
-  const fold = (value: string) => platform === "win32" ? resolve(value).toLowerCase() : resolve(value);
-  const offset = relative(fold(production), fold(chosen));
-  if (offset === "" || (!offset.startsWith("..") && !isAbsolute(offset))) {
+  const production = productionElectronProfile(appData);
+  if (isInsideOrEqual(chosen, production, platform)) {
     throw new Error(`The ${profile} profile refuses the production Electron profile (${production}).`);
   }
   return chosen;
