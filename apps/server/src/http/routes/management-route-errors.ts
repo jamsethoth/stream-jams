@@ -12,6 +12,7 @@ import {
   AlertEditorNotFoundError,
   AlertEditorValidationError
 } from "../../modules/alerts/alert-editor-service.js";
+import { AlertAggregateConflictError } from "../../modules/alerts/alert-aggregate-mutation-store.js";
 import {
   AlertManagedLiveImpactConfirmationRequiredError,
   AlertRuleForSetNotFoundError,
@@ -100,6 +101,15 @@ export async function sendAlertEditorCommandError(
   }
   if (error instanceof AlertEditorLiveImpactConfirmationRequiredError) {
     return sendHttpError(reply, 409, { code: error.code, message: error.message });
+  }
+  if (error instanceof AlertAggregateConflictError) {
+    return recordAlertEditorError(
+      reply,
+      { ...context, nextStep: "Reload the editor to see the latest version, then reapply your edit." },
+      409,
+      error.code,
+      "This alert changed while your edit was being saved. Reload the editor to see the latest version, then reapply your edit."
+    );
   }
   throw error;
 }
@@ -195,6 +205,12 @@ export function sendAlertSetCommandError(reply: ErrorReply, error: unknown) {
   }
   if (error instanceof AlertManagedLiveImpactConfirmationRequiredError) {
     return sendHttpError(reply, 409, { code: error.code, message: error.message });
+  }
+  if (error instanceof AlertAggregateConflictError) {
+    return sendHttpError(reply, 409, {
+      code: error.code,
+      message: "This alert set changed while your change was being saved. Refresh it and try again."
+    });
   }
   throw error;
 }

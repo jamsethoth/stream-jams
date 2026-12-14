@@ -13,6 +13,7 @@
 - [x] 2.3 Narrow the Alert Set management service's `ManagedAlertService` type to `listCollections` and `listRules`.
 - [x] 2.4 Commit Alert Set rename through the aggregate mutation store with the stored set as `expectedCollections`, then delete `updateCollection`, `LastActiveAlertCollectionError` and `AlertCollectionNotFoundError`.
 - [x] 2.5 Seed the starter set in `createSet` before creating the new set, so a profile always has an active set.
+- [x] 2.6 Make the store's stale-read failure a typed `AlertAggregateConflictError` and map it to `409 ALERT_CONFIGURATION_CHANGED` for Alert Set commands and Alert editor saves.
 
 ## 3. Tests
 
@@ -22,6 +23,7 @@
 - [x] 3.4 Runtime smoke test: every retired method and path returns the normal 404 body and leaves stored rules and sets unchanged; `GET /alerts/activation` still answers.
 - [x] 3.5 Alert Set management tests: rename commits one guarded aggregate mutation and keeps which set is active; duplicate names and missing sets are rejected without a commit; `createSet` as the first call leaves the active starter plus the new inactive set.
 - [x] 3.6 Runtime backup smoke test creates a set as the profile's first Alert call, then exports, restores and reloads.
+- [x] 3.7 Store test: a stale collection or rule fails with `AlertAggregateConflictError` and writes nothing. Route tests: a set command and an editor save that lost a race answer `409`, and the editor save records its error with a reference ID.
 
 ## 4. Verification
 

@@ -2,6 +2,7 @@ import type { AlertCollection, AlertRule } from "@stream-jams/core";
 import { describe, expect, it } from "vitest";
 import { createInMemoryStreamJamsDatabase } from "../db/database.js";
 import { createAlertEditorDocumentFromRule } from "./alert-editor-service.js";
+import { AlertAggregateConflictError } from "./alert-aggregate-mutation-store.js";
 import { SqliteAlertAggregateMutationStore } from "./sqlite-alert-aggregate-mutation-store.js";
 import { SqliteAlertEditorDocumentRepository } from "./sqlite-alert-editor-document-repository.js";
 import { SqliteAlertRepository } from "./sqlite-alert-repository.js";
@@ -71,6 +72,33 @@ describe("SqliteAlertAggregateMutationStore", () => {
     expect(database.connection.prepare("SELECT id FROM event_logs").all()).toEqual([
       { id: "event-log-unrelated" }
     ]);
+  });
+
+  it("rejects a commit whose expected collection or rule changed with a typed conflict and writes nothing", async () => {
+    using database = createInMemoryStreamJamsDatabase();
+    const { alerts, store } = createStore(database.connection);
+    const collection = createCollection();
+    const rule = createRule();
+    alerts.saveCollectionSync(collection);
+    alerts.saveRuleSync(rule);
+    alerts.saveCollectionSync({ ...collection, name: "Renamed elsewhere" });
+
+    const staleCollection = (() => {
+      try {
+        store.commit({ expectedCollections: [collection], saveCollections: [{ ...collection, name: "Mine" }] });
+      } catch (error) {
+        return error;
+      }
+      return null;
+    })();
+    expect(staleCollection).toBeInstanceOf(AlertAggregateConflictError);
+    expect(staleCollection).toMatchObject({ kind: "alert collection", id: collection.id });
+    await expect(alerts.findCollectionById(collection.id)).resolves.toMatchObject({ name: "Renamed elsewhere" });
+
+    alerts.deleteRuleSync(rule.id);
+    expect(() => store.commit({ expectedRules: [rule], saveRules: [{ ...rule, name: "Mine" }] }))
+      .toThrow(AlertAggregateConflictError);
+    await expect(alerts.findRuleById(rule.id)).resolves.toBeNull();
   });
 
   it("rolls back every sibling priority when the final selected editor-document write fails", async () => {

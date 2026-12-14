@@ -20,6 +20,11 @@ This removal is an intentional public route change approved by the maintainer on
 - **THEN** the new name is committed through the Alert Set aggregate mutation store, guarded by the stored set
 - **AND** the set keeps its active or inactive state
 
+#### Scenario: Alert write lost a race
+- **WHEN** an Alert Set command or an Alert editor save commits after the set or alert it read has changed
+- **THEN** nothing is written and the request gets `409` with code `ALERT_CONFIGURATION_CHANGED` and a message telling the operator to refresh and retry
+- **AND** an editor save also records the failure, with a reference ID, as the alert's editor error
+
 #### Scenario: First Alert call creates a set
 - **WHEN** the first Alert call on a profile with no Alert Sets creates a set
 - **THEN** the active starter set is created first and the new set is created inactive
