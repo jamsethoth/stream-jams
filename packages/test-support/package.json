@@ -9,6 +9,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./obs-instance-guard": {
+      "types": "./dist/obs-instance-guard.d.ts",
+      "default": "./dist/obs-instance-guard.js"
     }
   },
   "scripts": {
