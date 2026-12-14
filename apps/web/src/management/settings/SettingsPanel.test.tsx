@@ -11,13 +11,16 @@ import type { AudioApi } from "../audio/audio-api.js";
 import type { ManagementApi } from "../management-api.js";
 import { ManagementHttpError } from "../management-http-client.js";
 import { DirtyNavigationProvider, useManagementNavigation } from "../navigation/dirty-navigation.js";
-import { SettingsPanel } from "./SettingsPanel.js";
+import { SettingsPanel as ProductionSettingsPanel, type SettingsPanelProps } from "./SettingsPanel.js";
 import type { SurfaceSettingsApi } from "./overlay-surfaces-api.js";
 
-vi.mock("./overlay-surfaces-api.js", () => ({ defaultSurfaceSettingsApi: {
-  load: async () => ({ surfaces: [], desktop: { available: false, displays: [], state: "unavailable", message: null } }),
+const emptySurfaceApi: SurfaceSettingsApi = {
+  load: async () => ({ surfaces: [], desktop: { available: false, displays: [], state: "unavailable", message: null }, desktopBindingState: "not-needed" }),
   save: vi.fn(), retry: vi.fn()
-} }));
+};
+function SettingsPanel(props: SettingsPanelProps) {
+  return <ProductionSettingsPanel {...props} surfaceApi={props.surfaceApi ?? emptySurfaceApi} />;
+}
 
 describe("SettingsPanel", () => {
   afterEach(() => { cleanup(); window.history.replaceState(null, "", "/manage/settings"); });
