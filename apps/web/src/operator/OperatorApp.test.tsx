@@ -3,23 +3,23 @@ import { act, cleanup, render, screen, waitFor, within, fireEvent } from "@testi
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ManagementHttpError } from "../management/management-http-client.js";
-import { OperatorApp } from "./OperatorApp.js";
+import { OperatorApp as ProductionOperatorApp, type OperatorAppProps } from "./OperatorApp.js";
 import { PlaybackOperationsConflictError, type PlaybackApi } from "./playback-api.js";
 import type { OperatorTimersApi } from "./timers-api.js";
-import { createStaticVideoQueueApi, playingVideo, recentVideos, videoQueue } from "../stories/video-queue-fixtures.js";
-import { createHttpVideosApi } from "../management/videos/videos-api.js";
+import { createStaticVideoQueueApi, playingVideo, recentVideos, videoItem, videoQueue } from "../stories/video-queue-fixtures.js";
 
 // The lazily loaded Videos panel defaults to the HTTP client; keep tests that do not exercise it on an idle in-memory queue.
-vi.mock("../management/videos/videos-api.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../management/videos/videos-api.js")>();
-  return { ...actual, createHttpVideosApi: vi.fn(() => ({ getQueue: async () => ({ revision: 1, queuePaused: false, runRemaining: 0, gapEndsAtEpochMs: null, serverTimeEpochMs: Date.now(), mirror: { available: false }, items: [], recent: [], current: null }) })) };
-});
+const idleVideosApi = createStaticVideoQueueApi(videoQueue({ revision: 1, mirror: { available: false } }));
+function OperatorApp(props: OperatorAppProps) {
+  return <ProductionOperatorApp {...props} videosApi={props.videosApi ?? idleVideosApi} />;
+}
 const idleTimersApi: OperatorTimersApi = { listStates: async () => [], adjust: async () => ({ changed: false, state: null }), command: async () => ({ changed: false, state: null }) };
 
 afterEach(() => {
   cleanup();
   delete window.streamJamsDesktop;
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -242,9 +242,16 @@ describe("OperatorApp", () => {
   });
 
   it("loads the Videos queue panel lazily and attributes default requests to the Operator", async () => {
-    render(<OperatorApp api={api()} timersApi={idleTimersApi} />);
+    const fetcher = vi.fn(async (url: string) => Response.json(
+      url === "/auth/management/sessions" ? { id: "session-1", csrfToken: "csrf-1" }
+        : url.startsWith("/videos/live/requests") ? { item: videoItem("new") }
+        : videoQueue({ revision: 1, mirror: { available: false } })
+    ));
+    vi.stubGlobal("fetch", fetcher);
+    render(<ProductionOperatorApp api={api()} timersApi={idleTimersApi} />);
     expect(await screen.findByRole("heading", { name: "Video queue" })).toBeVisible();
-    expect(vi.mocked(createHttpVideosApi)).toHaveBeenCalledWith({ from: "operator" });
+    await userEvent.type(await screen.findByLabelText("Video link"), "https://youtu.be/new{Enter}");
+    await waitFor(() => expect(fetcher).toHaveBeenCalledWith("/videos/live/requests?from=operator", expect.objectContaining({ method: "POST" })));
   });
 
   it("operates the Videos queue from the Operator Console with keyboard-reachable controls", async () => {
