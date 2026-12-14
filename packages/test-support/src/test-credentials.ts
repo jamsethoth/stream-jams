@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { testCredentialPrefixPattern } from "./environment-safety.js";
+import { testCredentialPrefixPattern } from "@stream-jams/core/runtime-profile-rules";
 
 export type CommandRunner = (file: string, args: readonly string[]) => Promise<string>;
 

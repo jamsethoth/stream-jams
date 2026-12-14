@@ -1,4 +1,6 @@
-import { win32 } from "node:path";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { win32, join as joinPath } from "node:path";
 import { describe, expect, it } from "vitest";
 import { allowedDesktopDisplays, desktopProfileIdentity, resolveDesktopUserData } from "./desktop-profile.js";
 
@@ -31,6 +33,29 @@ describe("resolveDesktopUserData", () => {
 
   it.runIf(process.platform === "win32")("refuses the production profile spelled with other letter case", () => {
     expect(() => resolveDesktopUserData("dev", appData, join(appData, "STREAM JAMS"))).toThrow(/production Electron profile/u);
+  });
+
+  it("refuses the production profile reached through a junction or symlink", context => {
+    const root = mkdtempSync(joinPath(tmpdir(), "stream-jams-desktop-profile-"));
+    try {
+      const realAppData = joinPath(root, "appdata");
+      mkdirSync(joinPath(realAppData, "Stream Jams", "Partitions"), { recursive: true });
+      const devFolder = joinPath(root, "dev");
+      mkdirSync(devFolder);
+      try {
+        // Junctions need no privilege on Windows; elsewhere a directory symlink is the same attack.
+        symlinkSync(joinPath(realAppData, "Stream Jams"), joinPath(devFolder, "electron"), process.platform === "win32" ? "junction" : "dir");
+        symlinkSync(joinPath(realAppData, "Stream Jams"), joinPath(realAppData, "Stream Jams Dev"), process.platform === "win32" ? "junction" : "dir");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EPERM") { context.skip("this OS refused to create the link"); return; }
+        throw error;
+      }
+      expect(() => resolveDesktopUserData("dev", realAppData, joinPath(devFolder, "electron"))).toThrow(/production Electron profile/u);
+      expect(() => resolveDesktopUserData("test", realAppData, joinPath(devFolder, "electron", "Partitions"))).toThrow(/production Electron profile/u);
+      expect(() => resolveDesktopUserData("dev", realAppData, undefined)).toThrow(/production Electron profile/u);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("rejects a relative or empty override", () => {

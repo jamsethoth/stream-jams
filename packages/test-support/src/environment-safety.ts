@@ -1,24 +1,21 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { isInsideOrEqual, productionElectronProfile, productionRoot, testCredentialPrefixPattern } from "@stream-jams/core/runtime-profile-rules";
 
 /**
- * Guards automated test runs against the maintainer's production Stream Jams on the same PC.
- * Mirrors the runtime's containment rules (apps/server/src/config/runtime-profile.ts) because
- * test-support cannot depend on the server package.
+ * Guards automated test runs against the maintainer's production Stream Jams on the same PC,
+ * using the runtime's own rule (`@stream-jams/core/runtime-profile-rules`).
  */
 export interface ProductionLocations {
   /** `~/.stream-jams`: config, database, assets, backups and logs. */
   readonly root: string;
   /** `%APPDATA%\Stream Jams`: the installed app's Electron profile. */
   readonly electronProfile: string;
-  readonly port: number;
-  readonly credentialPrefix: string;
 }
 
 export function productionLocations(homeDirectory = homedir(), appData = process.env.APPDATA ?? path.join(homedir(), "AppData", "Roaming")): ProductionLocations {
-  return { root: path.join(homeDirectory, ".stream-jams"), electronProfile: path.join(appData, "Stream Jams"), port: 39187, credentialPrefix: "stream-jams" };
+  return { root: productionRoot(homeDirectory), electronProfile: productionElectronProfile(appData) };
 }
 
 export class UnsafeTestEnvironmentError extends Error {
@@ -26,28 +23,6 @@ export class UnsafeTestEnvironmentError extends Error {
     super(`${message} Tests must never touch the production Stream Jams install.`);
     this.name = "UnsafeTestEnvironmentError";
   }
-}
-
-export function canonicalPath(target: string, platform: NodeJS.Platform = process.platform): string {
-  let existing = path.resolve(target);
-  const rest: string[] = [];
-  while (!existsSync(existing)) {
-    const parent = path.dirname(existing);
-    if (parent === existing) break;
-    rest.unshift(path.basename(existing));
-    existing = parent;
-  }
-  let resolved: string;
-  try { resolved = realpathSync.native(existing); }
-  // error-provenance: allow expected -- an unreadable ancestor is compared by its resolved spelling instead
-  catch { resolved = existing; }
-  const joined = path.join(resolved, ...rest);
-  return platform === "win32" ? joined.toLowerCase() : joined;
-}
-
-export function isInsideOrEqual(child: string, parent: string): boolean {
-  const relative = path.relative(canonicalPath(parent), canonicalPath(child));
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 }
 
 /** Throws before any test runs when the environment points a test at production state. */
@@ -70,8 +45,6 @@ export function assertSafeTestEnvironment(environment: NodeJS.ProcessEnv = proce
     throw new UnsafeTestEnvironmentError(`STREAM_JAMS_KEYRING_PREFIX "${prefix}" is not a stream-jams-test-<runId> prefix.`);
   }
 }
-
-export const testCredentialPrefixPattern = /^stream-jams-test-[A-Za-z0-9_-]{1,64}$/u;
 
 export function createTestRunId(): string {
   return randomBytes(6).toString("hex");

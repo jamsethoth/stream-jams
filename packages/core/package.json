@@ -29,6 +29,10 @@
     "./videos": {
       "types": "./dist/videos/contract.d.ts",
       "default": "./dist/videos/contract.js"
+    },
+    "./runtime-profile-rules": {
+      "types": "./dist/node/runtime-profile-rules.d.ts",
+      "default": "./dist/node/runtime-profile-rules.js"
     }
   },
   "scripts": {
@@ -41,6 +45,7 @@
   },
   "devDependencies": {
     "@types/css-tree": "3.2.0",
+    "@types/node": "25.9.9",
     "typescript": "6.0.3"
   }
 }

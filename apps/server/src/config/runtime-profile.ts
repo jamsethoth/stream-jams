@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { AppConfig } from "@stream-jams/core";
+import { isInsideOrEqual, productionCredentialPrefix, productionPort, productionRoot, testCredentialPrefixPattern } from "@stream-jams/core/runtime-profile-rules";
 import { createDefaultAppConfig } from "./default-config.js";
 
 /**
@@ -11,13 +12,11 @@ import { createDefaultAppConfig } from "./default-config.js";
  */
 export type RuntimeProfileName = "production" | "dev" | "test";
 
-export const productionPort = 39187;
 export const devPort = 39287;
 export const testPort = 39387;
-export const productionCredentialPrefix = "stream-jams";
 export const devCredentialPrefix = "stream-jams-dev";
 export const profileMarkerFileName = "profile.json";
-const testCredentialPrefixPattern = /^stream-jams-test-[A-Za-z0-9_-]{1,64}$/u;
+export { productionCredentialPrefix, productionPort } from "@stream-jams/core/runtime-profile-rules";
 
 export interface RuntimeProfile {
   readonly name: RuntimeProfileName;
@@ -42,26 +41,26 @@ export class RuntimeProfileError extends Error {
 }
 
 export function resolveRuntimeProfile(homeDirectory: string, environment: NodeJS.ProcessEnv = process.env): RuntimeProfile {
-  const productionRoot = path.join(homeDirectory, ".stream-jams");
+  const production = productionRoot(homeDirectory);
   const requested = environment.STREAM_JAMS_PROFILE?.trim() || "production";
   if (requested !== "production" && requested !== "dev" && requested !== "test") {
     throw new RuntimeProfileError(`STREAM_JAMS_PROFILE must be production, dev or test; received "${requested}".`);
   }
   const configOverride = environment.STREAM_JAMS_CONFIG_PATH?.trim() || undefined;
   if (requested === "production") {
-    return profile("production", productionRoot, productionRoot, configOverride, productionCredentialPrefix, productionPort, new Set());
+    return profile("production", production, production, configOverride, productionCredentialPrefix, productionPort, new Set());
   }
   const protectedTwitch = new Set((environment.STREAM_JAMS_PROTECTED_TWITCH_ACCOUNT_IDS ?? "").split(",").map(id => id.trim()).filter(id => id !== ""));
   const home = environment.STREAM_JAMS_HOME?.trim();
   if (home === undefined || home === "" || !path.isAbsolute(home)) {
     throw new RuntimeProfileError(`STREAM_JAMS_PROFILE=${requested} requires STREAM_JAMS_HOME to be an absolute path.`);
   }
-  if (requested === "dev") return profile("dev", home, productionRoot, configOverride, devCredentialPrefix, devPort, protectedTwitch);
+  if (requested === "dev") return profile("dev", home, production, configOverride, devCredentialPrefix, devPort, protectedTwitch);
   const prefix = environment.STREAM_JAMS_KEYRING_PREFIX?.trim() ?? "";
   if (!testCredentialPrefixPattern.test(prefix)) {
     throw new RuntimeProfileError("STREAM_JAMS_PROFILE=test requires STREAM_JAMS_KEYRING_PREFIX of the form stream-jams-test-<runId>.");
   }
-  return profile("test", home, productionRoot, configOverride, prefix, testPort, protectedTwitch);
+  return profile("test", home, production, configOverride, prefix, testPort, protectedTwitch);
 }
 
 function profile(name: RuntimeProfileName, home: string, productionRoot: string, configOverride: string | undefined, credentialPrefix: string,
@@ -84,32 +83,6 @@ export function createProfileDefaultConfig(runtimeProfile: RuntimeProfile, homeD
     storage: { dataDirectory: path.join(runtimeProfile.home, "data"), assetDirectory: path.join(runtimeProfile.home, "assets") },
     playback: { ...defaults.playback, muted: true }
   };
-}
-
-/**
- * Canonical form for containment checks: the nearest existing ancestor is resolved through
- * links and junctions, and Windows paths compare case-insensitively.
- */
-export function canonicalPath(target: string, platform: NodeJS.Platform = process.platform): string {
-  let existing = path.resolve(target);
-  const rest: string[] = [];
-  while (!existsSync(existing)) {
-    const parent = path.dirname(existing);
-    if (parent === existing) break;
-    rest.unshift(path.basename(existing));
-    existing = parent;
-  }
-  let resolved: string;
-  try { resolved = realpathSync.native(existing); }
-  // error-provenance: allow expected -- an unreadable ancestor is compared by its resolved spelling instead
-  catch { resolved = existing; }
-  const joined = path.join(resolved, ...rest);
-  return platform === "win32" ? joined.toLowerCase() : joined;
-}
-
-export function isInsideOrEqual(child: string, parent: string): boolean {
-  const relative = path.relative(canonicalPath(parent), canonicalPath(child));
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 }
 
 /** Runs before the config file is read or created, so a bad path never receives a write. */
