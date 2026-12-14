@@ -295,8 +295,7 @@ describe("runtime app composition smoke", () => {
     runtimeCompositions.push(composition);
     const session = await composition.app.inject({ method: "POST", url: "/auth/management/sessions" });
     const headers = managementAuthHeaders(session);
-    // Home creates the active starter set; the backup requires exactly one active set.
-    await composition.app.inject({ method: "GET", url: "/management/home", headers });
+    // Creating a set is this profile's first Alert call; the starter must still exist so backup finds one active set.
     const collection = await composition.app.inject({
       method: "POST",
       url: "/management/alert-sets",

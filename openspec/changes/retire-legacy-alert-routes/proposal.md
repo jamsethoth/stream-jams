@@ -20,18 +20,19 @@ This is an intentional public route change, not a simplification. The `project-c
 
 - Remove every method of `/alerts/rules` (`GET`, `POST`, `PUT /:ruleId`, `PATCH /:ruleId/enabled`, `DELETE /:ruleId`, `PUT` and `DELETE /:ruleId/variants/:variantId`) and of `/alert-collections` (`GET`, `POST`, `PUT /:collectionId`, `PATCH /:collectionId/enabled`, `DELETE /:collectionId`). Requests to them get Fastify's normal 404, with no stub.
 - Delete `apps/server/src/http/routes/collections.ts` and its test; drop its registration from `app.ts`.
-- Shrink the core `AlertService` to what the app still calls: `listCollections`, `listRules`, `listActiveRules` (playback, outputs), `getActivationState` (`GET /alerts/activation`) and `updateCollection` (Alert Set rename). Delete `createCollection`, `setCollectionEnabled`, `deleteCollection`, `createRule`, `updateRule`, `setRuleEnabled`, `deleteRule`, `createVariant`, `saveVariant`, `deleteVariant`, the input schemas only they used, their error classes, and the now unused `generateId` dependency.
+- Alert Set rename commits through the aggregate mutation store, guarded by the stored set, like every other Alert Set command. It no longer calls `AlertService.updateCollection`.
+- Creating an Alert Set first seeds the active starter set when no set exists, as listing and reading sets already do. Before this, a profile whose first Alert call created a set got that inactive set and no starter, so it had no active set and backup export failed.
+- Shrink the core `AlertService` to the read side the app still calls: `listCollections`, `listRules`, `listActiveRules` (playback, outputs) and `getActivationState` (`GET /alerts/activation`). Delete `createCollection`, `updateCollection`, `setCollectionEnabled`, `deleteCollection`, `createRule`, `updateRule`, `setRuleEnabled`, `deleteRule`, `createVariant`, `saveVariant`, `deleteVariant`, the input schemas only they used, their error classes, and the now unused `generateId` dependency.
 - Tests that seeded or read through the legacy routes use the management routes instead.
 
 ## Out Of Scope
 
 - `GET /alerts/activation` and `POST /alerts/test` stay. They are not write paths for Alert configuration and were not part of the decision.
-- Alert Set rename still calls `AlertService.updateCollection` outside the mutation store. Moving it is a separate change.
 - Archived OpenSpec changes and dated plans keep their original text under the historical-record policy.
 
 ## Impact
 
 - Public HTTP API: the routes above now return 404.
 - `packages/core`: `AlertService` interface and exports shrink.
-- `apps/server`: route registration, Alert Set management service type, runtime construction of `DefaultAlertService`.
+- `apps/server`: route registration, Alert Set rename and create, the Alert Set management service type, runtime construction of `DefaultAlertService`.
 - No schema, config, overlay URL or management UI change.

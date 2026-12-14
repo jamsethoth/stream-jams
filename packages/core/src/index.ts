@@ -116,12 +116,7 @@ export {
   projectAlertVariationSelection,
   validateAuthoredAlertConditions
 } from "./alerts/variation-authoring.js";
-export {
-  AlertCollectionNotFoundError,
-  LastActiveAlertCollectionError,
-  DefaultAlertService,
-  updateAlertCollectionInputSchema
-} from "./alerts/alert-service.js";
+export { DefaultAlertService } from "./alerts/alert-service.js";
 export {
   alertActivationStateSchema,
   alertCollectionSchema,

@@ -47,7 +47,6 @@ it("pairs through real management security and controls a disposable runtime", a
   expect((await command("playback/alerts/skip", { expectedOccurrenceId: null })).json().changed).toBe(false);
   expect((await command("playback/screen-effects/toggle-pause", {})).statusCode).toBe(403);
   const set = await app.inject({ method: "POST", url: "/management/alert-sets", headers: management, payload: { name: "Acceptance set" } }); expect(set.statusCode, set.body).toBe(201);
-  composition.database.connection.prepare("UPDATE alert_collections SET enabled = 1").run();
   const backup = await app.inject({ url: "/management/settings/backup", headers: management }); expect(backup.statusCode, backup.body).toBe(200); expect(backup.json().configuration.tables).not.toHaveProperty("automation_grants"); expect(backup.body).not.toContain(token);
   const revoked = await app.inject({ method: "POST", url: `/api/automation/grants/${exchange.json().grant.id}/revoke`, headers: management, payload: {} }); expect(revoked.statusCode).toBe(200); expect((await app.inject({ url: "/automation/v1/state", headers: machine })).statusCode).toBe(401);
  } finally { await composition.close(); await rm(root, { recursive: true, force: true }); }
@@ -157,7 +156,6 @@ it("persists claimed grants across restart and invalidates credentials, pairings
     const pending = await approvePairing(management);
     const set = await composition.app.inject({ method: "POST", url: "/management/alert-sets", headers: management, payload: { name: "Lifecycle backup set" } });
     expect(set.statusCode, set.body).toBe(201);
-    composition.database.connection.prepare("UPDATE alert_collections SET enabled = 1").run();
     const exported = await composition.app.inject({ url: "/management/settings/backup", headers: management });
     expect(exported.statusCode, exported.body).toBe(200);
     const archive = exported.json();
@@ -244,7 +242,6 @@ it("rejects both revoke routes during an actual failed restore and preserves suc
     const revokedRecord = composition.database.connection.prepare("SELECT * FROM automation_grants WHERE id = ?").get(alreadyRevoked.grant.id);
     const set = await app.inject({ method: "POST", url: "/management/alert-sets", headers: management, payload: { name: "Restore race backup" } });
     expect(set.statusCode, set.body).toBe(201);
-    composition.database.connection.prepare("UPDATE alert_collections SET enabled = 1").run();
     const archiveResponse = await app.inject({ url: "/management/settings/backup", headers: management });
     expect(archiveResponse.statusCode, archiveResponse.body).toBe(200);
     const archive = archiveResponse.json();

@@ -15,6 +15,16 @@ This removal is an intentional public route change approved by the maintainer on
 - **THEN** the server answers `404` with its normal unknown-route body
 - **AND** the stored Alert Sets are unchanged
 
+#### Scenario: Alert Set rename uses the aggregate
+- **WHEN** a management user renames an Alert Set
+- **THEN** the new name is committed through the Alert Set aggregate mutation store, guarded by the stored set
+- **AND** the set keeps its active or inactive state
+
+#### Scenario: First Alert call creates a set
+- **WHEN** the first Alert call on a profile with no Alert Sets creates a set
+- **THEN** the active starter set is created first and the new set is created inactive
+- **AND** the profile has exactly one active Alert Set, so configuration backup can export
+
 #### Scenario: Activation read remains
 - **WHEN** an authenticated management client sends `GET /alerts/activation`
 - **THEN** the server answers `200` with the active Alert Set and the individually disabled rules

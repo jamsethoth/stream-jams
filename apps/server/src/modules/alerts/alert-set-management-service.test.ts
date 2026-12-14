@@ -15,6 +15,8 @@ import { describe, expect, it, vi } from "vitest";
 import {
   AlertSetActivationBlockedError,
   AlertSetDeleteBlockedError,
+  AlertSetNameConflictError,
+  AlertSetNotFoundError,
   AlertVariationNameConflictError,
   AlertManagedLiveImpactConfirmationRequiredError,
   AlertSetManagementService,
@@ -557,6 +559,59 @@ describe("AlertSetManagementService", () => {
     await expect(fixture.service.activateSet(seasonal.id, false)).resolves.toMatchObject({
       activeSet: { id: seasonal.id }
     });
+  });
+
+  it("renames a set in one aggregate commit guarded by the stored set, keeping which set is active", async () => {
+    const fixture = createFixture();
+    const [starter] = await fixture.service.listSets();
+    const spare = await fixture.service.createSet({ name: "Spare" });
+    const commit = vi.spyOn(fixture.mutationStore, "commit");
+
+    const renamedActive = await fixture.service.renameSet(starter!.id, { name: "Everyday" });
+    const renamedSpare = await fixture.service.renameSet(spare.id, { name: "Holiday" });
+
+    expect(commit).toHaveBeenCalledTimes(2);
+    expect(commit).toHaveBeenNthCalledWith(1, {
+      expectedCollections: [{ id: starter!.id, name: "Default", enabled: true }],
+      saveCollections: [{ id: starter!.id, name: "Everyday", enabled: true }]
+    });
+    expect(commit).toHaveBeenNthCalledWith(2, {
+      expectedCollections: [{ id: spare.id, name: "Spare", enabled: false }],
+      saveCollections: [{ id: spare.id, name: "Holiday", enabled: false }]
+    });
+    expect(renamedActive).toMatchObject({ id: starter!.id, name: "Everyday", active: true });
+    expect(renamedSpare).toMatchObject({ id: spare.id, name: "Holiday", active: false });
+    expect(await fixture.alertRepository.listCollections()).toEqual(expect.arrayContaining([
+      { id: starter!.id, name: "Everyday", enabled: true },
+      { id: spare.id, name: "Holiday", enabled: false }
+    ]));
+  });
+
+  it("rejects renaming to another set's name or renaming a missing set without committing", async () => {
+    const fixture = createFixture();
+    const [starter] = await fixture.service.listSets();
+    const spare = await fixture.service.createSet({ name: "Spare" });
+    const commit = vi.spyOn(fixture.mutationStore, "commit");
+
+    await expect(fixture.service.renameSet(spare.id, { name: "default" })).rejects.toBeInstanceOf(AlertSetNameConflictError);
+    await expect(fixture.service.renameSet("missing-set", { name: "Anything" })).rejects.toBeInstanceOf(AlertSetNotFoundError);
+    expect(commit).not.toHaveBeenCalled();
+    expect((await fixture.service.getSet(starter!.id)).overview.name).toBe("Default");
+  });
+
+  it("creates the active starter set before a set created as the first alert call", async () => {
+    const fixture = createFixture();
+
+    const created = await fixture.service.createSet({ name: "First" });
+    const sets = await fixture.service.listSets();
+
+    expect(created).toMatchObject({ name: "First", active: false });
+    expect(sets.map((set) => ({ name: set.name, active: set.active, starter: set.starter }))).toEqual(expect.arrayContaining([
+      { name: "Default", active: true, starter: true },
+      { name: "First", active: false, starter: false }
+    ]));
+    expect(sets).toHaveLength(2);
+    expect((await fixture.alertRepository.listCollections()).filter((collection) => collection.enabled)).toHaveLength(1);
   });
 
   it("blocks deleting the active set or the only remaining set", async () => {

@@ -1,10 +1,10 @@
 import type { AlertRepository } from "./repository.js";
 import type { AlertCollection, AlertRule } from "./types.js";
 import { describe, expect, it } from "vitest";
-import { AlertCollectionNotFoundError, DefaultAlertService, LastActiveAlertCollectionError } from "./alert-service.js";
+import { DefaultAlertService } from "./alert-service.js";
 
 describe("DefaultAlertService", () => {
-  it("lists collections and rules and renames a collection through the repository", async () => {
+  it("lists collections and rules from the repository", async () => {
     const repository = new InMemoryAlertRepository();
     const service = new DefaultAlertService({ repository });
     const collection = await repository.saveCollection({ id: "collection_main", name: "Main Alerts", enabled: true });
@@ -12,31 +12,6 @@ describe("DefaultAlertService", () => {
 
     await expect(service.listCollections()).resolves.toEqual([collection]);
     await expect(service.listRules()).resolves.toEqual([rule]);
-    await expect(service.updateCollection(collection.id, { name: "Main Show Alerts", enabled: true })).resolves.toEqual({
-      id: collection.id,
-      name: "Main Show Alerts",
-      enabled: true
-    });
-    await expect(repository.findCollectionById(collection.id)).resolves.toMatchObject({ name: "Main Show Alerts" });
-  });
-
-  it("rejects disabling the sole active alert collection and leaves it unchanged", async () => {
-    const repository = new InMemoryAlertRepository();
-    const service = new DefaultAlertService({ repository });
-    const collection = await repository.saveCollection({ id: "collection_main", name: "Main", enabled: true });
-
-    await expect(service.updateCollection(collection.id, { name: "Renamed", enabled: false })).rejects.toEqual(
-      new LastActiveAlertCollectionError(collection.id)
-    );
-    await expect(repository.findCollectionById(collection.id)).resolves.toEqual(collection);
-  });
-
-  it("returns a typed not-found error when renaming a missing collection", async () => {
-    const service = new DefaultAlertService({ repository: new InMemoryAlertRepository() });
-
-    await expect(service.updateCollection("missing_collection", { name: "Missing", enabled: true })).rejects.toEqual(
-      new AlertCollectionNotFoundError("missing_collection")
-    );
   });
 
   it("reports the active collection and applies individual rule disable precedence", async () => {

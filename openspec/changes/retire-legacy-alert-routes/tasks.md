@@ -9,8 +9,10 @@
 ## 2. Core
 
 - [x] 2.1 Confirm each `AlertService` method's callers with grep and `tsc -b`.
-- [x] 2.2 Delete the ten mutation methods nothing else calls, their input schemas and error classes, and the `generateId` dependency; keep `listCollections`, `listRules`, `listActiveRules`, `getActivationState` and `updateCollection`.
-- [x] 2.3 Narrow the Alert Set management service's `ManagedAlertService` type to the three methods it calls.
+- [x] 2.2 Delete the mutation methods nothing else calls, their input schemas and error classes, and the `generateId` dependency; keep `listCollections`, `listRules`, `listActiveRules` and `getActivationState`.
+- [x] 2.3 Narrow the Alert Set management service's `ManagedAlertService` type to `listCollections` and `listRules`.
+- [x] 2.4 Commit Alert Set rename through the aggregate mutation store with the stored set as `expectedCollections`, then delete `updateCollection`, `LastActiveAlertCollectionError` and `AlertCollectionNotFoundError`.
+- [x] 2.5 Seed the starter set in `createSet` before creating the new set, so a profile always has an active set.
 
 ## 3. Tests
 
@@ -18,6 +20,8 @@
 - [x] 3.2 Packaged desktop Playwright specs (`overlay-host`, `media-streaming-recovery`, `media-streaming-resources`, `media-streaming-stall`) use the same management lookup.
 - [x] 3.3 Move behaviour coverage: core service tests cover the kept methods; external-identity rejection moves to the Alert Set management service test.
 - [x] 3.4 Runtime smoke test: every retired method and path returns the normal 404 body and leaves stored rules and sets unchanged; `GET /alerts/activation` still answers.
+- [x] 3.5 Alert Set management tests: rename commits one guarded aggregate mutation and keeps which set is active; duplicate names and missing sets are rejected without a commit; `createSet` as the first call leaves the active starter plus the new inactive set.
+- [x] 3.6 Runtime backup smoke test creates a set as the profile's first Alert call, then exports, restores and reloads.
 
 ## 4. Verification
 
