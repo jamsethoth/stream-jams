@@ -21,5 +21,5 @@ The 2026-12-14 architecture review (candidate N4) found this. The maintainer app
 
 ## Impact
 
-- `apps/desktop` (entry, tsconfigs, build scripts, `main.ts`), `scripts/stage-desktop.mjs`, root `tsconfig.json`, `package.json`, `eslint.config.js`, `.gitignore`.
+- `apps/desktop` (entry, tsconfigs, build scripts, `main.ts`), `scripts/stage-desktop.mjs` and its guard `scripts/desktop-stage-guard.mjs`, `.github/workflows/ci.yml`, root `tsconfig.json`, `package.json`, `eslint.config.js`, `.gitignore`.
 - Runbooks: `docs/verification/camera-effects-feasibility.md`, `docs/verification/video-mirror-feasibility.md`; BL-068 and BL-103 rows in `docs/backlog.md`; a dated note in `docs/engineering/dev-environment-isolation.md`.

@@ -9,7 +9,8 @@
   "scripts": {
     "build": "tsc -b tsconfig.json && node build-audio.mjs",
     "typecheck": "tsc -b tsconfig.json src/diagnostic-checks/tsconfig.json",
-    "checks": "tsc -b src/diagnostic-checks/tsconfig.json && node build-checks.mjs && electron dist-checks/check-entry.js",
+    "checks": "corepack pnpm checks:build && electron dist-checks/check-entry.js",
+    "checks:build": "tsc -b src/diagnostic-checks/tsconfig.json && node build-checks.mjs",
     "package": "node ../../scripts/package-desktop.mjs"
   },
   "dependencies": {

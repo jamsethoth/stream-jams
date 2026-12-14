@@ -10,6 +10,8 @@
 ## 2. Packaging guard
 
 - [x] 2.1 Staging fails when the staged app holds check folders, models or MediaPipe WASM. Confirmed failing against origin/main's `dist/` (`dist\camera-effects-check`) and passing after a clean build.
+- [x] 2.2 The staging guard lives in `scripts/desktop-stage-guard.mjs` with a unit test (`desktop-stage-guard.test.mjs`): a clean stage passes; check folders, `dist-checks`, `.task`/`.tflite` models, MediaPipe WASM and links fail. Staging also refused a planted `dist/planted.tflite` live.
+- [x] 2.3 CI `validate` builds the check pages and verifies the pinned models with `pnpm desktop:checks:build`, since the app build no longer does.
 
 ## 3. Verification
 

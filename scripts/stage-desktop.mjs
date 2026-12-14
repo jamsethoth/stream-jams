@@ -1,7 +1,8 @@
-import { cp, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { Buffer } from "node:buffer";
 import { createRequire } from "node:module";
 import { join, relative, resolve, sep } from "node:path";
+import { assertStagedPackageSafe } from "./desktop-stage-guard.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const desktop = join(root, "apps/desktop");
@@ -79,19 +80,5 @@ header.writeUInt32LE(bitmap.length, 14); header.writeUInt32LE(22, 18);
 await mkdir(join(stage, "assets"), { recursive: true });
 await writeFile(join(stage, "assets/tray.ico"), Buffer.concat([header, bitmap]));
 
-// Feasibility checks are dev-only (apps/desktop/src/diagnostic-checks, built into dist-checks/).
-const checkDirectories = new Set(["diagnostic-checks", "video-mirror-check", "camera-effects-check", "dist-checks", "mediapipe"]);
-const isCheckFile = (name) => /\.(task|tflite)$/i.test(name) || name.startsWith("vision_wasm_internal.");
-
-async function assertSelfContained(directory) {
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    const path = join(directory, entry.name);
-    if (entry.isSymbolicLink()) throw new Error(`Staged package contains a link: ${relative(stage, path)}`);
-    if (entry.isDirectory() ? checkDirectories.has(entry.name) : isCheckFile(entry.name)) {
-      throw new Error(`Staged package contains diagnostic check code or models: ${relative(stage, path)}. Delete apps/desktop/dist and rebuild if it is left over from an older build.`);
-    }
-    if (entry.isDirectory()) await assertSelfContained(path);
-  }
-}
-await assertSelfContained(stage);
+await assertStagedPackageSafe(stage);
 console.log(`Staged ${copiedPackages} runtime packages with no source-tree links or diagnostic checks.`);
