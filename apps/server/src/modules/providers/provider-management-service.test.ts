@@ -15,12 +15,12 @@ import {
   ProviderActivationBlockedError,
   ProviderActivationConfirmationRequiredError,
   ProviderManagementService,
-  StreamerBotSubscriptionCatalogInvalidError,
   StreamerBotSubscriptionSelectionUnavailableError,
   StreamerBotSubscriptionWrongProviderError,
   type ProviderManagementAdapter
 } from "./provider-management-service.js";
 import { SqliteProviderRegistrationRepository } from "./sqlite-provider-registration-repository.js";
+import { StreamerBotProtocolError } from "../streamerbot/streamerbot-client.js";
 import { PearPairingService } from "../music/pear-pairing-service.js";
 import { RuntimeMaintenanceGate, RuntimeMaintenanceUnavailableError } from "../backup/runtime-maintenance-gate.js";
 
@@ -749,6 +749,20 @@ describe("ProviderManagementService", () => {
     });
   });
 
+  it("leaves a source with no event types out of the listed catalog", async () => {
+    service = createSubscriptionService(repository, secrets, {
+      getCatalog: async () => ({ OBS: ["SceneChanged"], Custom: [] }),
+      async replaceExternalSubscriptions() { return runtimeMutation(); }
+    });
+    const bot = await service.registerProvider(streamerBotSetup());
+    if (bot.status !== "registered") throw new Error("Expected Streamer.bot registration");
+
+    await expect(service.getStreamerBotSubscriptions(bot.provider.provider.id)).resolves.toMatchObject({
+      available: true,
+      sources: [{ sourceKey: "OBS", eventTypes: ["SceneChanged"] }]
+    });
+  });
+
   it.each([139, 500])("lists and saves every event type of a source advertising %i", async (count) => {
     const twitch = eventTypes(count);
     service = createSubscriptionService(repository, secrets, {
@@ -772,10 +786,11 @@ describe("ProviderManagementService", () => {
     });
   });
 
-  it("rejects a catalog over the per-source bound without changing subscriptions", async () => {
+  it("propagates a refused catalog without changing subscriptions, and still saves forwarding", async () => {
     let applyCount = 0;
+    const refused = new StreamerBotProtocolError("Streamer.bot events response exceeded the catalog bounds");
     service = createSubscriptionService(repository, secrets, {
-      getCatalog: async () => ({ Twitch: eventTypes(501), OBS: ["SceneChanged"] }),
+      getCatalog: () => Promise.reject(refused),
       async replaceExternalSubscriptions() {
         applyCount += 1;
         return runtimeMutation();
@@ -785,13 +800,11 @@ describe("ProviderManagementService", () => {
     if (bot.status !== "registered") throw new Error("Expected Streamer.bot registration");
     const providerId = bot.provider.provider.id;
 
-    await expect(service.getStreamerBotSubscriptions(providerId)).rejects.toBeInstanceOf(
-      StreamerBotSubscriptionCatalogInvalidError
-    );
+    await expect(service.getStreamerBotSubscriptions(providerId)).rejects.toBe(refused);
     await expect(service.updateStreamerBotSubscriptions(providerId, {
       twitchBroadcasterId: null,
       externalSubscriptions: [{ sourceKey: "OBS", eventTypes: ["SceneChanged"] }]
-    })).rejects.toBeInstanceOf(StreamerBotSubscriptionCatalogInvalidError);
+    })).rejects.toBe(refused);
     expect(applyCount).toBe(0);
     await expect(service.getProvider(providerId)).resolves.toMatchObject({
       configuration: { externalSubscriptions: [] }

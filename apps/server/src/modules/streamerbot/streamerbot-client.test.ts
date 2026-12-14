@@ -255,6 +255,33 @@ describe("StreamerBotClient", () => {
     expect(harness.client.getStatus()).toMatchObject({ state: "error", message: "Streamer.bot response was invalid", pendingRequestCount: 0 });
   });
 
+  it.each([
+    ["a control character in an event type", { Twitch: ["Follow\u0007"] }],
+    ["a control character in a source key", { "Twi\u001btch": ["Follow"] }],
+    ["an identity over 120 characters", { Twitch: ["F".repeat(121)] }],
+    ["a non-string event type", { Twitch: [7] }],
+    ["an array in place of the map", [["Twitch", ["Follow"]]]]
+  ])("refuses a GetEvents catalog with %s as an invalid protocol response", async (_case, events) => {
+    expect(() => parseEventsMap(events)).toThrow(StreamerBotProtocolError);
+    expect(() => parseEventsMap(events)).toThrow("Streamer.bot events response was invalid");
+
+    const harness = createConnectedClientHarness({ requestIds: ["events-1"] });
+    const pending = harness.client.getEvents();
+    await harness.sockets[0]?.emitMessage({ id: "events-1", request: "GetEvents", status: "ok", events });
+    await expect(pending).rejects.toThrow("Streamer.bot events response was invalid");
+    expect(harness.client.getStatus()).toMatchObject({ state: "error", pendingRequestCount: 0 });
+  });
+
+  it("accepts a source that advertises no event types", () => {
+    expect(parseEventsMap({ Twitch: ["Follow"], Custom: [] })).toEqual({ Twitch: ["Follow"], Custom: [] });
+  });
+
+  it("reports an over-bound catalog as over bounds even when its identities are also invalid", () => {
+    const overBoundAndInvalid = { "Bad\u0000": Array.from({ length: 501 }, () => "\u0007") };
+
+    expect(() => parseEventsMap(overBoundAndInvalid)).toThrow("Streamer.bot events response exceeded the catalog bounds");
+  });
+
   it("gets events and preserves category key casing", async () => {
     const harness = createConnectedClientHarness({ requestIds: ["events-1"] });
     const availableEvents = {

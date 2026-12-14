@@ -124,6 +124,26 @@ const boundedStreamerBotSubscriptionSelectionSchema = streamerBotSubscriptionSel
   eventTypes: z.array(safeStreamerBotIdentitySchema).min(1).max(streamerBotCatalogLimits.eventTypesPerSource)
 }).strict();
 
+/**
+ * The `GetEvents` events map. Source and per-source counts are checked before any event type is read, so an
+ * oversized catalog is rejected without per-item work; then every identity must be safe and bounded.
+ */
+export const streamerBotEventsMapSchema = z.custom<unknown>((value) => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return true; // the record schema rejects it
+  const sourceKeys = Object.keys(value);
+  return sourceKeys.length <= streamerBotCatalogLimits.sources && sourceKeys.every((sourceKey) => {
+    const eventTypes: unknown = (value as Record<string, unknown>)[sourceKey];
+    return !Array.isArray(eventTypes) || eventTypes.length <= streamerBotCatalogLimits.eventTypesPerSource;
+  });
+}, { params: { streamerBotCatalogBounds: true }, error: "Streamer.bot catalog exceeds the supported bounds" })
+  // An empty source is harmless and has nothing to subscribe to; the management catalog leaves it out.
+  .pipe(z.record(safeStreamerBotIdentitySchema, z.array(safeStreamerBotIdentitySchema)));
+
+/** Tells a `GetEvents` map over the catalog bounds apart from a malformed one. */
+export function isStreamerBotCatalogBoundsError(error: z.ZodError): boolean {
+  return error.issues.some((issue) => issue.code === "custom" && issue.params?.streamerBotCatalogBounds === true);
+}
+
 const configuredStreamerBotSubscriptionsSchema = z.array(
   boundedStreamerBotSubscriptionSelectionSchema
 ).max(100).superRefine((selections, context) => {
