@@ -199,6 +199,9 @@ test("actual portable OBS keeps ordinary module geometry local, retired sources 
         return access(join(coord, `command-${id}.json`)).then(() => true, () => false);
       }, { timeout: 15000, intervals: [100] }).toBe(true);
     };
+    const connectedIds = async (source: ObsSource) => (await api("/management/overlay-clients") as OverlayClientView[])
+      .filter(client => client.connectionState === "connected" && client.scope === "module" && client.purpose === "live" && client.moduleId === source.moduleId && (client.targetProfileId ?? "") === source.profile)
+      .map(client => client.id);
     const capture = async (phase: string) => {
       const images: string[] = [];
       const receipts: ObsReceipt[] = [];
@@ -208,8 +211,9 @@ test("actual portable OBS keeps ordinary module geometry local, retired sources 
         // obs-browser race on the software-paint path CI uses (Basic Render Driver, no shared texture): a frame
         // painted at the old size that lands after Update() applies the resize makes OnPaint copy that frame's
         // size back into the source, and GetViewRect then keeps CEF at it (obs-browser 9ecf652
-        // browser-client.cpp:349-359, obs-browser-source.cpp:528). Nothing re-applies the new size until the
-        // next settings update, so re-issue it (fixture-only; the app never sizes OBS).
+        // browser-client.cpp:349-359, obs-browser-source.cpp:528). Re-issuing the same size update on that
+        // source can wedge OBS's video thread or leave a stale old-size frame, so recreate the source at the
+        // requested size instead and wait for its new page (fixture-only; the app never sizes OBS).
         let receipt: ObsReceipt;
         for (const deadline = Date.now() + 15000; ;) {
           const id = await request("capture", `${phase}-${matte}`, matte);
@@ -217,7 +221,9 @@ test("actual portable OBS keeps ordinary module geometry local, retired sources 
           await expect.poll(() => access(join(coord, `capture-${id}.json`)).then(() => true, () => false), { timeout: 15000, intervals: [100] }).toBe(true);
           receipt = JSON.parse(await readFile(join(coord, `capture-${id}.json`), "utf8")) as ObsReceipt;
           if ((receipt.nativeWidth === viewport.width && receipt.nativeHeight === viewport.height) || Date.now() > deadline) break;
-          await command("resize", `${phase}-${matte}-reapply`, viewport);
+          const stale = await connectedIds(selected);
+          await command("reconnect", `${phase}-${matte}-recreate`, viewport);
+          await expect.poll(async () => { const ids = await connectedIds(selected); return ids.length === 1 && !stale.includes(ids[0]!); }, { timeout: 15000 }).toBe(true);
         }
         expect(receipt).toMatchObject({ sourceId: selected.id, moduleId: selected.moduleId, profile: selected.profile,
           nativeWidth: viewport.width, nativeHeight: viewport.height, settingsWidth: viewport.width, settingsHeight: viewport.height,
@@ -274,9 +280,6 @@ test("actual portable OBS keeps ordinary module geometry local, retired sources 
     playbackTriggered = true;
     await expect.poll(async () => (await capture("render")).pink, { timeout: 20000 }).toBeGreaterThan(100);
 
-    const connectedIds = async (source: ObsSource) => (await api("/management/overlay-clients") as OverlayClientView[])
-      .filter(client => client.connectionState === "connected" && client.scope === "module" && client.purpose === "live" && client.moduleId === source.moduleId && (client.targetProfileId ?? "") === source.profile)
-      .map(client => client.id);
     const waitConnected = async (source: ObsSource) => {
       await expect.poll(async () => (await connectedIds(source)).length, { timeout: 20000 }).toBe(1);
       return (await connectedIds(source))[0]!;
