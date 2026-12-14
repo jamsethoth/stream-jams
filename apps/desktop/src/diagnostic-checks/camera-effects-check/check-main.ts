@@ -15,11 +15,11 @@ import { CheckInputError, pathAfterToken, readJsonBody, sendHtml, sendJson, stat
 import { sceneHeight, sceneWidth } from "./frame-layout.js";
 import { sampleGpu } from "./gpu-usage.js";
 import { barcodePage, blockedPage, controlPage, pipelinePage, receiverPage } from "./pages.js";
-import { SignalMailbox } from "../video-mirror-check/signal-mailbox.js";
+import { SignalMailbox } from "../shared/signal-mailbox.js";
 
 /*
- * Feasibility check for the camera effects module (BL-068). Started with
- * `--camera-effects-check`; it runs instead of the normal app, with GPU acceleration on and
+ * Feasibility check for the camera effects module (BL-068). Started by the diagnostic check
+ * entry (../check-entry.ts) with `--camera-effects-check`; it runs with GPU acceleration on and
  * its own temporary profile, changes no Stream Jams settings, and serves its pages on
  * 127.0.0.1 only, under a per-run token path.
  */

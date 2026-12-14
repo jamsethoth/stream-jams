@@ -14,6 +14,9 @@
       "path": "apps/desktop"
     },
     {
+      "path": "apps/desktop/src/diagnostic-checks"
+    },
+    {
       "path": "apps/web"
     },
     {

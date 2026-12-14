@@ -38,7 +38,7 @@ describe("per-run token", () => {
 
 describe("pinned MediaPipe models", () => {
   it("match the SHA-256 recorded beside their source URL", async () => {
-    const assets = new URL("../../assets/camera-effects-check/", import.meta.url);
+    const assets = new URL("../../../assets/camera-effects-check/", import.meta.url);
     const models = JSON.parse(await readFile(new URL("models.json", assets), "utf8")) as { file: string; url: string; sha256: string }[];
     expect(models.map(model => model.file).sort()).toEqual(["face_landmarker.task", "selfie_segmenter.tflite"]);
     for (const model of models) {
