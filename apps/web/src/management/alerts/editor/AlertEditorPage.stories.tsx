@@ -12,6 +12,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import { createStoryAssetApi, createStoryManagementApi } from "../../../stories/mock-apis.js";
 import { createStoryAudioApi } from "../../../stories/audio-fixtures.js";
+import { allowActionErrorLogs } from "../../../stories/expected-action-errors.js";
 import { ManagementHttpError } from "../../management-http-client.js";
 import { DirtyNavigationProvider } from "../../navigation/dirty-navigation.js";
 import { AlertEditorPage } from "./AlertEditorPage.js";
@@ -632,6 +633,7 @@ export const ActiveSetSaveWarning: Story = {
 
 export const GeneratedReviewDiagnostic: Story = {
   tags: ["mantine-stage6c-fix"],
+  beforeEach: () => allowActionErrorLogs("The alert was not saved"),
   args: {
     managementApi: createStoryManagementApi({
       getAlertEditorDocument: async () => document,
@@ -652,7 +654,7 @@ export const GeneratedReviewDiagnostic: Story = {
     await expect(args.managementApi.reportAlertEditorError).not.toHaveBeenCalled();
     await userEvent.click(review.getByRole("button", { name: "Save changes" }));
     const failure = await review.findByRole("alert");
-    const displayedReference = failure.textContent?.match(/ui_[A-Za-z0-9_-]+/u)?.[0];
+    const displayedReference = failure.textContent?.match(/ui-[a-z0-9]+-[a-z0-9]+/u)?.[0];
     await expect(displayedReference).toBeTruthy();
     await expect(args.managementApi.reportAlertEditorError).toHaveBeenCalledTimes(1);
     await expect(args.managementApi.reportAlertEditorError).toHaveBeenCalledWith(document.id, expect.objectContaining({ error: expect.objectContaining({ referenceId: displayedReference }) }));
@@ -662,6 +664,7 @@ export const GeneratedReviewDiagnostic: Story = {
 };
 
 export const ActionFailure: Story = {
+  beforeEach: () => allowActionErrorLogs("The alert was not saved"),
   args: {
     managementApi: createStoryManagementApi({
       getAlertEditorDocument: async () => document,
@@ -670,7 +673,7 @@ export const ActionFailure: Story = {
         overview: { ...alertSetDetail().overview, active: false }
       }),
       saveAlertEditorDocument: fn(async () => {
-        throw new Error("Database write failed. (INTERNAL_SERVER_ERROR, err_story_editor_save)");
+        throw new ManagementHttpError("Database write failed. (INTERNAL_SERVER_ERROR, err_story_editor_save)", "INTERNAL_SERVER_ERROR", "err_story_editor_save");
       })
     })
   },
@@ -682,7 +685,7 @@ export const ActionFailure: Story = {
     await userEvent.click(canvas.getByRole("button", { name: "Save" }));
     await expect(await canvas.findByText("The alert was not saved")).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Dismiss error" })).toBeVisible();
-    await expect(canvas.getByRole("link", { name: "Open diagnostics" })).toHaveAttribute(
+    await expect(canvas.getByRole("link", { name: "Open Diagnostics" })).toHaveAttribute(
       "href",
       "/manage/diagnostics?reference=err_story_editor_save"
     );
@@ -1126,6 +1129,7 @@ export const ExpandedConditionCatalog: Story = {
 
 export const PrioritySaveFailure: Story = {
   tags: ["mantine-stage6c-closure"],
+  beforeEach: () => allowActionErrorLogs("The alert was not saved"),
   args: {
     alertId: "variant-priority-failure",
     managementApi: variationStoryApi(
@@ -1134,7 +1138,7 @@ export const PrioritySaveFailure: Story = {
       {},
       {
         saveAlertEditorDocument: async () => {
-          throw new Error("Priority update failed. (INTERNAL_SERVER_ERROR, err_story_priority_save)");
+          throw new ManagementHttpError("Priority update failed. (INTERNAL_SERVER_ERROR, err_story_priority_save)", "INTERNAL_SERVER_ERROR", "err_story_priority_save");
         }
       }
     )
@@ -1275,12 +1279,13 @@ export const ManualDeliveryPending: Story = {
 
 export const DeliveryFailure: Story = {
   tags: ["manual-event-delivery"],
+  beforeEach: () => allowActionErrorLogs("The alert test was not sent"),
   args: {
     managementApi: createStoryManagementApi({
       getAlertEditorDocument: async () => document,
       getAlertSet: async () => alertSetDetail(),
       sendAlertEditorTest: async () => {
-        throw new Error("No connected landscape browser source. Reference ref-story-output.");
+        throw new ManagementHttpError("No connected landscape browser source. Reference ref-story-output.", "OUTPUT_UNAVAILABLE", "ref-story-output");
       }
     })
   },

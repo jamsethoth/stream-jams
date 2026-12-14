@@ -32,7 +32,8 @@ function captureUnexpectedErrors(page: Page, expectedFailurePath: string) {
   page.on("console", message => {
     if (message.type() !== "error") return;
     const text = message.text();
-    if (text.startsWith("[ref-final-feedback] Asset details were not saved")) return;
+    if (["Asset details were not saved", "Unable to save TTS safety settings", "Safety settings were not saved", "Unable to update Streamer.bot subscriptions"]
+      .some(summary => text.startsWith(`[ref-final-feedback] ${summary} `))) return;
     if (message.location().url.endsWith(expectedFailurePath) && text === "Failed to load resource: the server responded with a status of 503 (Service Unavailable)") return;
     unexpected.push(text);
   });

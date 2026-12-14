@@ -18,7 +18,7 @@ test("rebuilt Alerts editor preserves shared audio drafts, reviewed save retry, 
     page.on("console", message => {
       if (message.type() !== "error") return;
       if (expectedFailureUrls.has(message.location().url) && message.text() === "Failed to load resource: the server responded with a status of 503 (Service Unavailable)") expectedFailures.push(message.location().url);
-      else errors.push(message.text());
+      else if (!["[fixture-editor-save] The alert was not saved ", "[fixture-editor-copy] The alert design was not copied "].some(line => message.text().startsWith(line))) errors.push(message.text());
     });
     const sets = await (await fixture.request("/management/alert-sets")).json() as AlertSetOverview[];
     const set = await (await fixture.request(`/management/alert-sets/${sets[0]!.id}`)).json() as AlertSetDetail;

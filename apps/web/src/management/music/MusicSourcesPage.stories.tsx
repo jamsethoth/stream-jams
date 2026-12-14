@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { allowActionErrorLogs } from "../../stories/expected-action-errors.js";
 import { expect, userEvent, within } from "storybook/test";
 import type { RegisteredProviderView } from "@stream-jams/core";
 import { createStoryManagementApi } from "../../stories/mock-apis.js";
@@ -73,6 +74,7 @@ export const PairCertificateReview: Story = {
 };
 
 export const LoadError: Story = {
+  beforeEach: () => allowActionErrorLogs("Unable to load Music sources"),
   args: { api: createStoryManagementApi({ getMusicStatus: async () => { throw new Error("Local service unavailable"); } }) },
   play: async ({ canvasElement }) => { await expect(await within(canvasElement).findByText("Unable to load Music sources")).toBeVisible(); }
 };

@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { allowActionErrorLogs } from "../../stories/expected-action-errors.js";
 import { expect, fn, userEvent, within } from "storybook/test";
 import type { SurfaceSettingsView } from "@stream-jams/core";
 import { OverlaySurfacesPanel } from "./OverlaySurfacesPanel.js";
@@ -48,7 +49,7 @@ export const UnusedDesktopUnavailable: Story = { args: { api: api({
   desktop: { available: false, displays: [], state: "unavailable", message: "Desktop output is unavailable but is not enabled." }
 }) } };
 export const Loading: Story = { args: { api: api(view(), { load: async () => new Promise(() => {}) }) } };
-export const LoadFailure: Story = { args: { api: api(view(), { load: async () => { throw new Error("The local service is unavailable."); } }) } };
+export const LoadFailure: Story = { beforeEach: () => allowActionErrorLogs("Overlay settings could not be loaded"), args: { api: api(view(), { load: async () => { throw new Error("The local service is unavailable."); } }) } };
 export const SavedButRuntimeFailed: Story = {
   args: { api: api({ ...view(), desktop: { ...view().desktop, state: "failed", message: "Settings were saved, but the desktop renderer failed. Use Retry to restore future alerts." } }) },
   play: async ({ canvasElement }) => {

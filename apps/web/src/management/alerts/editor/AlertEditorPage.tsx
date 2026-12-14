@@ -1,3 +1,4 @@
+import { actionableError } from "../../foundation/actionable-error.js";
 import { Button, Checkbox, NativeSelect, Tabs, TextInput, Textarea, UnstyledButton } from "@mantine/core";
 import {
   assessAlertConfiguration,
@@ -222,7 +223,8 @@ export function AlertEditorPage(props: AlertEditorPageProps) {
   );
   const recordActionError = useCallback((nextError: ReportableActionError) => {
     const report = props.managementApi.reportAlertEditorError;
-    if (report !== undefined && nextError.referenceId.startsWith("ui_")) {
+    // Browser-made references (shared builder ui-, purpose-built ui_) have no server record until reported here.
+    if (report !== undefined && /^ui[-_]/u.test(nextError.referenceId)) {
       void report(props.alertId, { setId: loadedSetId ?? null, error: nextError }).catch((cause: unknown) => {
         console.error(`[${nextError.referenceId}] Alert editor error could not be recorded in Diagnostics.`, cause);
       });
@@ -234,7 +236,7 @@ export function AlertEditorPage(props: AlertEditorPageProps) {
     setError(recordActionError(nextError));
   }, [recordActionError]);
   const onPreviewError = useCallback((failure: AlertPreviewFailure) => {
-    showActionError(actionableError(failure.summary, failure.cause, failure.nextStep));
+    showActionError(actionableError(failure.cause, failure.summary, failure.nextStep));
   }, [showActionError]);
   const {
     active: preview,
@@ -317,7 +319,7 @@ export function AlertEditorPage(props: AlertEditorPageProps) {
       setSampleError(firstSample === null ? "No sample payload is available." : validateAlertSamplePayload(document.eventType, firstSample.payload));
       setSetDetail(loadedSetDetail);
     }).catch((cause: unknown) => {
-      if (active) setError(actionableError("The alert editor could not be opened", cause, "Return to Alerts and choose the alert again."));
+      if (active) setError(actionableError(cause, "The alert editor could not be opened", "Return to Alerts and choose the alert again."));
     });
     void props.managementApi.listRegisteredProviders("tts").then((providers) => {
       if (!active) return;
@@ -326,8 +328,8 @@ export function AlertEditorPage(props: AlertEditorPageProps) {
     }).catch((cause: unknown) => {
       if (!active) return;
       setTtsProviderError(actionableError(
-        "TTS providers could not be loaded",
         cause,
+        "TTS providers could not be loaded",
         "Open TTS providers to review the active connection, then reload the editor."
       ));
       setTtsProvidersLoaded(true);
@@ -416,8 +418,8 @@ export function AlertEditorPage(props: AlertEditorPageProps) {
       } catch (cause) {
         setSetDetail(null);
         showActionError(actionableError(
-          "Alert saved, but readiness could not be refreshed",
           cause,
+          "Alert saved, but readiness could not be refreshed",
           "Reload the editor to confirm the latest set validation and activation status."
         ));
         setNotice({ tone: "warning", message: "Alert saved; readiness is unconfirmed." });
@@ -425,7 +427,7 @@ export function AlertEditorPage(props: AlertEditorPageProps) {
     } catch (cause) {
       if (!confirmLiveImpact && isLiveImpactConfirmationRequired(cause)) throw cause;
       if (!forNavigation) {
-        const failure = actionableError("The alert was not saved", cause, "Review the selected profile and highlighted fields, then try again.");
+        const failure = actionableError(cause, "The alert was not saved", "Review the selected profile and highlighted fields, then try again.");
         if (confirmLiveImpact) setDialogError(recordActionError(failure));
         else showActionError(failure);
       }
@@ -444,8 +446,8 @@ export function AlertEditorPage(props: AlertEditorPageProps) {
       return latestSetDetail.overview.active;
     } catch (cause) {
       if (!forNavigation) showActionError(actionableError(
-        "The alert set status could not be checked",
         cause,
+        "The alert set status could not be checked",
         "Confirm the local service is running, then try saving again."
       ));
       throw cause;
@@ -477,7 +479,7 @@ export function AlertEditorPage(props: AlertEditorPageProps) {
           resolveNavigation: resolve
         }));
       }
-      return { saved: false, error: recordActionError(actionableError("The alert was not saved", cause, "Review the selected profile and highlighted fields, then try Save and leave again.")) };
+      return { saved: false, error: recordActionError(actionableError(cause, "The alert was not saved", "Review the selected profile and highlighted fields, then try Save and leave again.")) };
     }
   }, [recordActionError, requiresLiveImpactConfirmation, save]);
 
@@ -732,7 +734,7 @@ export function AlertEditorPage(props: AlertEditorPageProps) {
       });
       setNotice(alertTestNotice(result));
     } catch (cause) {
-      showActionError(actionableError("The alert test was not sent", cause, "Review selected Audio outputs in Settings, or connect and review the browser source, then try again."));
+      showActionError(actionableError(cause, "The alert test was not sent", "Review selected Audio outputs in Settings, or connect and review the browser source, then try again."));
     } finally {
       mutationInFlight.current = false;
       setBusy(false);
@@ -778,7 +780,7 @@ export function AlertEditorPage(props: AlertEditorPageProps) {
     } catch (cause) {
       if (pendingWarning?.resolveNavigation !== undefined) {
         setSaveWarning(null);
-        pendingWarning.resolveNavigation({ saved: false, error: recordActionError(actionableError("The alert was not saved", cause, "Review the selected profile and highlighted fields, then try Save and leave again.")) });
+        pendingWarning.resolveNavigation({ saved: false, error: recordActionError(actionableError(cause, "The alert was not saved", "Review the selected profile and highlighted fields, then try Save and leave again.")) });
       }
     }
   }
@@ -815,8 +817,8 @@ export function AlertEditorPage(props: AlertEditorPageProps) {
       setTab("layers");
     } catch (cause) {
       showActionError(actionableError(
-        "The shape layer was not added",
         cause,
+        "The shape layer was not added",
         "Reload the alert editor, then try adding Shape again."
       ));
     }
@@ -862,7 +864,7 @@ export function AlertEditorPage(props: AlertEditorPageProps) {
       setCopyDesignOpen(false);
       setNotice({ tone: "warning", message: "Design copied.", detail: "Review the result, then Save to keep it." });
     } catch (cause) {
-      setDialogError(recordActionError(actionableError("The alert design was not copied", cause, "Choose another alert or return to Alerts and review the source.")));
+      setDialogError(recordActionError(actionableError(cause, "The alert design was not copied", "Choose another alert or return to Alerts and review the source.")));
     } finally {
       mutationInFlight.current = false;
       setBusy(false);
@@ -1120,7 +1122,7 @@ export function AlertEditorPage(props: AlertEditorPageProps) {
                   const repaired = await props.managementApi.repairAssetDuration?.(assetId);
                   if (repaired !== undefined) setAssets((current) => current.map((asset) => asset.id === assetId ? repaired : asset));
                 } catch (cause) {
-                  showActionError(actionableError("Media duration could not be refreshed", cause, "Review the source asset in Assets, then retry duration."));
+                  showActionError(actionableError(cause, "Media duration could not be refreshed", "Review the source asset in Assets, then retry duration."));
                 }
               }} onCopyDesign={() => {
                 setCopyDesignSourceId(filteredAlerts.find((alert) => alert.id !== document.id)?.id ?? "");
@@ -2081,29 +2083,13 @@ function formatTtsProviderKind(kind: RegisteredProviderView["kind"]): string {
 function missingActiveTtsProviderError(): ReportableActionError {
   return {
     ...actionableError(
-      "Enabled TTS has no active provider",
       new Error("No active TTS provider is registered."),
+      "Enabled TTS has no active provider",
       "Open TTS providers, validate a provider, and set it active before saving or sending TTS."
     ),
     correction: { label: "Open TTS providers", route: "/manage/tts-providers" }
   };
 }
-
-function actionableError(summary: string, cause: unknown, nextStep: string): ReportableActionError {
-  const message = cause instanceof Error ? cause.message : "The request failed for an unknown reason.";
-  const referenceId = (cause instanceof ManagementHttpError ? cause.referenceId : null) ?? /\b(?:ref|err)[_-][A-Za-z0-9_-]+\b/u.exec(message)?.[0]
-    ?? `ui_${globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36)}`;
-  return {
-    summary,
-    cause: message,
-    nextStep: cause instanceof ManagementHttpError && cause.nextStep !== null ? cause.nextStep : nextStep,
-    severity: "error",
-    occurredAt: new Date().toISOString(),
-    referenceId,
-    correction: null
-  };
-}
-
 function moderationPreviewError(cause: unknown): ReportableActionError {
   const referenceId = cause instanceof ManagementHttpError && cause.referenceId !== null
     ? cause.referenceId

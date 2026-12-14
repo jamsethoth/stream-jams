@@ -275,7 +275,7 @@ describe("SettingsPanel", () => {
     const user = userEvent.setup();
     const managementApi = createManagementApi({
       openDataFolder: vi.fn(async () => {
-        throw new Error("A server error occurred. Use the error ID to find details in backend logs. (INTERNAL_SERVER_ERROR, err_open_folder)");
+        throw new ManagementHttpError("A server error occurred. Use the error ID to find details in backend logs. (INTERNAL_SERVER_ERROR, err_open_folder)", "INTERNAL_SERVER_ERROR", "err_open_folder");
       })
     });
 
