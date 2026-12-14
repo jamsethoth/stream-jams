@@ -17,7 +17,7 @@
 - [x] 3.2 `desktop:package` stages and packages; `.stage` shrinks from 110,959,054 to 90,489,905 bytes.
 - [x] 3.3 Both checks start from `corepack pnpm desktop:checks` with their GPU handling (video mirror software by default and hardware with `--video-mirror-check-gpu`; camera check hardware), using Chromium's fake camera; the real camera was not opened.
 - [x] 3.4 The rebuilt packaged app starts with an isolated dev profile, and `tests/desktop/runtime.spec.ts` passes.
-- [ ] 3.5 CI `windows-desktop` and package jobs are green on the PR.
+- [x] 3.5 CI `windows-desktop` and package jobs are green on the PR (run 49326044310).
 
 ## 4. Docs
 
