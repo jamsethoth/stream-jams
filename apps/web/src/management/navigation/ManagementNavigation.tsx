@@ -3,7 +3,8 @@ import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from
 import {
   managementPrimaryRoutes,
   type ManagementRoute,
-  type ManagementRouteDefinition
+  type ManagementRouteDefinition,
+  type NavigableRouteId
 } from "../routing/management-route.js";
 
 export interface ManagementNavigationProps {
@@ -88,7 +89,7 @@ function NavigationLink({
 }: {
   readonly active: boolean;
   readonly onNavigate: (route: ManagementRoute) => void;
-  readonly route: ManagementRouteDefinition;
+  readonly route: ManagementRouteDefinition<NavigableRouteId>;
 }) {
   function handleClick(event: MouseEvent<HTMLAnchorElement>) {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {

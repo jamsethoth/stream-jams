@@ -1,0 +1,20 @@
+# Tasks
+
+## 1. Table
+
+- [x] 1.1 Add `management-route-table.tsx`: per-route params, the discriminated `ManagementRoute`, and one typed entry per route with its lazy page.
+- [x] 1.2 Rewrite `management-route.ts` parsing, building and definitions over the table.
+- [x] 1.3 Reduce `ManagementApp` to the shell and navigation; narrow navigation links to routes that need no path param.
+
+## 2. Tests
+
+- [x] 2.1 Canonical URLs for every route parse to the expected route and rebuild to the same URL; a new route fails typecheck until it is listed.
+- [x] 2.2 Malformed, incomplete and unknown paths, ignored params, and invalid route states rejected at compile time.
+- [x] 2.3 Existing routing and `ManagementApp` tests pass unchanged.
+- [x] 2.4 One-off comparison with the previous parser and builder over generated URLs: same routes, URLs and definitions.
+
+## 3. Verification
+
+- [ ] 3.1 Lint, typecheck, the web Vitest suite, and the build with the route bundle check.
+- [ ] 3.2 Storybook gates and the Playwright navigation specs.
+- [ ] 3.3 Live check on the dev instance with a throwaway home: every management section by navigation, and one deep link opened directly.
