@@ -22,7 +22,7 @@ describe("Music pairing management routes", () => {
     });
     const app = createApp({
       metadata: { appName: "stream-jams", version: "0.0.0" },
-      pairing,
+      musicPairingService: pairing,
       preHandlers: [createTestManagementSecurity(sessions)]
     });
     const payload = { baseUrl: "http://127.0.0.1:26538", transport: "auto" };
@@ -51,7 +51,7 @@ describe("Music pairing management routes", () => {
       requestApproval: async () => new Promise(() => {}),
       generateId: () => "pair_certificate_123456"
     });
-    const app = createApp({ metadata: { appName: "stream-jams", version: "0.0.0" }, pairing, preHandlers: [createTestManagementSecurity(sessions)] });
+    const app = createApp({ metadata: { appName: "stream-jams", version: "0.0.0" }, musicPairingService: pairing, preHandlers: [createTestManagementSecurity(sessions)] });
     const created = await app.inject({ method: "POST", url: "/management/music/pairing", headers: managementTestHeaders(session, "POST"), payload: { baseUrl: "https://127.0.0.1:26538", transport: "auto" } });
     expect(created.json()).toMatchObject({ status: "certificate-review", certificate: { sha256 } });
     const url = "/management/music/pairing/pair_certificate_123456/certificate";
@@ -74,7 +74,7 @@ describe("Music pairing management routes", () => {
     const nowPlaying = { status: { state: "connected" as const, stale: false, diagnosticReference: null }, snapshot: { providerId: "provider-1", generation: "music_1", revision: 3, track: { id: "song", title: "Live title", artists: ["Artist"], album: null, artworkRef: "art_1" }, playbackState: "playing" as const, positionMs: 12_000, durationMs: 90_000, observedAtEpochMs: 1_000, session: null } };
     const management = { getStatus: vi.fn(async () => status), getNowPlaying: vi.fn(() => nowPlaying), reconnect: vi.fn(async () => status) };
     const providers = { replaceMusicCredential: vi.fn(async () => replacement) };
-    const app = createApp({ metadata: { appName: "stream-jams", version: "0.0.0" }, pairing, management, providers, preHandlers: [createTestManagementSecurity(sessions)] });
+    const app = createApp({ metadata: { appName: "stream-jams", version: "0.0.0" }, musicPairingService: pairing, musicManagementService: management, providerManagementService: providers, preHandlers: [createTestManagementSecurity(sessions)] });
     for (const route of [
       { method: "GET" as const, url: "/management/music/status" },
       { method: "GET" as const, url: "/management/music/now-playing" },

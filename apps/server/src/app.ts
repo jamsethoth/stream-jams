@@ -22,7 +22,13 @@ import {
   registerManagementSessionRoutes,
   type ManagementSessionRouteDependencies
 } from "./http/routes/management-session.js";
-import { registerManagementUiRoutes, type ManagementUiRouteDependencies } from "./http/routes/management-ui.js";
+import { registerManagementAlertRoutes, type ManagementAlertRouteDependencies } from "./http/routes/management-alerts.js";
+import { registerManagementAssetRoutes, type ManagementAssetRouteDependencies } from "./http/routes/management-assets.js";
+import { registerManagementDiagnosticsRoutes, type ManagementDiagnosticsRouteDependencies } from "./http/routes/management-diagnostics.js";
+import { registerManagementHomeRoutes, type ManagementHomeRouteDependencies } from "./http/routes/management-home.js";
+import { registerManagementProviderRoutes, type ManagementProviderRouteDependencies } from "./http/routes/management-providers.js";
+import { registerManualEventRoutes } from "./http/routes/manual-events.js";
+import { registerMusicManagementRoutes, type MusicManagementRouteDependencies } from "./http/routes/music-management.js";
 import { registerModerationRoutes, type ModerationRouteDependencies } from "./http/routes/moderation.js";
 import {
   registerOverlayOutputManagementRoutes,
@@ -81,7 +87,12 @@ export type ProductionServerAppDependencies = BaseServerAppOptions
   & SurfaceSettingsRouteDependencies
   & ConfigurationBackupRouteDependencies
   & ManagementSessionRouteDependencies
-  & ManagementUiRouteDependencies
+  & Omit<ManagementHomeRouteDependencies, "preHandlers">
+  & Omit<ManagementProviderRouteDependencies, "preHandlers">
+  & Partial<Omit<MusicManagementRouteDependencies, "preHandlers">>
+  & Omit<ManagementAlertRouteDependencies, "preHandlers">
+  & Omit<ManagementAssetRouteDependencies, "preHandlers">
+  & Omit<ManagementDiagnosticsRouteDependencies, "preHandlers">
   & ModerationRouteDependencies
   & DiagnosticsRouteDependencies
   & OverlayModuleRouteDependencies
@@ -124,7 +135,14 @@ export function createServerApp(dependencies: ProductionServerAppDependencies): 
   registerDesktopConfigRoutes(app, dependencies);
   const webShellRenderer = registerWebShellRoutes(app, dependencies);
   registerManagementSessionRoutes(app, dependencies);
-  registerManagementUiRoutes(app, dependencies);
+  const management = { ...dependencies, preHandlers: [dependencies.managementRateLimitPreHandler, dependencies.managementAuthPreHandler] };
+  if (dependencies.submitManualSimulation !== undefined) registerManualEventRoutes(app, dependencies.submitManualSimulation, management.preHandlers);
+  registerManagementHomeRoutes(app, management);
+  registerManagementProviderRoutes(app, management);
+  if (dependencies.musicPairingService !== undefined) registerMusicManagementRoutes(app, { ...management, musicPairingService: dependencies.musicPairingService });
+  registerManagementAlertRoutes(app, management);
+  registerManagementAssetRoutes(app, management);
+  registerManagementDiagnosticsRoutes(app, management);
   registerConfigurationBackupRoutes(app, dependencies);
   registerModerationRoutes(app, dependencies);
   registerDiagnosticsRoutes(app, dependencies);

@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { overlayCompositionSchema } from "../overlays/schemas.js";
 import type { ModuleOutputRequest, OverlayInstruction, UnifiedOutputRequest } from "../overlays/types.js";
+import { InMemoryOverlayModuleConfigRepository } from "./module-config-repository.test-double.js";
 import {
   DefaultOverlayModuleConfigService,
-  InMemoryOverlayModuleConfigRepository,
   UnknownOverlayModuleError
 } from "./module-config-service.js";
 import { createDefaultOverlayModuleRegistry } from "./module-registry.js";

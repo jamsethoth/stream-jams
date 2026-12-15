@@ -89,7 +89,7 @@ test("v1 mute reaches concurrent browser modules, future playback and reconnect 
     await toggle(["alerts", "screen-effects"]); await assertMutes(false, false);
     await toggle(["screen-effects"]); await assertMutes(false, true);
     // A new page establishes a new real WebSocket and receives persisted policy.
-    await runtime.composition.playbackCoordinator.skipCurrent();
+    const currentAlert = runtime.composition.playbackCoordinator.getSnapshot().current!; await runtime.composition.playbackCoordinator.skip(currentAlert.id);
     const currentEffect = runtime.composition.playbackOperationsService.getSnapshot().current.find(row => row.moduleId === "screen-effects")!; await runtime.composition.effectPlaybackCoordinator.skip(currentEffect.occurrenceId);
     await runtime.composition.timerRuntimeCoordinator.stop(timer.id);
     // Transient effects reach only outputs connected at prepare, so wait until each reloaded output has

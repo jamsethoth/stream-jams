@@ -3,13 +3,14 @@ import type { FastifyRequest } from "fastify";
 import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
 import { LocalOverlayAccessService } from "../../modules/overlays/overlay-access-service.js";
+import { InMemoryOverlayAccessKeyRepository } from "../../test-support/in-memory-overlay-access-key-repository.js";
 import { createOverlayAuthPreHandler } from "./overlay-auth.js";
 
 const now = new Date("2026-05-29T12:00:00.000Z");
 
 describe("createOverlayAuthPreHandler", () => {
   it("reports the persisted record only after successful verification", async () => {
-    const overlayAccessService = new LocalOverlayAccessService({ clock: () => now, generateId: () => "key-1", generateRawKey: () => "ovl_record" });
+    const overlayAccessService = new LocalOverlayAccessService({ repository: new InMemoryOverlayAccessKeyRepository(), clock: () => now, generateId: () => "key-1", generateRawKey: () => "ovl_record" });
     const created = await overlayAccessService.createKey({ overlayId: "default", moduleId: "screen-effects", scope: "module", purpose: "live" });
     const onAuthorized = vi.fn();
     const app = Fastify({ logger: false });

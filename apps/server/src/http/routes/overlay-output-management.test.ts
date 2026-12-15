@@ -1,13 +1,13 @@
 import {
   DefaultOverlayModuleConfigService,
-  InMemoryOverlayModuleConfigRepository,
   createDefaultOverlayModuleRegistry
 } from "@stream-jams/core";
-import { InMemorySecretStore } from "@stream-jams/test-support";
+import { InMemoryOverlayModuleConfigRepository, InMemorySecretStore } from "@stream-jams/test-support";
 import { describe, expect, it } from "vitest";
 import { createOverlayOutputManagementRouteTestApp as createServerApp } from "./test-support/route-test-app.js";
 import { LocalManagementSessionService } from "../../modules/auth/management-session-service.js";
-import { InMemoryOverlayAccessKeyRepository, LocalOverlayAccessService } from "../../modules/overlays/overlay-access-service.js";
+import { LocalOverlayAccessService } from "../../modules/overlays/overlay-access-service.js";
+import { InMemoryOverlayAccessKeyRepository } from "../../test-support/in-memory-overlay-access-key-repository.js";
 import {
   OverlayOutputManagementService,
   createOverlayRouteKeySecretRef

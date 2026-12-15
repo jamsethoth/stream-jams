@@ -77,7 +77,7 @@ describe("DefaultPlaybackQueue", () => {
 
     expect(queue.getSnapshot().queued.map((item) => item.sourceEvent.id)).toEqual(["high", "tie", "low"]);
 
-    queue.resume();
+    queue.setSafetyState({ paused: false, muted: false, doNotDisturb: false });
 
     expect(queue.getSnapshot().current?.sourceEvent.id).toBe("high");
     expect(queue.getSnapshot().queued.map((item) => item.sourceEvent.id)).toEqual(["tie", "low"]);
@@ -87,8 +87,7 @@ describe("DefaultPlaybackQueue", () => {
     const clock = new MutableClock("2026-05-30T12:00:00.000Z");
     const queue = createQueue(clock);
 
-    queue.pause();
-    queue.mute();
+    queue.setSafetyState({ paused: true, muted: true, doNotDisturb: false });
     queue.enqueue({ sourceEvent: createCheerEvent({ id: "paused" }), alerts: [createResolvedAlert("paused")], priority: 0 });
 
     expect(queue.getSnapshot()).toMatchObject({
@@ -97,11 +96,11 @@ describe("DefaultPlaybackQueue", () => {
       muted: true
     });
 
-    queue.resume();
+    queue.setSafetyState({ paused: false, muted: true, doNotDisturb: false });
     expect(queue.getSnapshot().current?.sourceEvent.id).toBe("paused");
 
     queue.enqueue({ sourceEvent: createCheerEvent({ id: "blocked" }), alerts: [createResolvedAlert("blocked")], priority: 0 });
-    queue.setDoNotDisturb(true);
+    queue.setSafetyState({ paused: false, muted: true, doNotDisturb: true });
     clock.set("2026-05-30T12:00:01.000Z");
     queue.completeCurrent();
 
@@ -112,8 +111,7 @@ describe("DefaultPlaybackQueue", () => {
     });
     expect(queue.getSnapshot().queued.map((item) => item.sourceEvent.id)).toEqual(["blocked"]);
 
-    queue.unmute();
-    queue.setDoNotDisturb(false);
+    queue.setSafetyState({ paused: false, muted: false, doNotDisturb: false });
     expect(queue.getSnapshot()).toMatchObject({
       current: {
         sourceEvent: {

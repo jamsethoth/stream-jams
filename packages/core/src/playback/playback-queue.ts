@@ -23,10 +23,6 @@ export interface PlaybackQueue {
   setModulePaused(paused: boolean): PlaybackQueueSnapshot;
   setSafetyState(state: PlaybackSafetyState): PlaybackQueueSnapshot;
   pause(): PlaybackQueueSnapshot;
-  resume(): PlaybackQueueSnapshot;
-  mute(): PlaybackQueueSnapshot;
-  unmute(): PlaybackQueueSnapshot;
-  setDoNotDisturb(enabled: boolean): PlaybackQueueSnapshot;
 }
 
 export interface PlaybackQueueDependencies {
@@ -159,28 +155,6 @@ export class DefaultPlaybackQueue implements PlaybackQueue {
 
   pause(): PlaybackQueueSnapshot {
     this.#paused = true;
-    return this.#snapshot();
-  }
-
-  resume(): PlaybackQueueSnapshot {
-    this.#paused = false;
-    this.#maybeStartNext(this.#now());
-    return this.#snapshot();
-  }
-
-  mute(): PlaybackQueueSnapshot {
-    this.#muted = true;
-    return this.#snapshot();
-  }
-
-  unmute(): PlaybackQueueSnapshot {
-    this.#muted = false;
-    return this.#snapshot();
-  }
-
-  setDoNotDisturb(enabled: boolean): PlaybackQueueSnapshot {
-    this.#doNotDisturb = enabled;
-    this.#maybeStartNext(this.#now());
     return this.#snapshot();
   }
 

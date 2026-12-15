@@ -63,7 +63,7 @@ test("local_preview_never_publishes; manual sends journal once to ordinary brows
     expect(prepared[0]?.key.occurrenceId).toBe(JSON.stringify(["alerts", item.id]));
     expect(started[0]?.occurrenceId).toBe(JSON.stringify(["alerts", item.id]));
     expect(prepared[0]?.instructions.every(instruction => instruction.audio === null && instruction.tts === null)).toBe(true);
-    await runtime.playbackCoordinator.skipCurrent();
+    await runtime.playbackCoordinator.skip(item.id);
     await page.goto(`${fixture.runtime.url}/manage/modules/alerts`);
     const savedResponse = page.waitForResponse(response => response.url().endsWith(`/management/alerts/${alertId}/editor/test-saved`) && response.request().method() === "POST");
     await page.getByRole("button", { name: `Test saved ${document.name}`, exact: true }).click();

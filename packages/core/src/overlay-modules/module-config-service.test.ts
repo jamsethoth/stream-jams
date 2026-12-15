@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { createDefaultOverlayModuleRegistry } from "./module-registry.js";
+import { InMemoryOverlayModuleConfigRepository } from "./module-config-repository.test-double.js";
 import {
   DefaultOverlayModuleConfigService,
-  InMemoryOverlayModuleConfigRepository,
   InvalidOverlayModuleConfigError,
   UnknownOverlayModuleError
 } from "./module-config-service.js";

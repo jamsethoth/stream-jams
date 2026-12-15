@@ -15,7 +15,7 @@ export interface LegacyPlaybackOperationsService {
 
 export interface PlaybackRouteDependencies {
   readonly playbackCoordinator: PlaybackRouteCoordinator;
-  readonly legacyPlaybackOperationsService: LegacyPlaybackOperationsService;
+  readonly playbackOperationsService: LegacyPlaybackOperationsService;
   readonly managementAuthPreHandler: preHandlerHookHandler;
   readonly managementRateLimitPreHandler: preHandlerHookHandler;
   readonly runtimeLogger?: Logger | undefined;
@@ -26,28 +26,28 @@ export function registerPlaybackRoutes(app: FastifyInstance, dependencies: Playb
 
   app.get("/playback", { preHandler }, async () => dependencies.playbackCoordinator.getSnapshot());
   app.post("/playback/pause", { preHandler }, async (request) => {
-    await dependencies.legacyPlaybackOperationsService.setSafety({ paused: true });
+    await dependencies.playbackOperationsService.setSafety({ paused: true });
     await logPlaybackTransition(dependencies, request.id, "pause");
     return dependencies.playbackCoordinator.getSnapshot();
   });
   app.post("/playback/resume", { preHandler }, async (request) => {
-    await dependencies.legacyPlaybackOperationsService.setSafety({ paused: false });
+    await dependencies.playbackOperationsService.setSafety({ paused: false });
     await logPlaybackTransition(dependencies, request.id, "resume");
     return dependencies.playbackCoordinator.getSnapshot();
   });
   app.post("/playback/mute", { preHandler }, async (request) => {
-    await dependencies.legacyPlaybackOperationsService.setSafety({ muted: true });
+    await dependencies.playbackOperationsService.setSafety({ muted: true });
     await logPlaybackTransition(dependencies, request.id, "mute");
     return dependencies.playbackCoordinator.getSnapshot();
   });
   app.post("/playback/unmute", { preHandler }, async (request) => {
-    await dependencies.legacyPlaybackOperationsService.setSafety({ muted: false });
+    await dependencies.playbackOperationsService.setSafety({ muted: false });
     await logPlaybackTransition(dependencies, request.id, "unmute");
     return dependencies.playbackCoordinator.getSnapshot();
   });
   app.post("/playback/skip", { preHandler }, async (request) => {
     const current = dependencies.playbackCoordinator.getSnapshot().current;
-    if (current !== null) await dependencies.legacyPlaybackOperationsService.skip("alerts", current.id);
+    if (current !== null) await dependencies.playbackOperationsService.skip("alerts", current.id);
     await logPlaybackTransition(dependencies, request.id, "skip");
     return dependencies.playbackCoordinator.getSnapshot();
   });
@@ -60,7 +60,7 @@ export function registerPlaybackRoutes(app: FastifyInstance, dependencies: Playb
       });
     }
 
-    await dependencies.legacyPlaybackOperationsService.setSafety({ doNotDisturb: payload.enabled });
+    await dependencies.playbackOperationsService.setSafety({ doNotDisturb: payload.enabled });
     await logPlaybackTransition(dependencies, request.id, "do-not-disturb", { enabled: payload.enabled });
     return dependencies.playbackCoordinator.getSnapshot();
   });
@@ -74,7 +74,7 @@ export function registerPlaybackRoutes(app: FastifyInstance, dependencies: Playb
     }
 
     try {
-      await dependencies.legacyPlaybackOperationsService.replay("alerts", payload.itemId);
+      await dependencies.playbackOperationsService.replay("alerts", payload.itemId);
       await logPlaybackTransition(dependencies, request.id, "replay", { itemId: payload.itemId });
       return dependencies.playbackCoordinator.getSnapshot();
     } catch (error) {

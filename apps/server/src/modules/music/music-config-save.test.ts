@@ -1,4 +1,5 @@
-import { createDefaultMusicModuleConfig, DefaultOverlayModuleConfigService, InMemoryOverlayModuleConfigRepository, createDefaultOverlayModuleRegistry } from "@stream-jams/core";
+import { createDefaultMusicModuleConfig, DefaultOverlayModuleConfigService, createDefaultOverlayModuleRegistry } from "@stream-jams/core";
+import { InMemoryOverlayModuleConfigRepository } from "@stream-jams/test-support";
 import { describe, expect, it } from "vitest";
 import { createOverlayModuleRouteTestApp } from "../../http/routes/test-support/route-test-app.js";
 import { saveValidatedMusicConfig } from "./music-config-save.js";

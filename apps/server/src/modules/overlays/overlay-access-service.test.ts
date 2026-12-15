@@ -1,7 +1,7 @@
 import { HistoricalOverlayKeyFixture } from "../../http/test-support/historical-overlay-key-fixture.js";
 import type { CreateOverlayKeyInput, OverlayAccessKeyRepository } from "@stream-jams/core";
 import { describe, expect, it, vi } from "vitest";
-import { InMemoryOverlayAccessKeyRepository } from "./overlay-access-service.js";
+import { InMemoryOverlayAccessKeyRepository } from "../../test-support/in-memory-overlay-access-key-repository.js";
 
 const now = new Date("2026-05-29T12:00:00.000Z");
 

@@ -30,8 +30,8 @@ type ProviderCommands = Pick<
 >;
 
 export interface ManagementProviderRouteDependencies {
-  readonly overview: Pick<ManagementOverviewService, "listRegisteredProviders" | "getRegisteredProvider">;
-  readonly providers: ProviderCommands;
+  readonly managementOverviewService: Pick<ManagementOverviewService, "listRegisteredProviders" | "getRegisteredProvider">;
+  readonly providerManagementService: ProviderCommands;
   readonly preHandlers: preHandlerHookHandler[];
 }
 
@@ -39,7 +39,7 @@ export function registerManagementProviderRoutes(
   app: FastifyInstance,
   dependencies: ManagementProviderRouteDependencies
 ): void {
-  const { overview, providers } = dependencies;
+  const { managementOverviewService: overview, providerManagementService: providers } = dependencies;
   const preHandler = dependencies.preHandlers;
 
   app.get("/management/providers", { preHandler }, async (request, reply) => {
