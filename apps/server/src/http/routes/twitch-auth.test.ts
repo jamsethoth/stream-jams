@@ -4,7 +4,8 @@ import { createTwitchAuthRouteTestApp as createServerApp } from "./test-support/
 import { LocalManagementSessionService } from "../../modules/auth/management-session-service.js";
 import {
   TwitchOAuthAuthorizationError,
-  TwitchOAuthProviderError
+  TwitchOAuthProviderError,
+  TwitchProtectedAccountError
 } from "../../modules/twitch/twitch-oauth-service.js";
 import type { TwitchConnectionStatus } from "../../modules/twitch/twitch-account-repository.js";
 import {
@@ -213,6 +214,25 @@ describe("twitch auth routes", () => {
     });
     expect(JSON.stringify(response.json())).not.toContain(tokenLikeValue);
     expect(JSON.stringify(logs)).not.toContain(tokenLikeValue);
+  });
+
+  it("tells the operator when a dev or test run refuses a protected Twitch account", async () => {
+    const { app, authHeaders } = await createAppWithTwitchAuth({ pollError: new TwitchProtectedAccountError() });
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/twitch/auth/poll",
+      headers: authHeaders,
+      payload: { authorizationId: "auth-1" }
+    });
+
+    expect(response.statusCode).toBe(403);
+    expect(response.json()).toEqual({
+      error: {
+        code: "TWITCH_ACCOUNT_PROTECTED",
+        message: "This Twitch account is protected from dev and test runs. Connect the Twitch test account instead."
+      }
+    });
   });
 
   it("does not register callback routes or invoke OAuth callback work", async () => {

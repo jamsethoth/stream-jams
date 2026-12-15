@@ -2,11 +2,10 @@ import { musicCredentialReplacementInputSchema, musicCredentialReplacementResult
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import type { PearPairingService } from "../../modules/music/pear-pairing-service.js";
 import type { MusicManagementService } from "../../modules/music/music-management-service.js";
-import { MusicSourceNotFoundError } from "../../modules/music/music-management-service.js";
 import type { ProviderManagementService } from "../../modules/providers/provider-management-service.js";
-import { MusicCredentialReplacementUnavailableError } from "../../modules/providers/provider-management-service.js";
+import { mapDomainErrors } from "../domain-error-table.js";
 import { sendHttpError } from "../errors.js";
-import { readParam, sendProviderCommandError } from "./management-route-errors.js";
+import { readParam } from "./management-route-errors.js";
 
 export interface MusicManagementRouteDependencies {
   readonly pairing: Pick<PearPairingService, "begin" | "get" | "cancel" | "acceptCertificate">;
@@ -46,22 +45,13 @@ export function registerMusicManagementRoutes(app: FastifyInstance, dependencies
       const { status, snapshot } = dependencies.management!.getNowPlaying();
       return { status: musicStatusSchema.parse(status), snapshot: snapshot === null ? null : musicSnapshotSchema.parse(snapshot) };
     });
-    app.post("/management/music/providers/:providerId/reconnect", { preHandler }, async (request, reply) => {
-      try { return musicManagementStatusSchema.parse(await dependencies.management!.reconnect(readParam(request.params, "providerId"))); }
-      catch (error) {
-        if (error instanceof MusicSourceNotFoundError) return sendHttpError(reply, 404, { code: "MUSIC_SOURCE_NOT_FOUND", message: "Music source was not found. Refresh the list and retry." });
-        throw error;
-      }
-    });
+    app.post("/management/music/providers/:providerId/reconnect", { preHandler }, mapDomainErrors("music-reconnect", async (request) =>
+      musicManagementStatusSchema.parse(await dependencies.management!.reconnect(readParam(request.params, "providerId")))));
   }
   if (dependencies.providers !== undefined) {
-    app.post("/management/music/providers/:providerId/credential", { preHandler }, async (request, reply) => {
+    app.post("/management/music/providers/:providerId/credential", { preHandler }, mapDomainErrors("music-credential", async (request) => {
       const parsed = musicCredentialReplacementInputSchema.parse(request.body);
-      try { return musicCredentialReplacementResultSchema.parse(await dependencies.providers!.replaceMusicCredential(readParam(request.params, "providerId"), parsed)); }
-      catch (error) {
-        if (error instanceof MusicCredentialReplacementUnavailableError) return sendHttpError(reply, 409, { code: error.code, message: "This source cannot be paired with Pear Desktop. Refresh the list and retry." });
-        return sendProviderCommandError(reply, error);
-      }
-    });
+      return musicCredentialReplacementResultSchema.parse(await dependencies.providers!.replaceMusicCredential(readParam(request.params, "providerId"), parsed));
+    }));
   }
 }

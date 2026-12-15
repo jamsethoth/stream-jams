@@ -487,6 +487,7 @@ export function ProviderPage({
               onReconnect={capability === "event-source" && detail.provider.kind === "twitch" && (
                 eventSourceLiveStatus(detail.provider) === "error"
                 || detail.provider.twitchAuthorization?.authorizationState === "update-required"
+                || missingCreatorGoalsPermission(detail.provider)
               )
                 ? () => setReconnectProvider(detail.provider)
                 : null}
@@ -646,6 +647,12 @@ function ProviderDetail({
         <section aria-label="Twitch authorization status" className="provider-page__subsection">
           <h4>Authorization update required</h4>
           <p>Reconnect Twitch to enable Hype Trains, polls, and predictions.</p>
+        </section>
+      ) : null}
+      {capability === "event-source" && missingCreatorGoalsPermission(provider) ? (
+        <section aria-label="Twitch Creator Goals permission" className="provider-page__subsection">
+          <h4>Creator Goals permission missing</h4>
+          <p>Reconnect Twitch to enable Creator Goals.</p>
         </section>
       ) : null}
       {onReconnect === null ? null : (
@@ -1583,4 +1590,10 @@ function formatState(value: string): string {
     .split("-")
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
     .join(" ");
+}
+
+// channel:read:goals is optional, so a token without it still reports "ready" and needs its own reconnect path.
+function missingCreatorGoalsPermission(provider: RegisteredProviderView): boolean {
+  const authorization = provider.twitchAuthorization;
+  return authorization?.authorizationState === "ready" && !authorization.account.scopes.includes("channel:read:goals");
 }

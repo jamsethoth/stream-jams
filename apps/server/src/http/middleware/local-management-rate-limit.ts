@@ -54,6 +54,14 @@ export class LocalManagementRateLimiter {
     this.#clock = options.clock ?? (() => new Date());
   }
 
+  /** Seconds until the window resets while this client's budget is spent, without counting the request; otherwise null. */
+  exhaustedFor(request: LocalManagementRateLimitRequest): number | null {
+    const nowMs = this.#clock().getTime();
+    const bucket = this.#buckets.get(`${request.clientId}:${request.routeId}`);
+    return bucket === undefined || bucket.resetAtMs <= nowMs || bucket.count < this.#maxRequests
+      ? null : Math.max(1, Math.ceil((bucket.resetAtMs - nowMs) / 1000));
+  }
+
   consume(request: LocalManagementRateLimitRequest): LocalManagementRateLimitDecision {
     const nowMs = this.#clock().getTime();
     const bucketKey = `${request.clientId}:${request.routeId}`;

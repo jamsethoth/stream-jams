@@ -741,6 +741,22 @@ describe("management UI contract routes", () => {
     expect(service.alertSetCommands).toEqual([]);
   });
 
+  it.each(["goal_begin", "goal_progress", "goal_end"])("rejects the Creator Goal event %s at the alert-create boundary", async eventType => {
+    const { app, authHeaders, service } = await createApp();
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/management/alert-sets/set-default/alerts",
+      headers: authHeaders,
+      payload: { eventType, name: "Unsupported goal alert" }
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({ error: { code: "INVALID_ALERT_CREATE_INPUT" } });
+    expect(service.alertCreateInputs).toEqual([]);
+    expect(service.alertSetCommands).toEqual([]);
+  });
+
   it("ignores an unknown legacy starter theme", async () => {
     const { app, authHeaders, service } = await createApp();
 
