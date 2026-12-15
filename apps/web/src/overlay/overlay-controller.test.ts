@@ -1,44 +1,27 @@
 import { sceneOutputCanvas, type OverlayComposition, type OverlayInstruction } from "@stream-jams/core";
-import { act, cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import type { OverlayPlaybackEvent, OverlaySurfaceProps } from "./components/OverlaySurface.js";
-import type { OverlayClientMessage } from "./overlay-client.js";
-import { OverlayApp } from "./OverlayApp.js";
+import { describe, expect, it, vi } from "vitest";
+import type { OverlayPlaybackEvent } from "./components/OverlaySurface.js";
+import { parseOverlayRoute, type OverlayClientMessage } from "./overlay-client.js";
+import { OverlayController } from "./overlay-controller.js";
 
-const harness = vi.hoisted(() => ({
-  connect: null as unknown as (options: { readonly onMessage: (message: OverlayClientMessage) => void }) => unknown,
-  props: null as OverlaySurfaceProps | null
-}));
-vi.mock("./overlay-client.js", async () => ({
-  ...(await vi.importActual<typeof import("./overlay-client.js")>("./overlay-client.js")),
-  connectOverlayClient: (options: Parameters<typeof harness.connect>[0]) => harness.connect(options)
-}));
-vi.mock("./components/OverlaySurface.js", () => ({
-  overlayRootStyle: {},
-  OverlaySurface: (props: OverlaySurfaceProps) => { harness.props = props; return <div data-testid="surface" />; }
-}));
-
-afterEach(() => {
-  cleanup();
-  window.history.replaceState(null, "", "/");
-});
+const route = parseOverlayRoute("/overlay/modules/alerts/live/ovl_live?profile=landscape")!;
 
 /** Opens the overlay for one browser-source URL with a client whose messages the test sends. */
 function openOverlay() {
-  window.history.replaceState(null, "", "/overlay/modules/alerts/live/ovl_live?profile=landscape");
   let onMessage: (message: OverlayClientMessage) => void = () => undefined;
   const close = vi.fn();
   const videoMirror = { send: vi.fn(), subscribe: vi.fn(() => () => undefined) };
   const reporter = { reportReady: vi.fn(), reportStarted: vi.fn(), reportCompleted: vi.fn(), reportFailed: vi.fn(), reportDuration: vi.fn() };
-  harness.connect = options => { onMessage = options.onMessage; return { close, videoMirror, reporter }; };
-  const { unmount } = render(<OverlayApp />);
+  const connectClient = vi.fn((options: { readonly onMessage: typeof onMessage }) => { onMessage = options.onMessage; return { close, videoMirror, reporter }; });
+  const controller = new OverlayController(route, connectClient);
+  const dispose = controller.connect();
   return {
-    close, videoMirror, reporter,
-    send: (...messages: OverlayClientMessage[]) => act(() => { for (const message of messages) onMessage(message); }),
-    play: (event: OverlayPlaybackEvent) => act(() => harness.props!.onPlaybackEvent!(event)),
+    controller, connectClient, close, videoMirror, reporter,
+    send: (...messages: OverlayClientMessage[]) => { for (const message of messages) onMessage(message); },
+    play: (event: OverlayPlaybackEvent) => controller.reportPlayback(event),
     /** What the overlay shows, or null while it is transparent. */
-    view: () => screen.queryByTestId("surface") === null ? null : harness.props,
-    dispose: unmount
+    view: () => controller.getSnapshot(),
+    dispose
   };
 }
 
@@ -257,6 +240,47 @@ describe("disconnects", () => {
     overlay.send(unmuted, composition([alerts()]));
     overlay.dispose();
     expect(overlay.close).toHaveBeenCalledOnce();
+  });
+
+  it("clears on close, connects again and still remembers what it played", () => {
+    const overlay = openOverlay();
+    overlay.send(unmuted, composition([alerts()]), playback("once"));
+    overlay.dispose();
+    expect(overlay.view()).toBeNull();
+    overlay.controller.connect();
+    expect(overlay.connectClient).toHaveBeenCalledTimes(2);
+    overlay.send(unmuted, playback("once"), playback("next"), composition([alerts()]));
+    expect(ids(overlay)).toEqual(["next"]);
+    expect(overlay.close).toHaveBeenCalledOnce();
+  });
+
+  it("recovers from an early-change overflow when it connects again", () => {
+    const overlay = openOverlay();
+    overlay.send(...Array.from({ length: 101 }, (_, index) => playback(`early-${index}`)));
+    overlay.dispose();
+    overlay.controller.connect();
+    overlay.send(unmuted, composition([alerts("after")]));
+    expect(ids(overlay)).toEqual(["after"]);
+  });
+});
+
+describe("subscriptions", () => {
+  it("tells subscribers about each visible change and keeps the snapshot stable between changes", () => {
+    const overlay = openOverlay();
+    const listener = vi.fn();
+    const unsubscribe = overlay.controller.subscribe(listener);
+    overlay.send(unmuted);
+    expect(listener).not.toHaveBeenCalled();
+    overlay.send(composition([alerts()]));
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(overlay.view()).toBe(overlay.view());
+    overlay.send({ type: "surface-layers", layers: [] }, start("unknown", 1));
+    expect(listener).toHaveBeenCalledTimes(1);
+    overlay.send(disconnected, disconnected);
+    expect(listener).toHaveBeenCalledTimes(2);
+    unsubscribe();
+    overlay.send(unmuted, composition([alerts()]));
+    expect(listener).toHaveBeenCalledTimes(2);
   });
 });
 
