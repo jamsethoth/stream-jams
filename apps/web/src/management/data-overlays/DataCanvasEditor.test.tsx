@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, screen, waitFor } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderManagement } from "../../test-support/render-management.js";
 import { createStoryAssetApi, createStoryManagementApi } from "../../stories/mock-apis.js";
@@ -47,7 +47,9 @@ describe("Data canvas authoring", () => {
   });
   it("rejects the 101st layer without mutating saved state", async () => {
     const { api } = setup(true); const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "Add text" }));
+    // Scope the role query to the toolbar row: a page-wide getByRole checks all 1,654 nodes of a 100-layer editor and took ~3.5 s in jsdom.
+    const tools = screen.getByText("100 / 100 elements").parentElement!;
+    await user.click(within(tools).getByRole("button", { name: "Add text" }));
     expect(screen.getByRole("alert")).toHaveTextContent("at most 100 elements");
     expect(screen.getByText("100 / 100 elements")).toBeInTheDocument();
     expect(api.saveCanvas).not.toHaveBeenCalled();
