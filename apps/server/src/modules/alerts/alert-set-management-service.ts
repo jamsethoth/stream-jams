@@ -106,7 +106,7 @@ export class AlertSetManagementService {
   }
 
   async listSets(): Promise<readonly AlertSetOverview[]> {
-    await this.#ensureStarterSet();
+    await this.ensureStarterSet();
     const collections = await this.#alertService.listCollections();
     const rules = await this.#alertService.listRules();
     const browserSources = await this.#listBrowserSources();
@@ -119,7 +119,7 @@ export class AlertSetManagementService {
   }
 
   async getSet(setId: string): Promise<AlertSetDetail> {
-    await this.#ensureStarterSet();
+    await this.ensureStarterSet();
     const collection = (await this.#alertService.listCollections()).find((candidate) => candidate.id === setId);
     if (collection === undefined) {
       throw new AlertSetNotFoundError(setId);
@@ -142,7 +142,7 @@ export class AlertSetManagementService {
   async createSet(input: AlertSetMutationInput): Promise<AlertSetOverview> {
     const parsed = alertSetMutationInputSchema.parse(input);
     // Seed the starter first; once any set exists it is never created, leaving no active set.
-    await this.#ensureStarterSet();
+    await this.ensureStarterSet();
     await this.#assertUniqueName(parsed.name);
     const created = alertCollectionSchema.parse({
       id: this.#generateId("collection"),
@@ -541,7 +541,7 @@ export class AlertSetManagementService {
     });
   }
 
-  async #ensureStarterSet(): Promise<void> {
+  async ensureStarterSet(): Promise<void> {
     if ((await this.#alertService.listCollections()).length > 0) {
       return;
     }

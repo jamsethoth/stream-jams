@@ -1,5 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
-import { assetRecordSchema, type AssetRecord, type AssetRepository } from "@stream-jams/core";
+import { InvalidMediaImportError, assetRecordSchema, type AssetRecord, type AssetRepository } from "@stream-jams/core";
+
+export const canvasImageReplacementReason = "Replacement media must be a still image because a Data Overlays canvas uses this asset.";
 
 interface AssetRecordRow {
   readonly id: unknown;
@@ -21,6 +23,11 @@ export class SqliteAssetRepository implements AssetRepository {
 
   async save(record: AssetRecord): Promise<AssetRecord> {
     const parsed = assetRecordSchema.parse(record);
+    // A canvas can start using the image while its replacement is still being written, after the route checked usages.
+    // These statements are synchronous, so no canvas save can run between this check and the write.
+    if (parsed.mediaType !== "image"
+      && this.#connection.prepare("SELECT media_type FROM asset_metadata WHERE id = ?").get(parsed.id)?.media_type === "image"
+      && this.#connection.prepare("SELECT 1 FROM data_element_refs WHERE asset_id = ? LIMIT 1").get(parsed.id) !== undefined) throw new InvalidMediaImportError(canvasImageReplacementReason);
     this.#connection
       .prepare(
         `INSERT INTO asset_metadata (id, original_file_name, media_type, mime_type, size_bytes, checksum, storage_path, duration_ms)

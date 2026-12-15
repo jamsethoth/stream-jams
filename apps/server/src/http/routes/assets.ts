@@ -13,6 +13,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest, preHandlerHookHandl
 import type { LocalAssetStore } from "../../modules/assets/local-asset-store.js";
 import type { AssetLibraryService } from "../../modules/assets/asset-library-service.js";
 import { musicAssetCompatible } from "../../modules/assets/asset-library-service.js";
+import { canvasImageReplacementReason } from "../../modules/assets/sqlite-asset-repository.js";
 import type { MediaPreviewService } from "../../modules/assets/media-preview-service.js";
 import {
   createOverlayAuthPreHandler,
@@ -131,6 +132,9 @@ export function registerAssetRoutes(app: FastifyInstance, dependencies: AssetRou
           { mediaType, mimeType: normalizeAssetMimeType(importRequest.mimeType, importRequest.originalFileName) }
         ))) {
           throw new InvalidMediaImportError("Replacement media is incompatible with an existing Music brand or font.");
+        }
+        if (mediaType !== "image" && impact.owners.some(owner => owner.moduleId === "data-overlays")) {
+          throw new InvalidMediaImportError(canvasImageReplacementReason);
         }
         const replacement = await dependencies.mediaImportPipeline.importMedia({ ...importRequest, assetId });
         await assetLibraryService.completeReplacement(existing, replacement);

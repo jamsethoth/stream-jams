@@ -242,6 +242,19 @@ describe("asset routes", () => {
     expect(await repository.findById("asset_1")).toEqual(original);
     expect((await app.inject({ method: "GET", url: "/assets/asset_1/file", headers: authHeaders })).rawPayload).toEqual(pngBytes);
   });
+  it.each([["image.gif", "image/gif", "GIF89aexample"], ["cue.mp3", "audio/mpeg", "ID3example"]])("rejects replacing a Data Overlays image with %s before changing stored bytes", async (fileName, mimeType, bytes) => {
+    const { app, authHeaders, repository } = await createAppWithAssets({ dataOverlayUsage: true });
+    const headers = { ...authHeaders, "content-type": "application/octet-stream", "x-stream-jams-confirm-impact": "true", "x-stream-jams-file-name": "canvas.png", "x-stream-jams-mime-type": "image/png" };
+    expect((await app.inject({ method: "POST", url: "/assets/import", headers, payload: pngBytes })).statusCode).toBe(201);
+    const original = await repository.findById("asset_1");
+    const response = await app.inject({ method: "POST", url: "/assets/asset_1/replace", headers: { ...headers, "x-stream-jams-file-name": fileName, "x-stream-jams-mime-type": mimeType }, payload: Buffer.from(bytes) });
+    expect(response.statusCode, response.body).toBe(400);
+    expect(response.json()).toMatchObject({ error: { code: "INVALID_ASSET_REPLACEMENT", message: expect.stringContaining("Data Overlays") } });
+    expect(await repository.findById("asset_1")).toEqual(original);
+    expect((await app.inject({ method: "GET", url: "/assets/asset_1/file", headers: authHeaders })).rawPayload).toEqual(pngBytes);
+    const compatible = await app.inject({ method: "POST", url: "/assets/asset_1/replace", headers, payload: replacementPngBytes });
+    expect(compatible.statusCode, compatible.body).toBe(200);
+  });
   it.each(["preview", "output"])("preserves durable replacement success when %s refresh fails", async failing => {
     const called: string[] = [];
     const { app, authHeaders, repository } = await createAppWithAssets({
@@ -636,6 +649,7 @@ async function createAppWithAssets(options: {
   readonly replacementRequiresConfirmation?: boolean;
   readonly timerRole?: "icon" | "start-audio" | "end-audio";
   readonly musicRole?: "branding" | "title-font" | "details-font";
+  readonly dataOverlayUsage?: boolean;
   readonly onAssetInvalidated?: (assetId: string) => Promise<void>;
   readonly onAssetReplaced?: (assetId: string) => Promise<void>;
 } = {}) {
@@ -695,6 +709,7 @@ async function createAppWithAssets(options: {
           },
           owners: [
             ...(options.timerRole === undefined ? [] : [{ moduleId: "timers" as const, ownerId: "timer", ownerName: "Timer", variantId: null, usageRole: options.timerRole }]),
+            ...(options.dataOverlayUsage === true ? [{ moduleId: "data-overlays" as const, ownerId: "canvas", ownerName: "Goals", variantId: "element" }] : []),
             ...(options.musicRole === undefined ? [] : [{ moduleId: "music" as const, ownerId: "landscape", ownerName: "Music landscape", variantId: "full", usageRole: options.musicRole }])
           ],
           canDelete: !requiresConfirmation,
