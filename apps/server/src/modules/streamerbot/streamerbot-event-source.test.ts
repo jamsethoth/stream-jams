@@ -15,8 +15,29 @@ import {
 } from "./streamerbot-event-source.js";
 
 describeEventSourceContract("Streamer.bot", () => {
-  const source = runtime({ client: new FakeClient({ Twitch: supportedEvents }), active: null });
-  return { source, setActive: (active) => source.setActive(active ? registration() : null) };
+  const client = new FakeClient({ Twitch: supportedEvents });
+  let hold = Promise.resolve();
+  const source = runtime({
+    client,
+    active: null,
+    async ingestNormalizedEvent() {
+      await hold;
+      return { status: "rejected", message: "Streamer.bot event was invalid", referenceId: "ref-intake-rejected" };
+    }
+  });
+  return {
+    source,
+    setActive: (active) => source.setActive(active ? registration() : null),
+    startRejectedEvent() {
+      let release = () => {};
+      hold = new Promise((resolve) => { release = resolve; });
+      const delivery = client.emit(validRaidEnvelope());
+      return async () => {
+        release();
+        await delivery;
+      };
+    }
+  };
 });
 
 describe("StreamerBotEventSource", () => {
@@ -713,6 +734,8 @@ function runtime(options: {
 }) {
   let active = options.active;
   let reference = 0;
+  const ingestNormalizedEvent = options.ingestNormalizedEvent ?? (async (event) => ({ status: "accepted" as const, event }));
+  const ingestEffectTriggers = options.ingestEffectTriggers ?? (async (eventId) => ({ status: "accepted" as const, eventId }));
   const service = new StreamerBotEventSource({
     repository: { findActiveByKind: async (kind) => active?.provider.kind === kind ? active : null },
     secretStore: { getSecret: options.getSecret ?? (async () => null) },
@@ -721,8 +744,11 @@ function runtime(options: {
       return options.client;
     },
     intake: {
-      ingestNormalizedEvent: options.ingestNormalizedEvent ?? (async (event) => ({ status: "accepted", event })),
-      ingestEffectTriggers: options.ingestEffectTriggers ?? (async (eventId) => ({ status: "accepted", eventId }))
+      run: (work) => work({
+        ingestNormalizedEvent: (event, triggers) => ingestNormalizedEvent(event as NormalizedStreamEvent, triggers ?? []),
+        ingestEffectTriggers: (eventId, triggers, payload) => ingestEffectTriggers(eventId, triggers as readonly EffectTrigger[], payload),
+        reject: async () => { throw new Error("Streamer.bot does not reject through intake directly"); }
+      })
     },
     generateReferenceId: () => `ref-${++reference}`,
     consumerExternalEvents: options.consumerExternalEvents,

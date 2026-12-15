@@ -1,12 +1,13 @@
 import { randomBytes } from "node:crypto";
 import type { SecretStore } from "@stream-jams/core";
 import type { EventIntakeResult, EventIntakeService } from "../events/event-intake-service.js";
+import { EventIntakeTracker } from "../events/event-intake-tracker.js";
 import {
   getTwitchEventSubDiagnosticContext,
   normalizeTwitchEventSubNotification,
   TwitchEventNormalizationError
 } from "./twitch-event-normalizer.js";
-import type { EventSource, EventSourceWarnings } from "../events/event-source.js";
+import type { EventSource, EventSourceIntake, EventSourceStatusReason, EventSourceWarnings } from "../events/event-source.js";
 import type { SqliteProviderRegistrationRepository } from "../providers/sqlite-provider-registration-repository.js";
 import { runtimeSecretStoreUnavailableMessage } from "../security/runtime-secret-store.js";
 import type { TwitchAccountRepository } from "./twitch-account-repository.js";
@@ -43,6 +44,7 @@ export interface TwitchEventSourceStatus {
   readonly lastErrorAt: string | null;
   readonly message: string | null;
   readonly referenceId: string | null;
+  readonly reason?: EventSourceStatusReason | undefined;
 }
 
 export interface TwitchEventSourceDiagnostic {
@@ -57,8 +59,7 @@ export interface TwitchEventSourceOptions {
   readonly registrations: Pick<SqliteProviderRegistrationRepository, "findActiveByKind">;
   readonly clientId: string;
   readonly eventSubClient: Pick<TwitchEventSubClient, "connect" | "disconnect" | "getStatus">;
-  /** Delivers one EventSub notification to event intake and reports its outcome. */
-  readonly ingest: (message: unknown) => Promise<EventIntakeResult>;
+  readonly intake: EventSourceIntake;
   readonly now?: (() => Date) | undefined;
   readonly secretStore: Pick<SecretStore, "getSecret">;
   readonly generateReferenceId?: (() => string) | undefined;
@@ -70,6 +71,7 @@ interface RuntimeSyncError {
   readonly message: string;
   readonly occurredAt: string;
   readonly referenceId: string;
+  readonly reason?: EventSourceStatusReason | undefined;
 }
 
 /** Normalizes one EventSub notification and hands it to event intake; a payload that fails normalization is rejected. */
@@ -98,7 +100,7 @@ export class TwitchEventSource implements EventSource {
   readonly #registrations: TwitchEventSourceOptions["registrations"];
   readonly #clientId: string;
   readonly #eventSubClient: Pick<TwitchEventSubClient, "connect" | "disconnect" | "getStatus">;
-  readonly #ingest: TwitchEventSourceOptions["ingest"];
+  readonly #intake: EventSourceIntake;
   readonly #now: () => Date;
   readonly #secretStore: Pick<SecretStore, "getSecret">;
   readonly #generateReferenceId: () => string;
@@ -106,20 +108,17 @@ export class TwitchEventSource implements EventSource {
   readonly #validateConnectedAccount: NonNullable<TwitchEventSourceOptions["validateConnectedAccount"]>;
   #runtimeError: RuntimeSyncError | null = null;
   // Intake outcomes of events this source delivered; another source's intake never changes them.
-  #acceptedCount = 0;
-  #duplicateCount = 0;
-  #rejectedCount = 0;
+  readonly #intakeTracker: EventIntakeTracker;
   #lastEventAt: string | null = null;
-  #lastRejection: { readonly at: string; readonly referenceId: string | null } | null = null;
-  #connectionGeneration = 0;
 
   constructor(options: TwitchEventSourceOptions) {
     this.#accountRepository = options.accountRepository;
     this.#registrations = options.registrations;
     this.#clientId = options.clientId;
     this.#eventSubClient = options.eventSubClient;
-    this.#ingest = options.ingest;
+    this.#intake = options.intake;
     this.#now = options.now ?? (() => new Date());
+    this.#intakeTracker = new EventIntakeTracker(this.#now);
     this.#secretStore = options.secretStore;
     this.#generateReferenceId = options.generateReferenceId ?? generateReferenceId;
     this.#onDiagnostic = options.onDiagnostic ?? (() => {});
@@ -152,7 +151,11 @@ export class TwitchEventSource implements EventSource {
 
     if (missingTwitchScopes(account.scopes, defaultTwitchOAuthScopes).length > 0) {
       this.#eventSubClient.disconnect();
-      await this.#recordRuntimeError("Twitch authorization update required. Reconnect Twitch to grant the added event permissions.");
+      await this.#recordRuntimeError(
+        "Twitch authorization update required. Reconnect Twitch to grant the added event permissions.",
+        undefined,
+        "authorization-update-required"
+      );
       return this.getStatus();
     }
 
@@ -187,7 +190,7 @@ export class TwitchEventSource implements EventSource {
         clientId: this.#clientId
       });
       this.#runtimeError = null;
-      this.#resetIntake();
+      this.#intakeTracker.reset();
     } catch (error) {
       this.#eventSubClient.disconnect();
       await this.#recordRuntimeError("Twitch EventSub WebSocket could not be started", error);
@@ -198,55 +201,32 @@ export class TwitchEventSource implements EventSource {
 
   disconnect(): void {
     this.#runtimeError = null;
-    this.#resetIntake();
+    this.#intakeTracker.reset();
     this.#eventSubClient.disconnect();
   }
 
-  /** Sends one EventSub notification through event intake and counts the outcome against this source. */
+  /**
+   * Sends one EventSub notification through event intake and counts the outcome against this source. Notifications
+   * are dropped while no Twitch registration is active.
+   */
   async handleNotification(message: unknown): Promise<void> {
-    // A notification still in intake when Stream Jams connects or disconnects the source belongs to the old
-    // connection, so it must not count toward the new one.
-    const connection = this.#connectionGeneration;
-    const current = () => connection === this.#connectionGeneration;
-    let result: EventIntakeResult;
-    try {
-      result = await this.#ingest(message);
-    } catch (error) {
-      if (current()) this.#recordRejection(null);
-      throw error;
-    }
-    if (!current()) return;
-
-    if (result.status === "accepted") {
-      this.#acceptedCount += 1;
-      this.#lastEventAt = this.#now().toISOString();
-    } else if (result.status === "duplicate") {
-      this.#duplicateCount += 1;
-    } else {
-      this.#recordRejection(result.referenceId);
-    }
+    const record = this.#intakeTracker.begin();
+    if (await this.#registrations.findActiveByKind("twitch") === null) return;
+    // The gate refuses intake during maintenance before the notification reaches intake, so a refusal is not an intake outcome.
+    await this.#intake.run(async (intake) => {
+      let result: EventIntakeResult;
+      try {
+        result = await ingestTwitchEventSubNotification(intake, message);
+      } catch (error) {
+        record({ status: "rejected", referenceId: null });
+        throw error;
+      }
+      if (record(result) && result.status === "accepted") this.#lastEventAt = this.#now().toISOString();
+    });
   }
 
   getWarnings(): EventSourceWarnings {
-    return {
-      rejectedEventCount: this.#rejectedCount,
-      lastRejectedAt: this.#lastRejection?.at ?? null,
-      lastRejectionReferenceId: this.#lastRejection?.referenceId ?? null,
-      missingEventTypes: []
-    };
-  }
-
-  #recordRejection(referenceId: string | null): void {
-    this.#rejectedCount += 1;
-    this.#lastRejection = { at: this.#now().toISOString(), referenceId };
-  }
-
-  #resetIntake(): void {
-    this.#acceptedCount = 0;
-    this.#duplicateCount = 0;
-    this.#rejectedCount = 0;
-    this.#lastRejection = null;
-    this.#connectionGeneration += 1;
+    return this.#intakeTracker.warnings();
   }
 
   async reportAuthorizationFailure(): Promise<TwitchEventSourceStatus> {
@@ -264,31 +244,33 @@ export class TwitchEventSource implements EventSource {
       connectedAt: connectionStatus.connectedAt,
       lastMessageAt: connectionStatus.lastMessageAt,
       subscriptionTypes: connectionStatus.subscriptionTypes,
-      acceptedCount: this.#acceptedCount,
-      duplicateCount: this.#duplicateCount,
-      rejectedCount: this.#rejectedCount,
+      ...this.#intakeTracker.counts(),
       lastEventAt: this.#lastEventAt,
       lastErrorAt: this.#runtimeError?.occurredAt ?? connectionStatus.lastErrorAt ?? null,
       message: this.#runtimeError?.message ?? connectionStatus.message ?? null,
-      referenceId: this.#runtimeError?.referenceId ?? connectionStatus.referenceId ?? null
+      referenceId: this.#runtimeError?.referenceId ?? connectionStatus.referenceId ?? null,
+      ...(this.#runtimeError?.reason === undefined ? {} : { reason: this.#runtimeError.reason })
     };
   }
 
-  async #recordRuntimeError(message: string, exception?: unknown): Promise<void> {
+  async #recordRuntimeError(message: string, exception?: unknown, reason?: EventSourceStatusReason): Promise<void> {
     const referenceId = this.#generateReferenceId();
     this.#runtimeError = {
       message,
       occurredAt: this.#now().toISOString(),
-      referenceId
+      referenceId,
+      ...(reason === undefined ? {} : { reason })
     };
     try {
       await this.#onDiagnostic({ message, referenceId, ...(exception === undefined ? {} : { exception }) });
     }
     // error-provenance: allow expected -- failure is intentionally converted to the bounded fallback at this boundary
     catch {
+      // The reason belongs to the original message, which this replaces.
       this.#runtimeError = {
-        ...this.#runtimeError,
-        message: "Twitch EventSub diagnostics logging failed"
+        message: "Twitch EventSub diagnostics logging failed",
+        occurredAt: this.#runtimeError.occurredAt,
+        referenceId
       };
     }
   }

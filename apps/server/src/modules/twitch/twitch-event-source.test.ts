@@ -1,6 +1,7 @@
 import { InMemorySecretStore } from "@stream-jams/test-support";
 import { describe, expect, it } from "vitest";
 import type { EventIntakeResult } from "../events/event-intake-service.js";
+import type { EventSourceIntake } from "../events/event-source.js";
 import type { TwitchAccount, TwitchAccountRepository } from "./twitch-account-repository.js";
 import { createTwitchTokenSecretRef } from "./twitch-oauth-service.js";
 import type { TwitchEventSubConnectionInput, TwitchEventSubStatus } from "./twitch-eventsub-client.js";
@@ -10,6 +11,8 @@ import { describeEventSourceContract } from "../events/event-source.contract.js"
 
 describeEventSourceContract("Twitch EventSub", async () => {
   let active = false;
+  let account = connectedAccount;
+  let hold = Promise.resolve();
   const secretStore = new InMemorySecretStore();
   await secretStore.setSecret(createTwitchTokenSecretRef("141981764", "access_token"), "access-token-1");
   const eventSubClient = new RecordingEventSubClient();
@@ -20,15 +23,33 @@ describeEventSourceContract("Twitch EventSub", async () => {
   };
   const source = new TwitchEventSource({
     registrations: { findActiveByKind: async (kind) => (active && kind === "twitch" ? twitchRegistrationRecord : null) },
-    accountRepository: new InMemoryTwitchAccountRepository(connectedAccount),
+    accountRepository: { findConnectedAccount: async () => account },
     clientId: "client-id",
     eventSubClient,
-    ingest: unusedIngest,
+    intake: intakeFrom(async () => {
+      await hold;
+      return rejected;
+    }),
     secretStore,
     async validateConnectedAccount() {}
   });
-  return { source, setActive: (next) => { active = next; } };
-});
+  return {
+    source,
+    setActive: (next) => { active = next; },
+    startRejectedEvent() {
+      let release = () => {};
+      hold = new Promise((resolve) => { release = resolve; });
+      const delivery = source.handleNotification({});
+      return async () => {
+        release();
+        await delivery;
+      };
+    },
+    requireAuthorizationUpdate() {
+      account = { ...connectedAccount, scopes: ["bits:read"] };
+    }
+  };
+}, { authorizationUpdate: true });
 
 describe("TwitchEventSource", () => {
   it("connects the stored broadcaster with the access token and reports connection plus its own intake counts", async () => {
@@ -51,7 +72,7 @@ describe("TwitchEventSource", () => {
       accountRepository: repository,
       clientId: "client-id",
       eventSubClient,
-      ingest: scriptedIngest([accepted, accepted, duplicate, accepted]),
+      intake: intakeFrom(scriptedIngest([accepted, accepted, duplicate, accepted])),
       secretStore,
       async validateConnectedAccount() {
         validationCount += 1;
@@ -99,7 +120,7 @@ describe("TwitchEventSource", () => {
       accountRepository: new InMemoryTwitchAccountRepository(connectedAccount),
       clientId: "client-id",
       eventSubClient,
-      ingest: unusedIngest,
+      intake: intakeFrom(unusedIngest),
       generateReferenceId: () => "ref-twitch-auth",
       onDiagnostic(entry) {
         diagnostics.push(entry);
@@ -135,7 +156,7 @@ describe("TwitchEventSource", () => {
       accountRepository: new InMemoryTwitchAccountRepository({ ...connectedAccount, scopes: ["bits:read"] }),
       clientId: "client-id",
       eventSubClient,
-      ingest: unusedIngest,
+      intake: intakeFrom(unusedIngest),
       generateReferenceId: () => "ref-twitch-scopes",
       onDiagnostic(entry) {
         diagnostics.push(entry);
@@ -163,7 +184,7 @@ describe("TwitchEventSource", () => {
       accountRepository: new InMemoryTwitchAccountRepository(null),
       clientId: "client-id",
       eventSubClient,
-      ingest: unusedIngest,
+      intake: intakeFrom(unusedIngest),
       generateReferenceId: () => "ref-missing-account",
       onDiagnostic(entry) {
         diagnostics.push(entry);
@@ -190,7 +211,7 @@ describe("TwitchEventSource", () => {
       accountRepository: new InMemoryTwitchAccountRepository(connectedAccount),
       clientId: "client-id",
       eventSubClient: new RecordingEventSubClient(connectedClientStatus),
-      ingest: scriptedIngest([rejected, duplicate, accepted]),
+      intake: intakeFrom(scriptedIngest([rejected, duplicate, accepted])),
       now: () => new Date("2026-05-31T13:00:00.000Z"),
       secretStore: new InMemorySecretStore()
     });
@@ -222,7 +243,7 @@ describe("TwitchEventSource", () => {
       accountRepository: new InMemoryTwitchAccountRepository(connectedAccount),
       clientId: "client-id",
       eventSubClient: new RecordingEventSubClient(connectedClientStatus),
-      ingest: scriptedIngest([rejected, rejected]),
+      intake: intakeFrom(scriptedIngest([rejected, rejected])),
       secretStore
     });
 
@@ -246,9 +267,9 @@ describe("TwitchEventSource", () => {
       accountRepository: new InMemoryTwitchAccountRepository(connectedAccount),
       clientId: "client-id",
       eventSubClient: new RecordingEventSubClient(connectedClientStatus),
-      ingest: () => new Promise((resolve) => {
+      intake: intakeFrom(() => new Promise((resolve) => {
         finishIntake = resolve;
-      }),
+      })),
       secretStore
     });
 
@@ -268,7 +289,7 @@ describe("TwitchEventSource", () => {
       accountRepository: new InMemoryTwitchAccountRepository(connectedAccount),
       clientId: "client-id",
       eventSubClient,
-      ingest: scriptedIngest([rejected]),
+      intake: intakeFrom(scriptedIngest([rejected])),
       secretStore: new InMemorySecretStore()
     });
     await service.handleNotification({});
@@ -287,7 +308,7 @@ describe("TwitchEventSource", () => {
       accountRepository: new InMemoryTwitchAccountRepository(null),
       clientId: "client-id",
       eventSubClient: new RecordingEventSubClient(),
-      ingest: scriptedIngest([rejected]),
+      intake: intakeFrom(scriptedIngest([rejected])),
       secretStore: new InMemorySecretStore()
     });
 
@@ -309,9 +330,9 @@ describe("TwitchEventSource", () => {
       accountRepository: new InMemoryTwitchAccountRepository(connectedAccount),
       clientId: "client-id",
       eventSubClient: new RecordingEventSubClient(connectedClientStatus),
-      ingest: async () => {
+      intake: intakeFrom(async () => {
         throw new Error("diagnostic log unavailable");
-      },
+      }),
       secretStore: new InMemorySecretStore()
     });
 
@@ -332,7 +353,7 @@ describe("TwitchEventSource", () => {
       accountRepository: new InMemoryTwitchAccountRepository(connectedAccount),
       clientId: "client-id",
       eventSubClient,
-      ingest: unusedIngest,
+      intake: intakeFrom(unusedIngest),
       secretStore,
       async validateConnectedAccount() {}
     });
@@ -354,7 +375,7 @@ describe("TwitchEventSource", () => {
       accountRepository: new InMemoryTwitchAccountRepository(connectedAccount),
       clientId: "client-id",
       eventSubClient,
-      ingest: unusedIngest,
+      intake: intakeFrom(unusedIngest),
       generateReferenceId: () => "ref-twitch-runtime-1",
       onDiagnostic(entry) {
         diagnostics.push(entry);
@@ -472,6 +493,15 @@ function scriptedIngest(results: readonly EventIntakeResult[]): () => Promise<Ev
     if (result === undefined) throw new Error("No scripted intake result is left");
     return result;
   };
+}
+
+/**
+ * Intake that answers every call with `ingest`. These tests deliver `{}`, which fails normalization, so the source
+ * reaches intake through `reject`.
+ */
+function intakeFrom(ingest: () => Promise<EventIntakeResult>): EventSourceIntake {
+  const answer = ingest as never;
+  return { run: (work) => work({ ingestNormalizedEvent: answer, ingestEffectTriggers: answer, reject: answer }) };
 }
 
 async function unusedIngest(): Promise<EventIntakeResult> {
