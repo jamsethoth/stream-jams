@@ -67,7 +67,8 @@ test("@hardware hidden muted streaming survives slow preparation, recipient fail
     const imported = await uploadMediaFixture({ ownedBase: base, headers, bytes, name: "recovery.webm", mimeType: "video/webm", fixture: "neutral-with-audio.webm" });
     expect(imported.ok).toBe(true);
     const asset = await imported.json() as { id: string };
-    const rule = (await api<{ id: string; eventType: string }[]>("/alerts/rules")).find(candidate => candidate.eventType === "follow")!;
+    const [starter] = await api<{ id: string }[]>("/management/alert-sets");
+    const rule = (await api<{ inventory: { id: string; eventType: string; kind: string }[] }>(`/management/alert-sets/${starter!.id}`)).inventory.find(candidate => candidate.eventType === "follow" && candidate.kind === "default")!;
     const document = await api<AlertEditorDocument>(`/management/alerts/${rule.id}/editor`);
     async function queue(durationMs = 1000, routeIds = routes.map(route => route.id)) {
       const draft = { ...document, durationMode: "custom", durationMs, outputs: { browserSource: false, deviceRouteIds: routeIds }, layers: [{ id: "recovery-video", type: "video", name: "Silent recovery", assetId: asset.id, visible: true, order: 0, playEmbeddedAudio: true, audioVolume: 0, animation: { mode: "preset", entrance: "fade", exit: "fade", durationMs: 100, delayMs: 0, easing: "ease-out" } }] };

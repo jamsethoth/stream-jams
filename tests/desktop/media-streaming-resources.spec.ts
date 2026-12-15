@@ -87,7 +87,8 @@ test("@hardware Forge streaming uses bounded reference IPC across 1/25/100 MiB r
     const route = await api<{ id: string }>("/audio/routes", "POST", { name: "Muted streaming resource regression", deviceId: devices.devices[0]!.deviceId });
     const player = await windowByUrl(desktop, "stream-jams-audio://player/");
     player.on("response", response => { if (response.url().includes("/media/private_")) ranges.push({ status: response.status(), contentRange: response.headers()["content-range"] ?? null }); });
-    const rule = (await api<{ id: string; eventType: string }[]>("/alerts/rules")).find(rule => rule.eventType === "follow");
+    const [starter] = await api<{ id: string }[]>("/management/alert-sets");
+    const rule = (await api<{ inventory: { id: string; eventType: string; kind: string }[] }>(`/management/alert-sets/${starter!.id}`)).inventory.find(candidate => candidate.eventType === "follow" && candidate.kind === "default");
     expect(rule).toBeDefined();
     const editor = await api<Record<string, unknown> & { samplePayloads: { payload: unknown }[] }>(`/management/alerts/${rule!.id}/editor`);
     const fixture = await readFile(resolve("tests/fixtures/media/neutral-with-audio.mp4"));

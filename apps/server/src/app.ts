@@ -8,7 +8,6 @@ import { AudioOutputError } from "./modules/audio/audio-output-error.js";
 import { registerAudioOutputRoutes, type AudioOutputRouteDependencies } from "./http/routes/audio-outputs.js";
 import { registerSurfaceSettingsRoutes, type SurfaceSettingsRouteDependencies } from "./http/routes/overlay-surfaces.js";
 import { registerAlertRoutes, type AlertRuleRouteDependencies } from "./http/routes/alerts.js";
-import { registerAlertCollectionRoutes, type AlertCollectionRouteDependencies } from "./http/routes/collections.js";
 import { registerAssetRoutes, type AssetRouteDependencies } from "./http/routes/assets.js";
 import { registerAssetPreviewRoutes, type AssetPreviewRouteDependencies } from "./http/routes/assets-preview.js";
 import { registerConfigRoutes, type ServerConfigRouteDependencies } from "./http/routes/config.js";
@@ -91,7 +90,6 @@ export type ProductionServerAppDependencies = BaseServerAppOptions
   & AssetRouteDependencies
   & Partial<AssetPreviewRouteDependencies>
   & AlertRuleRouteDependencies
-  & AlertCollectionRouteDependencies
   & PlaybackRouteDependencies
   & PlaybackOperationsRouteDependencies
   & TtsRouteDependencies
@@ -130,7 +128,6 @@ export function createServerApp(dependencies: ProductionServerAppDependencies): 
   registerConfigurationBackupRoutes(app, dependencies);
   registerModerationRoutes(app, dependencies);
   registerDiagnosticsRoutes(app, dependencies);
-  registerAlertCollectionRoutes(app, dependencies);
   registerAlertRoutes(app, dependencies);
   registerAssetRoutes(app, dependencies);
   if (dependencies.musicArtworkService !== undefined && dependencies.musicRuntimeCoordinator !== undefined) {

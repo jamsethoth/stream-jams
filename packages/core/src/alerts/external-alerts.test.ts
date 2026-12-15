@@ -3,11 +3,9 @@ import type { ExternalAlertEvent, FollowEvent } from "../events/types.js";
 import { DefaultModerationService } from "../moderation/moderation-service.js";
 import { DefaultAlertMatcher } from "./alert-matcher.js";
 import { DefaultAlertResolver, createAlertTemplateContext } from "./alert-resolver.js";
-import { DefaultAlertService } from "./alert-service.js";
 import { DefaultAlertConditionEvaluator } from "./condition-evaluator.js";
-import type { AlertRepository } from "./repository.js";
 import { alertRuleExternalIdentityIssue, externalAlertEventSchema } from "./schemas.js";
-import type { AlertCollection, AlertRule } from "./types.js";
+import type { AlertRule } from "./types.js";
 import { createNormalizedAlertSampleEvent } from "./variation-authoring.js";
 
 const identity = { providerKind: "streamerbot", sourceKey: "General", eventType: "Custom" } as const;
@@ -99,15 +97,6 @@ describe("external event alerts", () => {
       variants: [{ ...variantConditions.variants[0]!, conditions: [{ field: "amount", operator: "min", value: 1 }] }]
     })).toMatch(/cannot have conditions/u);
   });
-
-  it("reject invalid external rules in the alert service", async () => {
-    const service = new DefaultAlertService({ repository: new MemoryRepository(), generateId: (kind) => `${kind}-${Math.random()}` });
-    const input = { ...externalRule("input"), collectionIds: ["set"], variants: externalRule("input").variants.map((variant) => { const input: { -readonly [K in keyof typeof variant]?: (typeof variant)[K] } = { ...variant }; delete input.id; return input as Omit<typeof variant, "id">; }) };
-
-    await expect(service.createRule({ ...input, externalIdentity: undefined })).rejects.toThrow(/must select an external identity/u);
-    await expect(service.createRule({ ...input, externalIdentity: { ...identity, eventType: "\u0085" } })).rejects.toThrow();
-    await expect(service.createRule(input)).resolves.toMatchObject({ eventType: "external_event", externalIdentity: identity });
-  });
 });
 
 function externalEvent(overrides: Partial<ExternalAlertEvent> = {}): ExternalAlertEvent {
@@ -152,18 +141,4 @@ function externalRule(id: string, externalIdentity: AlertRule["externalIdentity"
     cooldownSeconds: 0,
     priority: 0
   };
-}
-
-class MemoryRepository implements AlertRepository {
-  readonly #collections = new Map<string, AlertCollection>([["set", { id: "set", name: "Set", enabled: true }]]);
-  readonly #rules = new Map<string, AlertRule>();
-  async saveCollection(collection: AlertCollection) { this.#collections.set(collection.id, collection); return collection; }
-  async findCollectionById(collectionId: string) { return this.#collections.get(collectionId) ?? null; }
-  async listCollections() { return [...this.#collections.values()]; }
-  async deleteCollection(collectionId: string) { this.#collections.delete(collectionId); }
-  async saveRule(rule: AlertRule) { this.#rules.set(rule.id, rule); return rule; }
-  async findRuleById(ruleId: string) { return this.#rules.get(ruleId) ?? null; }
-  async listRules() { return [...this.#rules.values()]; }
-  async listActiveRules() { return [...this.#rules.values()]; }
-  async deleteRule(ruleId: string) { this.#rules.delete(ruleId); }
 }

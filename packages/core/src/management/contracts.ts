@@ -105,7 +105,7 @@ const providerSetupBaseSchema = z.object({
 
 const websocketProviderConfigurationSchema = localWebSocketConnectionSchema;
 
-const safeStreamerBotIdentitySchema = nonEmptyStringSchema.max(120).refine(
+export const safeStreamerBotIdentitySchema = nonEmptyStringSchema.max(120).refine(
   (value) => Array.from(value).every((character) => {
     const code = character.charCodeAt(0);
     return code >= 32 && !(code >= 127 && code <= 159);

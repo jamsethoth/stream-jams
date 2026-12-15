@@ -4,7 +4,8 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import { release } from "node:os";
 import { join, resolve } from "node:path";
-import { app, BrowserWindow, contentTracing, session } from "electron";
+import { app, BrowserWindow, contentTracing, dialog, session } from "electron";
+import { cameraCheckObsRefusal } from "@stream-jams/test-support/obs-instance-guard";
 import { z } from "zod";
 import {
   cameraListSchema, commandSchema, defaultPipelineSettings, gpuBlockReason, isCheckOrigin, openResultSchema, probeResultSchema, publisherEnvelopeSchema,
@@ -15,11 +16,11 @@ import { CheckInputError, pathAfterToken, readJsonBody, sendHtml, sendJson, stat
 import { sceneHeight, sceneWidth } from "./frame-layout.js";
 import { sampleGpu } from "./gpu-usage.js";
 import { barcodePage, blockedPage, controlPage, pipelinePage, receiverPage } from "./pages.js";
-import { SignalMailbox } from "../video-mirror-check/signal-mailbox.js";
+import { SignalMailbox } from "../shared/signal-mailbox.js";
 
 /*
- * Feasibility check for the camera effects module (BL-068). Started with
- * `--camera-effects-check`; it runs instead of the normal app, with GPU acceleration on and
+ * Feasibility check for the camera effects module (BL-068). Started by the diagnostic check
+ * entry (../check-entry.ts) with `--camera-effects-check`; it runs with GPU acceleration on and
  * its own temporary profile, changes no Stream Jams settings, and serves its pages on
  * 127.0.0.1 only, under a per-run token path.
  */
@@ -32,6 +33,14 @@ export async function runCameraEffectsCheck(): Promise<void> {
   app.setPath("userData", join(app.getPath("temp"), "stream-jams-camera-effects-check"));
   app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
   await app.whenReady();
+  // BL-103: refuse before any window or camera opens while production OBS runs.
+  const refusal = await cameraCheckObsRefusal();
+  if (refusal !== null) {
+    console.error(refusal);
+    dialog.showErrorBox("Camera effects check refused", refusal);
+    app.exit(1);
+    return;
+  }
 
   const token = randomBytes(24).toString("base64url");
   const info = await app.getGPUInfo("basic").catch((error: unknown) => ({ error: String(error) }));

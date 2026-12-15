@@ -1,4 +1,4 @@
-import { barcodeBits, barcodeCellPx, decodeDelayMs, encodeTimestampBits } from "./timestamp-barcode.js";
+import { barcodeBits, barcodeCellPx, decodeDelayMs, encodeTimestampBits } from "../shared/timestamp-barcode.js";
 
 /*
  * Pages for the Windows video mirror feasibility check (OpenSpec add-video-request-queue 1.2).

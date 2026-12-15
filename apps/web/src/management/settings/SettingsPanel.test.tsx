@@ -11,13 +11,16 @@ import type { AudioApi } from "../audio/audio-api.js";
 import type { ManagementApi } from "../management-api.js";
 import { ManagementHttpError } from "../management-http-client.js";
 import { DirtyNavigationProvider, useManagementNavigation } from "../navigation/dirty-navigation.js";
-import { SettingsPanel } from "./SettingsPanel.js";
+import { SettingsPanel as ProductionSettingsPanel, type SettingsPanelProps } from "./SettingsPanel.js";
 import type { SurfaceSettingsApi } from "./overlay-surfaces-api.js";
 
-vi.mock("./overlay-surfaces-api.js", () => ({ defaultSurfaceSettingsApi: {
-  load: async () => ({ surfaces: [], desktop: { available: false, displays: [], state: "unavailable", message: null } }),
+const emptySurfaceApi: SurfaceSettingsApi = {
+  load: async () => ({ surfaces: [], desktop: { available: false, displays: [], state: "unavailable", message: null }, desktopBindingState: "not-needed" }),
   save: vi.fn(), retry: vi.fn()
-} }));
+};
+function SettingsPanel(props: SettingsPanelProps) {
+  return <ProductionSettingsPanel {...props} surfaceApi={props.surfaceApi ?? emptySurfaceApi} />;
+}
 
 describe("SettingsPanel", () => {
   afterEach(() => { cleanup(); window.history.replaceState(null, "", "/manage/settings"); });
@@ -272,7 +275,7 @@ describe("SettingsPanel", () => {
     const user = userEvent.setup();
     const managementApi = createManagementApi({
       openDataFolder: vi.fn(async () => {
-        throw new Error("A server error occurred. Use the error ID to find details in backend logs. (INTERNAL_SERVER_ERROR, err_open_folder)");
+        throw new ManagementHttpError("A server error occurred. Use the error ID to find details in backend logs. (INTERNAL_SERVER_ERROR, err_open_folder)", "INTERNAL_SERVER_ERROR", "err_open_folder");
       })
     });
 

@@ -5,7 +5,8 @@ import {
   compatibilityAlertTextBoxStyle,
   compatibilityAlertTextStyle,
   type AlertEditorDocument,
-  type AlertRule,
+  type AlertSetDetail,
+  type AlertSetOverview,
   type AppConfig,
   type DesktopOverlayTransport,
   type SurfaceSettingsView
@@ -65,8 +66,9 @@ async function setup(withMedia = false) {
   const headers = { authorization: `Bearer ${session.id}`, "x-stream-jams-csrf": session.csrfToken };
   const home = await runtime.app.inject({ method: "GET", url: "/management/home", headers });
   expect(home.json()).toMatchObject({ activeAlertSet: { active: true } });
-  const rules = (await runtime.app.inject({ method: "GET", url: "/alerts/rules", headers })).json() as AlertRule[];
-  const rule = rules.find(candidate => candidate.eventType === "follow")!;
+  const [starter] = (await runtime.app.inject({ method: "GET", url: "/management/alert-sets", headers })).json() as AlertSetOverview[];
+  const set = (await runtime.app.inject({ method: "GET", url: `/management/alert-sets/${starter!.id}`, headers })).json() as AlertSetDetail;
+  const rule = set.inventory.find(candidate => candidate.eventType === "follow" && candidate.kind === "default")!;
   const document = (await runtime.app.inject({ method: "GET", url: `/management/alerts/${rule.id}/editor`, headers })).json() as AlertEditorDocument;
   const layer = {
     id: `${rule.id}-text`,

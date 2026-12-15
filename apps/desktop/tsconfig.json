@@ -12,5 +12,6 @@
     "tsBuildInfoFile": "dist/tsconfig.tsbuildinfo"
   },
   "include": ["src"],
+  "exclude": ["src/diagnostic-checks"],
   "references": [{ "path": "../../packages/core" }, { "path": "../server" }]
 }

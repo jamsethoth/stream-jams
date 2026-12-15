@@ -1,6 +1,7 @@
 node_modules/
 dist/
 dist-desktop-overlay/
+apps/desktop/dist-checks/
 coverage/
 .vite/
 .turbo/

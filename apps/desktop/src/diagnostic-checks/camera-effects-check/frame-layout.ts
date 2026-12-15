@@ -19,7 +19,7 @@ export interface FrameLayout {
 /** The scene every receiver composes on, whatever the camera format. */
 export const sceneWidth = 1920;
 export const sceneHeight = 1080;
-/** Matches the strip length in ../video-mirror-check/timestamp-barcode.ts. */
+/** Matches the strip length in ../shared/timestamp-barcode.ts. */
 const stampCells = 24;
 
 /** Camera dimensions are even in every format we offer; odd ones round the matte up so it never clips. */

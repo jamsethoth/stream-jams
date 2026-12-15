@@ -1,3 +1,4 @@
+import { actionableError } from "../foundation/actionable-error.js";
 import { Button, Checkbox, Group, NativeSelect, TextInput } from "@mantine/core";
 import type {
   ActionableManagementError,
@@ -65,6 +66,14 @@ export const AudioOutputsPanel = forwardRef<AudioOutputsPanelHandle, AudioOutput
   ref
 ) {
   const { status, loading, error: refreshError, refresh } = useAudioStatus(audioApi);
+  const statusLoaded = status !== null;
+  const [statusError, setStatusError] = useState<ActionableManagementError | null>(null);
+  // One reference and one log line per status failure, not per render; the hook reports the failure as a message.
+  useEffect(() => {
+    setStatusError(refreshError === null ? null : statusLoaded
+      ? actionableError(new Error(refreshError), "Audio output status is stale", "The last known routes are retained. Check the device connection, then retry status refresh.")
+      : actionableError(new Error(refreshError), "Audio outputs could not be loaded", "Check the local service, then retry."));
+  }, [refreshError, statusLoaded]);
   const [drafts, setDrafts] = useState<readonly RouteDraft[]>([]);
   const [newName, setNewName] = useState("");
   const [newDeviceId, setNewDeviceId] = useState<string | null>(null);
@@ -129,7 +138,7 @@ export const AudioOutputsPanel = forwardRef<AudioOutputsPanelHandle, AudioOutput
       await refresh();
       return true;
     } catch (cause) {
-      const failure = actionable("Audio output was not saved", cause, "Review the output name and device, then retry.");
+      const failure = actionableError(cause, "Audio output was not saved", "Review the output name and device, then retry.");
       if (cause instanceof ManagementHttpError && cause.code === "AUDIO_ROUTE_CONFIRMATION_REQUIRED") navigationErrorRef.current = failure;
       else recordSaveError(failure);
       if (cause instanceof ManagementHttpError && cause.code === "AUDIO_ROUTE_CONFIRMATION_REQUIRED") {
@@ -155,7 +164,7 @@ export const AudioOutputsPanel = forwardRef<AudioOutputsPanelHandle, AudioOutput
     if (!newOutputDirty) return true;
     const name = newName.trim();
     if (name === "") {
-      recordSaveError(actionable("Audio output needs a name", "The name is empty.", "Enter a unique name, then create the output."));
+      recordSaveError(actionableError(new Error("The name is empty."), "Audio output needs a name", "Enter a unique name, then create the output."));
       return false;
     }
     mutationInProgressRef.current = true;
@@ -176,7 +185,7 @@ export const AudioOutputsPanel = forwardRef<AudioOutputsPanelHandle, AudioOutput
       await refresh();
       return true;
     } catch (cause) {
-      recordSaveError(actionable("Audio output was not created", cause, "Use a unique name and an available explicit output device, then retry."));
+      recordSaveError(actionableError(cause, "Audio output was not created", "Use a unique name and an available explicit output device, then retry."));
       return false;
     } finally {
       mutationInProgressRef.current = false;
@@ -187,11 +196,11 @@ export const AudioOutputsPanel = forwardRef<AudioOutputsPanelHandle, AudioOutput
   const saveAll = useCallback(async (): Promise<boolean> => {
     if (mutationInProgressRef.current) return false;
     if (newOutputDirty && newName.trim() === "") {
-      recordSaveError(actionable("Audio output needs a name", "The name is empty.", "Enter a unique name, then create the output."));
+      recordSaveError(actionableError(new Error("The name is empty."), "Audio output needs a name", "Enter a unique name, then create the output."));
       return false;
     }
     if (drafts.some((draft) => isDirty(draft) && draft.name.trim() === "")) {
-      recordSaveError(actionable("Audio output needs a name", "A saved route name is empty.", "Enter a unique name, then save the output."));
+      recordSaveError(actionableError(new Error("A saved route name is empty."), "Audio output needs a name", "Enter a unique name, then save the output."));
       return false;
     }
     for (const draft of drafts) {
@@ -204,7 +213,7 @@ export const AudioOutputsPanel = forwardRef<AudioOutputsPanelHandle, AudioOutput
     navigationSavingRef.current = true; navigationErrorRef.current = null; setActionError(null);
     try {
       if (await saveAll()) return true;
-      return { saved: false as const, error: { ...(navigationErrorRef.current ?? actionable("Audio changes were not saved", null, "Finish the current audio action, then try again.")), correction: { label: "Review audio outputs", route: "/manage/settings#audio-outputs" } } };
+      return { saved: false as const, error: { ...(navigationErrorRef.current ?? actionableError(null, "Audio changes were not saved", "Finish the current audio action, then try again.")), correction: { label: "Review audio outputs", route: "/manage/settings#audio-outputs" } } };
     } finally { navigationSavingRef.current = false; }
   }, [saveAll]);
 
@@ -240,7 +249,7 @@ export const AudioOutputsPanel = forwardRef<AudioOutputsPanelHandle, AudioOutput
       setNotice({ tone: "success", message: `${route.name} deleted.` });
     } catch (cause) {
       if (cause instanceof ManagementHttpError && cause.code === "AUDIO_ROUTE_REFERENCED") {
-        setDeleteError(actionable("Audio output was not deleted", cause, "Remove this route from the listed Alerts and Screen Effects before deleting it."));
+        setDeleteError(actionableError(cause, "Audio output was not deleted", "Remove this route from the listed Alerts and Screen Effects before deleting it."));
         setConflict({
           kind: "delete",
           announceFailure: true,
@@ -251,7 +260,7 @@ export const AudioOutputsPanel = forwardRef<AudioOutputsPanelHandle, AudioOutput
           references: cause.references
         });
       } else {
-        setDeleteError(actionable("Audio output was not deleted", cause, "Resolve the reported problem and retry."));
+        setDeleteError(actionableError(cause, "Audio output was not deleted", "Resolve the reported problem and retry."));
       }
     } finally {
       mutationInProgressRef.current = false;
@@ -270,7 +279,7 @@ export const AudioOutputsPanel = forwardRef<AudioOutputsPanelHandle, AudioOutput
         ? { tone: "warning", message: `${route.name} test completed while Alerts audio was muted.`, detail: "Unmute alert audio before testing again if you need to hear the tone." }
         : { tone: "success", message: `${route.name} played a one-second test tone.` });
     } catch (cause) {
-      setActionError(actionable("Audio test did not complete", cause, "Check the selected device and Alerts mute, then retry."));
+      setActionError(actionableError(cause, "Audio test did not complete", "Check the selected device and Alerts mute, then retry."));
     } finally {
       mutationInProgressRef.current = false;
       setBusyId(null);
@@ -286,7 +295,7 @@ export const AudioOutputsPanel = forwardRef<AudioOutputsPanelHandle, AudioOutput
       setNotice({ tone: "success", message: "Audio player retry requested." });
       await refresh();
     } catch (cause) {
-      setActionError(actionable("Audio player could not be retried", cause, "Restart the desktop app if retry continues to fail."));
+      setActionError(actionableError(cause, "Audio player could not be retried", "Restart the desktop app if retry continues to fail."));
     } finally {
       mutationInProgressRef.current = false;
       setBusyId(null);
@@ -301,7 +310,7 @@ export const AudioOutputsPanel = forwardRef<AudioOutputsPanelHandle, AudioOutput
     return (
       <section {...sectionLabel} className="audio-outputs" id="audio-outputs">
         {heading}
-        <ManagementErrorBanner error={actionable("Audio outputs could not be loaded", refreshError, "Check the local service, then retry." )} />
+        {statusError === null ? null : <ManagementErrorBanner error={statusError} />}
         <Button onClick={() => void refresh()} type="button">Retry loading audio outputs</Button>
       </section>
     );
@@ -325,9 +334,7 @@ export const AudioOutputsPanel = forwardRef<AudioOutputsPanelHandle, AudioOutput
         <p>Browser Source and local-device paths may have different latency. These controls do not change TTS routing.</p>
       </div>
 
-      {refreshError === null ? null : (
-        <ManagementErrorBanner error={actionable("Audio output status is stale", refreshError, "The last known routes are retained. Check the device connection, then retry status refresh.")} role="status" />
-      )}
+      {statusError === null ? null : <ManagementErrorBanner error={statusError} role="status" />}
       {actionError === null ? null : <ManagementErrorToast error={actionError} onDismiss={() => setActionError(null)} />}
       {notice === null ? null : <ManagementToast notice={notice} onDismiss={() => setNotice(null)} />}
 
@@ -485,17 +492,4 @@ function stateDescription(status: AudioRouteStatus): string {
   if (status.state === "unbound") return "Choose an explicit output device and save before testing or assigning this route.";
   if (status.state === "missing-device") return `${status.route.deviceLabel ?? "The saved device"} is not currently available. Reconnect it or choose and save a replacement; audio will not fall back.`;
   return "The saved binding is preserved, but local device playback is unavailable in this runtime.";
-}
-
-function actionable(summary: string, cause: unknown, nextStep: string): ActionableManagementError {
-  const httpError = cause instanceof ManagementHttpError ? cause : null;
-  return {
-    summary,
-    cause: cause instanceof Error ? cause.message : typeof cause === "string" ? cause : "The operation did not complete.",
-    nextStep: httpError?.nextStep ?? nextStep,
-    severity: "error",
-    occurredAt: new Date().toISOString(),
-    referenceId: httpError?.referenceId ?? null,
-    correction: null
-  };
 }

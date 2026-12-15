@@ -736,34 +736,14 @@ const screenEffectBackupTables = [
   "module_playback_settings"
 ] as const;
 
+const oldestRestorableSchemaVersion = 19;
+
+/**
+ * Archives from schema 19 up to the previous schema restore through `upgradeLegacyConfiguration`; a migration never edits
+ * this rule. A migration that changes a backed-up table adds its upgrade there, and typed preflight blocks rows it cannot read.
+ */
 function isSupportedLegacySchema(currentSchemaVersion: number, archiveSchemaVersion: number): boolean {
-  if (currentSchemaVersion === 20) return archiveSchemaVersion === 19;
-  if (currentSchemaVersion === 21) return archiveSchemaVersion === 19 || archiveSchemaVersion === 20;
-  if (currentSchemaVersion === 22) return [19, 20, 21].includes(archiveSchemaVersion);
-  if (currentSchemaVersion === 23) return [19, 20, 21, 22].includes(archiveSchemaVersion);
-  if (currentSchemaVersion === 24) return [19, 20, 21, 22, 23].includes(archiveSchemaVersion);
-  if (currentSchemaVersion === 25) return [19, 20, 21, 22, 23, 24].includes(archiveSchemaVersion);
-  if (currentSchemaVersion === 26) return [19, 20, 21, 22, 23, 24, 25].includes(archiveSchemaVersion);
-  if (currentSchemaVersion === 27) return [19, 20, 21, 22, 23, 24, 25, 26].includes(archiveSchemaVersion);
-  if (currentSchemaVersion === 29) return [19, 20, 21, 22, 23, 24, 25, 26, 27, 28].includes(archiveSchemaVersion);
-  if (currentSchemaVersion === 31) return [19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30].includes(archiveSchemaVersion);
-  if (currentSchemaVersion === 30) return [19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29].includes(archiveSchemaVersion);
-  if (currentSchemaVersion === 32) return Number.isInteger(archiveSchemaVersion) && archiveSchemaVersion >= 19 && archiveSchemaVersion <= 31;
-  // Schemas 33 and 34 add only runtime event bus tables, which backups never contain. Schema 35 only
-  // relaxes the active event-source index, which every older archive already satisfies.
-  // Schema 36 converts Screen Effect bindings and timer rules to trigger selectors; older rows are upgraded.
-  // Schema 37 adds the external alert identity column; older alert rules are all canonical.
-  // Schema 38 adds event bus outcomes (runtime only) and the replay age setting, which restores its default when absent.
-  // Schema 39 adds the runtime Videos queue and retires Video shoutout settings and outputs, which older rows drop.
-  // A schema-33 archive from a Videos build made before the event bus merge differs from main's schema 33 only by its
-  // Videos settings row, which restores as is.
-  if (currentSchemaVersion === 39) return Number.isInteger(archiveSchemaVersion) && archiveSchemaVersion >= 19 && archiveSchemaVersion <= 38;
-  // Schema 40 adds provider details to the runtime Videos queue, which backups never contain.
-  if (currentSchemaVersion === 40) return Number.isInteger(archiveSchemaVersion) && archiveSchemaVersion >= 19 && archiveSchemaVersion <= 39;
-  // Manual bus/admission are runtime-only; counts 43/44 add typed Timer/Video upgrades (IDs 044/045).
-  if (currentSchemaVersion >= 41 && currentSchemaVersion <= 48) return Number.isInteger(archiveSchemaVersion) && archiveSchemaVersion >= 19 && archiveSchemaVersion < currentSchemaVersion;
-  if (currentSchemaVersion === 28) return [19, 20, 21, 22, 23, 24, 25, 26, 27].includes(archiveSchemaVersion);
-  return false;
+  return Number.isInteger(archiveSchemaVersion) && archiveSchemaVersion >= oldestRestorableSchemaVersion && archiveSchemaVersion < currentSchemaVersion;
 }
 
 function upgradeLegacyConfiguration(

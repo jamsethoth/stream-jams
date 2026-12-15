@@ -14,7 +14,7 @@ import { advertisedPresets, exactConstraints, formatPresets } from "./formats.js
 import { AnchorSmoother, bigEyesVertex, eyeRadius, faceAnchors, type FaceAnchors } from "./face-anchors.js";
 import { frameLayout, type FrameLayout } from "./frame-layout.js";
 import { base, listen, pairSummary, pickCounters, pushBounded, report, reportError, signal, timing } from "./page-api.js";
-import { encodeTimestampBits } from "../video-mirror-check/timestamp-barcode.js";
+import { encodeTimestampBits } from "../shared/timestamp-barcode.js";
 
 /*
  * The camera effects check pipeline (BL-068 feasibility gate): camera -> matte (key colour

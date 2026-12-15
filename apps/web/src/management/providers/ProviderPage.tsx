@@ -1,3 +1,4 @@
+import { actionableError } from "../foundation/actionable-error.js";
 import { Button, Checkbox, Fieldset, Group, Table, NativeSelect, TextInput } from "@mantine/core";
 import { SectionHeading } from "../foundation/ModulePageLayout.js";
 import type {
@@ -1589,25 +1590,6 @@ function formatState(value: string): string {
     .split("-")
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
     .join(" ");
-}
-
-function actionableError(error: unknown, summary: string, nextStep: string): ActionableManagementError {
-  return {
-    summary,
-    cause: error instanceof Error ? error.message : error === null ? null : "The request failed for an unknown reason.",
-    nextStep: typeof error === "object" && error !== null && "nextStep" in error && typeof error.nextStep === "string" && error.nextStep.trim() !== "" ? error.nextStep : nextStep,
-    severity: "error",
-    occurredAt: new Date().toISOString(),
-    referenceId: readReferenceId(error),
-    correction: null
-  };
-}
-
-function readReferenceId(error: unknown): string | null {
-  if (typeof error !== "object" || error === null || !("referenceId" in error)) {
-    return null;
-  }
-  return typeof error.referenceId === "string" && error.referenceId.length > 0 ? error.referenceId : null;
 }
 
 // channel:read:goals is optional, so a token without it still reports "ready" and needs its own reconnect path.

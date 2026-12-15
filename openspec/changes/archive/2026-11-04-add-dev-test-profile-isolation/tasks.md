@@ -13,7 +13,7 @@
 - [x] 2.2 Service worker home: no change needed. The utility process inherits the profile environment and the composition resolves the same profile from it
 - [x] 2.3 Tray label "Stream Jams (Dev)" and an orange-badged dev tray icon
 - [x] 2.4 `dev` and `test` defaults: playback muted; the desktop overlay is already disabled in a new database, and the desktop host offers only the configured dev display (Parsec by default)
-- [ ] 2.5 Camera check refusal while production OBS is running, with the explicit override (deferred to BL-103: `--camera-effects-check` exists only on PR #200)
+- [x] 2.5 Camera check refusal while production OBS is running, with the explicit override (BL-103, done 2026-12-14 in the diagnostic check entry: `cameraCheckObsRefusal` in `packages/test-support/src/obs-instance-guard.ts`)
 
 ## 3. Accounts and devices
 

@@ -23,6 +23,7 @@ import {
   type AlertInventoryRow,
   type AlertRule,
   type AlertService,
+  type CreateAlertRuleInput,
   type AlertSetActivationImpact,
   type AlertSetActivationResult,
   type AlertSetDetail,
@@ -66,21 +67,7 @@ export interface AlertSetMetadataRepository {
   activateSet(setId: string): Promise<string | null>;
 }
 
-type ManagedAlertService = Pick<
-  AlertService,
-  | "listCollections"
-  | "createCollection"
-  | "updateCollection"
-  | "deleteCollection"
-  | "listRules"
-  | "createRule"
-  | "updateRule"
-  | "setRuleEnabled"
-  | "deleteRule"
-  | "createVariant"
-  | "saveVariant"
-  | "deleteVariant"
->;
+type ManagedAlertService = Pick<AlertService, "listCollections" | "listRules">;
 
 export interface AlertSetManagementServiceOptions {
   readonly alertService: ManagedAlertService;
@@ -154,6 +141,8 @@ export class AlertSetManagementService {
 
   async createSet(input: AlertSetMutationInput): Promise<AlertSetOverview> {
     const parsed = alertSetMutationInputSchema.parse(input);
+    // Seed the starter first; once any set exists it is never created, leaving no active set.
+    await this.#ensureStarterSet();
     await this.#assertUniqueName(parsed.name);
     const created = alertCollectionSchema.parse({
       id: this.#generateId("collection"),
@@ -390,7 +379,10 @@ export class AlertSetManagementService {
     const parsed = alertSetMutationInputSchema.parse(input);
     const existing = await this.#findCollection(setId);
     await this.#assertUniqueName(parsed.name, setId);
-    await this.#alertService.updateCollection(setId, { name: parsed.name, enabled: existing.enabled });
+    this.#mutationStore.commit({
+      expectedCollections: [existing],
+      saveCollections: [alertCollectionSchema.parse({ ...existing, name: parsed.name })]
+    });
     return (await this.getSet(setId)).overview;
   }
 
@@ -790,7 +782,7 @@ export class AlertSetManagementService {
     }
   }
 
-  #materializeRule(input: Parameters<ManagedAlertService["createRule"]>[0]): AlertRule {
+  #materializeRule(input: CreateAlertRuleInput): AlertRule {
     const rule = alertRuleSchema.parse({
       ...input,
       id: this.#generateId("rule"),
@@ -970,7 +962,7 @@ function starterRuleInput(
   definition: (typeof alertStarterTemplates)[number],
   name: string = definition.defaultName,
   conditions: readonly AlertCondition[] = []
-): Parameters<ManagedAlertService["createRule"]>[0] {
+): CreateAlertRuleInput {
   return {
     name,
     eventType: definition.eventType,

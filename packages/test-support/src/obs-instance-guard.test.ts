@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { assertObsRequestAllowed, assertPortableMarkerTarget, connectGuardedObs, devObsInstanceFromEnvironment, ObsGuardError, type ObsRequest } from "./obs-instance-guard.js";
+import { assertObsRequestAllowed, assertPortableMarkerTarget, cameraCheckObsRefusal, connectGuardedObs, devObsInstanceFromEnvironment, ObsGuardError, type ObsRequest } from "./obs-instance-guard.js";
 
 let root: string;
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), "stream-jams-obs-guard-")); });
@@ -97,5 +97,38 @@ describe("assertPortableMarkerTarget", () => {
     expect(() => assertPortableMarkerTarget(join(root, "run", "obs"), [install], [join(root, "run")])).not.toThrow();
     expect(() => assertPortableMarkerTarget(install, [install], [root])).toThrow(/OBS install/u);
     expect(() => assertPortableMarkerTarget(join(root, "elsewhere"), [install], [join(root, "run")])).toThrow(/outside an owned OBS copy/u);
+  });
+});
+
+describe("cameraCheckObsRefusal", () => {
+  const devObs = () => join(root, "StreamJamsDev", "obs", "bin", "64bit", "obs64.exe");
+  const productionObs = () => join(root, "Program Files", "obs-studio", "bin", "64bit", "obs64.exe");
+  const environment = (extra: NodeJS.ProcessEnv = {}) => ({ STREAM_JAMS_DEV_OBS_ROOT: join(root, "StreamJamsDev", "obs"), ...extra });
+  const running = (...paths: string[]) => vi.fn(async () => paths);
+
+  it("refuses while production OBS runs, naming the process and the override", async () => {
+    const refusal = await cameraCheckObsRefusal(environment(), running(devObs(), productionObs()));
+    expect(refusal).toContain(productionObs());
+    expect(refusal).not.toContain(devObs());
+    expect(refusal).toContain("STREAM_JAMS_ALLOW_CAMERA_WITH_PRODUCTION_OBS=1");
+  });
+
+  it("refuses an OBS whose path Windows hides, or one in a folder that only shares the dev root's prefix", async () => {
+    expect(await cameraCheckObsRefusal(environment(), running(""))).toMatch(/path hidden/u);
+    expect(await cameraCheckObsRefusal(environment(), running(join(root, "StreamJamsDev", "obs-old", "bin", "64bit", "obs64.exe")))).toMatch(/obs-old/u);
+  });
+
+  it("allows the dev OBS alone, and no OBS at all", async () => {
+    expect(await cameraCheckObsRefusal(environment(), running(devObs()))).toBeNull();
+    expect(await cameraCheckObsRefusal(environment(), running())).toBeNull();
+  });
+
+  it("skips the refusal only for an override of exactly 1", async () => {
+    const list = running(productionObs());
+    expect(await cameraCheckObsRefusal(environment({ STREAM_JAMS_ALLOW_CAMERA_WITH_PRODUCTION_OBS: "1" }), list)).toBeNull();
+    expect(list).not.toHaveBeenCalled();
+    for (const value of ["true", "yes", "0", " 1", ""]) {
+      expect(await cameraCheckObsRefusal(environment({ STREAM_JAMS_ALLOW_CAMERA_WITH_PRODUCTION_OBS: value }), list)).toContain(productionObs());
+    }
   });
 });

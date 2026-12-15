@@ -2,11 +2,11 @@
 
 Dated record and slice spec for the camera effects feasibility gate. The design and the decisions it tests are in the camera effects module research record (`docs/design/2026-10-29-camera-effects-module-research.md`, sections "Module Decisions" and "Proposed Feasibility Gate"). The gate comes before the OpenSpec proposal, as the Videos mirror did ([video mirror feasibility](video-mirror-feasibility.md)).
 
-The check is built into the desktop app as a diagnostic mode, `--camera-effects-check`. It runs instead of the normal app, with GPU acceleration on and its own temporary profile (`%TEMP%\stream-jams-camera-effects-check`). It changes no Stream Jams settings and serves its pages on `127.0.0.1` only, under a random per-run token in the URL path.
+The check runs from its own Electron entry in a dev checkout, `corepack pnpm desktop:checks --camera-effects-check`; it is not part of the app or the installer (since 2026-12-14; earlier runs used the packaged app's `--camera-effects-check` switch). It runs with GPU acceleration on and its own temporary profile (`%TEMP%\stream-jams-camera-effects-check`). It changes no Stream Jams settings and serves its pages on `127.0.0.1` only, under a random per-run token in the URL path.
 
 ## What The Check Does
 
-This is the slice spec. Code: `apps/desktop/src/camera-effects-check/`.
+This is the slice spec. Code: `apps/desktop/src/diagnostic-checks/camera-effects-check/`, with the timestamp strip and signal mailbox it shares with the video mirror check in `apps/desktop/src/diagnostic-checks/shared/`.
 
 1. **Cameras and formats.** Lists cameras, then probes the chosen one: Chromium reports capability ranges, so a format is *advertised* when it fits them and *native* only when the camera accepts it with resizing off (`resizeMode: "none"`). Formats: 1080p30, 1440p30, 2160p30 and 720p30. Probing closes the camera. Mirror image is optional and applies before tracking.
 2. **Background.** *Keep the camera picture* passes the camera's own alpha through, which answers whether NVIDIA Broadcast's transparency survives `getUserMedia` (`cameraAlpha` samples it every 2 seconds). *Key colour* keys a chosen colour in the YCbCr chroma plane with a tolerance. *MediaPipe selfie segmentation* uses the selfie segmenter on the GPU. Keying runs before any warp, so warps move the person and the matte together.
@@ -18,13 +18,13 @@ This is the slice spec. Code: `apps/desktop/src/camera-effects-check/`.
 
 Boundary rules: every page request needs the token path; static files are an allowlist built from the bundled `app` folder; reports, commands and signals are parsed with zod (signals with the core mirror schemas) before they are used; pipeline results returned to the main process are parsed too.
 
-Everything runs offline. PixiJS, MediaPipe and the One Euro filter are bundled into the check's pages at build time; MediaPipe's WASM runtime comes from the pinned npm package; the two models are committed under `apps/desktop/assets/camera-effects-check/` with their source URL and SHA-256 in `models.json`. The build refuses to package a model that does not match its digest, and a unit test checks the same.
+Everything runs offline. PixiJS, MediaPipe and the One Euro filter are bundled into the check's pages at build time; MediaPipe's WASM runtime comes from the pinned npm package; the two models are committed under `apps/desktop/assets/camera-effects-check/` with their source URL and SHA-256 in `models.json`. The check build (`apps/desktop/build-checks.mjs`, output in `apps/desktop/dist-checks/`) refuses to serve a model that does not match its digest, and a unit test checks the same. Desktop staging refuses to package any check code or model.
 
 ## How To Run It On Windows
 
-1. From the latest CI run on PR #200, download the portable artifact the `windows-desktop-package` job uploads (`stream-jams-windows-x64-200-…`, not the installer) and unzip it.
-2. Close the production OBS. It holds the camera, and the check must not compete with it (BL-103 makes the check refuse while production OBS runs). The installed Stream Jams can stay open: the check uses its own temporary profile and never reads or writes Stream Jams data. Start the dev OBS (`C:\StreamJamsDev\obs\Start Dev OBS.cmd`) for the OBS parts; its own camera sources are disabled.
-3. In PowerShell, from the unzipped folder, run `& ".\Stream Jams.exe" --camera-effects-check`. Two windows open: the control window and the pipeline window (camera on the left, processed output on the right). If the control window says **Blocked**, copy the results and stop there.
+1. In a dev checkout of the branch under test, run `corepack pnpm install`. The check is not in the CI artifacts or the installer.
+2. Close the production OBS. It holds the camera, and the check must not compete with it. While any `obs64.exe` outside the dev OBS folder (`STREAM_JAMS_DEV_OBS_ROOT`, default `C:\StreamJamsDev\obs`) is running, the check refuses before it opens a window or the camera: it shows a dialog, prints the reason and exits with code 1. An OBS whose path Windows hides (for example one run as administrator) counts as production. To run anyway, set `$env:STREAM_JAMS_ALLOW_CAMERA_WITH_PRODUCTION_OBS = "1"` for that run; no other value skips the refusal. The installed Stream Jams can stay open: the check uses its own temporary profile and never reads or writes Stream Jams data. Start the dev OBS (`C:\StreamJamsDev\obs\Start Dev OBS.cmd`) for the OBS parts; its own camera sources are disabled.
+3. In PowerShell, from the checkout, run `corepack pnpm desktop:checks --camera-effects-check`. It builds the check and its pages, then starts it. Two windows open: the control window and the pipeline window (camera on the left, processed output on the right). If the control window says **Blocked**, copy the results and stop there.
 4. **Physical camera first.**
    1. Press **List cameras**, pick the physical camera, press **Probe formats**.
    2. Pick **1080p30**, tick **Face tracking**, and press **Open camera**.

@@ -1,15 +1,14 @@
 import { renderManagement as render } from "../test-support/render-management.js";
-import { createTestMediaPreviewApi } from "../test-support/media-preview-fixture.js";
 import { createStoryEffectSets } from "../stories/screen-effect-set-fixtures.js";
-import type { AssetRecord } from "./assets/asset-api.js";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createDefaultMusicModuleConfig, type AssetLibraryItem, type DiagnosticsWorkspaceView } from "@stream-jams/core";
+import type { AssetLibraryItem, DiagnosticsWorkspaceView } from "@stream-jams/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ManagementApp as ProductionManagementApp, type ManagementAppProps } from "./ManagementApp.js";
 // These routing checks should not race the editor's cold Vite module transform.
 import "./alerts/editor/AlertEditorPage.js";
 import { createStoryAudioApi } from "../stories/audio-fixtures.js";
+import { createStoryAssetApi, createStoryManagementApi } from "../stories/mock-apis.js";
 import type { AssetApi } from "./assets/AssetManager.js";
 import type { ManagementApi } from "./management-api.js";
 import type { ScreenEffectsApi } from "./screen-effects/screen-effects-api.js";
@@ -482,52 +481,9 @@ function createManagementApi(): ManagementApi {
     maximumTextLength: 240
   };
 
-  return {
-    getMusicConfig: vi.fn(async () => ({ enabled: false, config: createDefaultMusicModuleConfig() })),
-    saveMusicConfig: vi.fn(async (enabled, config) => ({ enabled, config })),
-    listMusicOutputs: vi.fn(async () => []),
-    beginMusicPairing: vi.fn(async () => ({ attemptId: "pair_test", status: "pending" as const, expiresAt: "2026-07-16T18:00:00.000Z", configuration: { baseUrl: "http://127.0.0.1:26538", transport: "auto" as const }, certificate: null })),
-    getMusicPairing: vi.fn(async () => ({ attemptId: "pair_test", status: "approved" as const, expiresAt: "2026-07-16T18:00:00.000Z", configuration: { baseUrl: "http://127.0.0.1:26538", transport: "auto" as const }, certificate: null })),
-    cancelMusicPairing: vi.fn(async () => undefined),
-    acceptMusicPairingCertificate: vi.fn(async () => { throw new Error("No certificate review in this fixture"); }),
-    getMusicNowPlaying: vi.fn(async () => ({ status: { state: "disconnected" as const, stale: false, diagnosticReference: null }, snapshot: null })),
-    getMusicArtwork: vi.fn(async (): Promise<Blob> => { throw new Error("No Music artwork in this test."); }),
-    getMusicStatus: vi.fn(async () => ({ enabled: false, selectedProviderId: null, status: { state: "disconnected" as const, stale: false, diagnosticReference: null }, missingAssetIds: { landscape: [], vertical: [] } })),
-    reconnectMusicSource: vi.fn(async () => ({ enabled: false, selectedProviderId: null, status: { state: "disconnected" as const, stale: false, diagnosticReference: null }, missingAssetIds: { landscape: [], vertical: [] } })),
-    replaceMusicCredential: vi.fn(async () => ({ validation: { valid: true, connectionState: "connected" as const, intakeState: null, validatedAt: "2026-07-15T05:00:00.000Z", availableVoices: [], error: null }, runtimeReconcilePending: false, credentialRetirementPending: false })),
-    reportClientException: vi.fn(async input => ({ referenceId: input.referenceId })),
-    getHomeSetupSummary: vi.fn(async () => ({
-      readiness: [
-        {
-          id: "event-source",
-          label: "Event source",
-          state: "action-required" as const,
-          actionLabel: "Add event source",
-          actionRoute: "/manage/event-sources?setup=add"
-        }
-      ],
-      activeAlertSet: null,
-      alertConfiguration: { state: "no-active-set" as const, enabledAlertCount: 0, items: [] },
-      actionableProblems: []
-    })),
-    getTwitchStatus: vi.fn(async () => ({ connected: false as const, authorizationState: "disconnected" as const, missingScopes: [], account: null })),
-    getTwitchCustomRewards: vi.fn(async () => ({ rewards: [] })),
-    startTwitchAuth: vi.fn(async () => {
-      throw new Error("not called");
-    }),
-    pollTwitchAuth: vi.fn(async () => {
-      throw new Error("not called");
-    }),
-    listRegisteredProviders: vi.fn(async (capability) => capability === "event-source" ? eventProviders : [ttsProvider]),
-    validateProvider: vi.fn(async (input) => ({
-      valid: true,
-      connectionState: "connected" as const,
-      intakeState: input.kind === "twitch" || input.kind === "streamerbot" ? "inactive" as const : null,
-      validatedAt: "2026-07-15T05:00:00.000Z",
-      availableVoices: [],
-      error: null
-    })),
-    registerProvider: vi.fn(async (input) => ({
+  const api = createStoryManagementApi({
+    listRegisteredProviders: async (capability) => capability === "event-source" ? eventProviders : [ttsProvider],
+    registerProvider: async (input) => ({
       status: "registered" as const,
       provider: {
         provider: {
@@ -554,8 +510,8 @@ function createManagementApi(): ManagementApi {
         availableVoices: [],
         error: null
       }
-    })),
-    getProvider: vi.fn(async (providerId) => {
+    }),
+    getProvider: async (providerId) => {
       if (providerId === ttsProvider.id) {
         return { provider: ttsProvider, configuration: {}, availableVoices: [], ttsSafety };
       }
@@ -568,296 +524,37 @@ function createManagementApi(): ManagementApi {
         availableVoices: [],
         ttsSafety: null
       };
-    }),
-    getStreamerBotSubscriptions: vi.fn(async (providerId) => ({
-      providerId,
-      forwardTwitchEvents: true,
-      available: false,
-      sources: [],
-      selected: [],
-      unavailableSelections: [],
-      twitchBroadcasterId: null
-    })),
-    updateStreamerBotSubscriptions: vi.fn(async (providerId, input) => ({
-      providerId,
-      forwardTwitchEvents: true,
-      available: true,
-      sources: input.externalSubscriptions,
-      selected: input.externalSubscriptions,
-      unavailableSelections: [],
-      twitchBroadcasterId: input.twitchBroadcasterId
-    })),
-    setStreamerBotForwarding: vi.fn(async (providerId, input) => ({
-      providerId,
-      forwardTwitchEvents: input.forwardTwitchEvents,
-      available: false,
-      sources: [],
-      selected: [],
-      unavailableSelections: [],
-      twitchBroadcasterId: null
-    })),
-    activateProvider: vi.fn(async (providerId) => ({
+    },
+    activateProvider: async (providerId) => ({
       provider: { ...(eventProviders.find((provider) => provider.id === providerId) ?? eventProviders[0]!), active: true },
       replacedProviderId: "provider-twitch",
       impact: { matchedAlertCount: 0, unmatchedAlertCount: 0, blockers: [], warnings: [] }
-    })),
-    deactivateProvider: vi.fn(async (providerId) => ({
-      ...(eventProviders.find((provider) => provider.id === providerId) ?? eventProviders[0]!),
-      active: false,
-      intakeState: "inactive" as const
-    })),
-    getProviderActivationImpact: vi.fn(async () => ({
-      matchedAlertCount: 0,
-      unmatchedAlertCount: 0,
-      blockers: [],
-      warnings: []
-    })),
-    getTtsProviderSafetySettings: vi.fn(async () => ({
-      ...ttsSafety
-    })),
-    updateTtsSafety: vi.fn(async (_providerId, input) => input),
-    testProviderVoice: vi.fn(async () => ({ delivered: true, error: null })),
-    listAlertSets: vi.fn(async () => []),
-    getAlertSet: vi.fn(async () => {
-      throw new Error("not called");
     }),
-    createAlertSet: vi.fn(async () => {
-      throw new Error("not called");
-    }),
-    createAlert: vi.fn(async () => {
-      throw new Error("not called");
-    }),
-    createAlertVariation: vi.fn(async () => {
-      throw new Error("not called");
-    }),
-    duplicateManagedAlert: vi.fn(async () => {
-      throw new Error("not called");
-    }),
-    resetManagedAlert: vi.fn(async () => {
-      throw new Error("not called");
-    }),
-    deleteManagedAlert: vi.fn(async () => undefined),
-    renameAlertSet: vi.fn(async () => {
-      throw new Error("not called");
-    }),
-    duplicateAlertSet: vi.fn(async () => {
-      throw new Error("not called");
-    }),
-    getAlertSetActivationImpact: vi.fn(async () => ({
-      currentActiveSetId: null,
-      replacingActiveSetName: null,
-      enabledAlertCount: 0,
-      affectedTargetProfileIds: [],
-      affectedEventTypes: [],
-      blockers: [],
-      warnings: []
-    })),
-    activateAlertSet: vi.fn(async () => {
-      throw new Error("not called");
-    }),
-    markStarterAlertSetReviewComplete: vi.fn(async () => {
-      throw new Error("not called");
-    }),
-    setManagedAlertEnabled: vi.fn(async () => {
-      throw new Error("not called");
-    }),
-    getOverlayModuleEnabled: vi.fn(async () => true),
-    setOverlayModuleEnabled: vi.fn(async (_moduleId, enabled) => enabled),
-    deleteAlertSet: vi.fn(async () => undefined),
-    getAlertEditorDocument: vi.fn(async () => {
-      throw new Error("not called");
-    }),
-    getAlertVariationAuthoringContext: vi.fn(async () => {
-      throw new Error("not called");
-    }),
-    saveAlertEditorDocument: vi.fn(async (_alertId, document) => document),
-    sendSavedAlertTest: vi.fn(async (_alertId, request) => ({ status: "queued" as const, targetProfileId: request.targetProfileId, referenceId: "ref-saved-test", test: true as const, deliveredDestinations: [], unavailableDestinations: [] })),
-    sendAlertEditorTest: vi.fn(async (_alertId, request) => ({
-      status: "queued" as const,
-      targetProfileId: request.targetProfileId,
-      referenceId: "ref-test",
-      deliveredDestinations: [], unavailableDestinations: [],
-      test: true as const
-    })),
-    reportAlertEditorError: vi.fn(async (_alertId, input) => ({
-      referenceId: input.error.referenceId
-    })),
-    listAssetLibraryItems: vi.fn(async () => []),
-    updateAssetMetadata: vi.fn(async () => {
-      throw new Error("not called");
-    }),
-    getAssetChangeImpact: vi.fn(async () => {
-      throw new Error("not called");
-    }),
-    deleteAsset: vi.fn(async () => undefined),
-    getDiagnosticsWorkspace: vi.fn(async () => diagnosticsWorkspace()),
-    getConfigurationBackupSummary: vi.fn(async () => ({
-      state: "ready" as const,
-      appVersion: "0.0.0",
-      schemaVersion: 4,
-      configurationRecordCount: 0,
-      assetCount: 0,
-      totalAssetBytes: 0,
-      dataDirectory: "C:/Users/James/.stream-jams/data",
-      assetDirectory: "C:/Users/James/.stream-jams/assets",
-      logLevel: "INFO" as const,
-      logRetentionHours: 48,
-      secretExclusions: ["Provider credentials", "Overlay route keys"],
-      blockers: []
-    })),
-    exportConfigurationBackup: vi.fn(async () => { throw new Error("not called"); }),
-    preflightConfigurationRestore: vi.fn(async () => { throw new Error("not called"); }),
-    restoreConfiguration: vi.fn(async () => { throw new Error("not called"); }),
-    getServerConfig: vi.fn(async () => ({
-      host: "127.0.0.1",
-      port: 39187
-    })),
-    getDesktopConfig: vi.fn(async () => ({ available: false, closeToTray: true, gpuAcceleration: true })),
-    updateDesktopConfig: vi.fn(async (input) => ({ ...input, available: true })),
-    updateServerConfig: vi.fn(async (input) => input),
-    getModerationSettings: vi.fn(async () => ({
-      renderedText: {
-        maxLength: 240,
-        blockedTerms: [],
-        stripUrls: false
-      },
-      ttsText: {
-        maxLength: 180,
-        blockedTerms: [],
-        stripUrls: true
-      }
-    })),
-    updateModerationSettings: vi.fn(async (input) => input),
-    previewModeration: vi.fn(async (input) => ({
-      target: input.target,
-      settings: input.settings ?? {
-        maxLength: input.target === "rendered" ? 240 : 180,
-        blockedTerms: [],
-        stripUrls: input.target === "tts"
-      },
-      text: input.text,
-      actions: []
-    })),
-    createOverlayOutputKey: vi.fn(async () => ({
-      keyId: "overlay-key-created",
-      url: "http://127.0.0.1:39187/overlay/modules/alerts/live/ovl_created",
-      output: {
-        id: "alerts-live-landscape",
-        label: "Alerts Landscape",
-        purpose: "live" as const,
-        scope: "module" as const,
-        moduleId: "alerts", targetProfileId: "landscape" as const,
-        overlayId: "default",
-        enabled: true,
-        keyId: "overlay-key-created",
-        url: "http://127.0.0.1:39187/overlay/modules/alerts/live/ovl_created",
-        copyableUrlStatus: "available" as const
-      }
-    })),
-    regenerateOverlayOutputKey: vi.fn(async () => ({
-      keyId: "overlay-key-regenerated",
-      url: "http://127.0.0.1:39187/overlay/modules/alerts/live/ovl_regenerated",
-      output: {
-        id: "alerts-live-landscape",
-        label: "Alerts Landscape",
-        purpose: "live" as const,
-        scope: "module" as const,
-        moduleId: "alerts", targetProfileId: "landscape" as const,
-        overlayId: "default",
-        enabled: true,
-        keyId: "overlay-key-regenerated",
-        url: "http://127.0.0.1:39187/overlay/modules/alerts/live/ovl_regenerated",
-        copyableUrlStatus: "available" as const
-      }
-    })),
-    exportDiagnostics: vi.fn(async () => ({
-      generatedAt: "2026-05-31T02:05:00.000Z",
-      debugExport: false as const,
-      rawEventLogs: [],
-      eventLogs: [
-        {
-          id: "event-log-1",
-          eventId: "event-1",
-          providerId: "twitch",
-          eventType: "follow",
-          actorDisplayName: "Viewer",
-          status: "processed" as const,
-          receivedAt: "2026-05-31T02:00:00.000Z",
-          correlationId: "correlation-1",
-          processingId: "processing-1",
-          errorMessage: null
-        }
-      ],
-      alertMatchLogs: [
-        {
-          id: "match-log-1",
-          sourceEventId: "event-1",
-          ruleId: "rule-1",
-          variantId: "variant-1",
-          matchedAt: "2026-05-31T02:00:01.000Z",
-          correlationId: "correlation-1",
-          processingId: "processing-1"
-        }
-      ],
-      playbackLogs: [
-        {
-          id: "playback-log-1",
-          queueItemId: "queue-item-1",
-          sourceEventId: "event-1",
-          alertIds: ["resolved-alert-1"],
-          status: "queued" as const,
-          occurredAt: "2026-05-31T02:00:02.000Z",
-          correlationId: "correlation-1",
-          processingId: "processing-1",
-          message: null
-        }
-      ],
-      providerErrors: [
-        {
-          id: "provider-status:twitch",
-          providerId: "twitch",
-          label: "Twitch EventSub",
-          occurredAt: "2026-05-31T02:00:03.000Z",
-          message: "Reconnect failed",
-          correlationId: null,
-          processingId: null
-        }
-      ],
-      runtimeLogging: null
-    })),
-    openDataFolder: vi.fn(async () => ({ dataDirectory: "C:/Users/James/.stream-jams/data" })),
-    clearOldLogs: vi.fn(async () => ({ deletedCount: 0 })),
-    exportDebugDiagnostics: vi.fn(async () => ({
-      generatedAt: "2026-05-31T02:05:00.000Z",
-      debugExport: true as const,
-      rawEventLogs: [],
-      eventLogs: [],
-      alertMatchLogs: [],
-      playbackLogs: [],
-      providerErrors: [],
-      runtimeLogging: null,
-      runtimeLogEntries: [],
-      runtimeLogTruncated: false
-    }))
-  };
+    // The focused-editor recovery test needs the document load to fail.
+    getAlertEditorDocument: async () => { throw new Error("not called"); },
+    listAssetLibraryItems: async () => [],
+    updateAssetMetadata: async () => { throw new Error("not called"); },
+    getDiagnosticsWorkspace: async () => diagnosticsWorkspace()
+  });
+  // Spy on what the tests assert on or re-stub, keeping each method's fixture behavior.
+  vi.spyOn(api, "validateProvider");
+  vi.spyOn(api, "registerProvider");
+  vi.spyOn(api, "activateProvider");
+  vi.spyOn(api, "testProviderVoice");
+  vi.spyOn(api, "listAssetLibraryItems");
+  vi.spyOn(api, "updateAssetMetadata");
+  vi.spyOn(api, "getDiagnosticsWorkspace");
+  vi.spyOn(api, "exportDiagnostics");
+  vi.spyOn(api, "updateServerConfig");
+  vi.spyOn(api, "updateModerationSettings");
+  return api;
 }
 
 function createAssetApi(): AssetApi {
-  return {
-    async listAssets(): Promise<readonly AssetRecord[]> {
-      return [];
-    },
-    async importAsset(): Promise<AssetRecord> {
-      throw new Error("not called");
-    },
-    ...createTestMediaPreviewApi(),
-    async getAssetFile(): Promise<Blob> {
-      return new Blob([new Uint8Array([0])], { type: "image/png" });
-    },
-    async replaceAsset(): Promise<AssetRecord> {
-      throw new Error("not called");
-    }
-  };
+  return createStoryAssetApi({
+    listAssets: async () => [],
+    getAssetFile: async () => new Blob([new Uint8Array([0])], { type: "image/png" })
+  });
 }
 
 function createScreenEffectsApi(): ScreenEffectsApi {

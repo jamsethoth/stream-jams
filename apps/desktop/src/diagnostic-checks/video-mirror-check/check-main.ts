@@ -6,12 +6,12 @@ import { join } from "node:path";
 import { app, BrowserWindow, session, type WebFrameMain } from "electron";
 import { parseVideoLink } from "@stream-jams/core/videos";
 import { controlPage, playerPage, providerUrl, receiverPage, type CheckSource } from "./check-pages.js";
-import { SignalMailbox } from "./signal-mailbox.js";
+import { SignalMailbox } from "../shared/signal-mailbox.js";
 
 /*
  * Windows feasibility check for the Videos desktop mirror (OpenSpec add-video-request-queue 1.2).
- * Started with `--video-mirror-check`; it runs instead of the normal app, uses its own
- * profile, and serves its pages on 127.0.0.1 only behind a per-run token.
+ * Started by the diagnostic check entry (../check-entry.ts) with `--video-mirror-check`; it uses
+ * its own profile, and serves its pages on 127.0.0.1 only behind a per-run token.
  */
 
 export const videoMirrorCheckSwitch = "--video-mirror-check";
