@@ -11,7 +11,7 @@ import { screenEffectBackupPart, screenEffectSetBackupPart } from "../screen-eff
 import { timerBackupPart } from "../timers/timer-backup-part.js";
 import type { BackupPart } from "./backup-part.js";
 
-/** Everything a portable backup holds. Order matters only where a part says so. */
+/** Everything a portable backup holds. Restore inserts in this order, so a part comes after the parts it refers to. */
 export const backupParts: readonly BackupPart[] = [
   moduleConfigBackupPart,
   surfaceBackupPart,

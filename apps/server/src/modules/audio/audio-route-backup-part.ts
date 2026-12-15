@@ -5,6 +5,7 @@ export const audioRouteBackupPart: BackupPart = {
   tables: [{
     name: "audio_output_routes",
     columns: ["id", "name", "device_id", "device_label", "auto_follow_device_name"],
+    exported: { device_id: "NULL", device_label: "NULL", auto_follow_device_name: "0" },
     duplicate: { name: () => "duplicates another route name case-insensitively" }
   }],
   check(scratch) {

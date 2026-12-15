@@ -6,9 +6,9 @@ export const screenEffectBackupPart: BackupPart = {
   together: missing => `Screen Effects backup tables are incomplete; missing: ${missing.join(", ")}.`,
   tables: [
     { name: "screen_effects", columns: ["id", "schema_version", "name", "enabled", "description", "category", "priority", "cooldown_seconds", "updated_at"], optional: true },
-    { name: "screen_effect_variants", columns: ["id", "effect_id", "position", "kind", "enabled", "weight", "document_json", "visual_asset_id", "sound_asset_id"], json: ["document_json"], optional: true },
-    { name: "screen_effect_bindings", columns: ["id", "effect_id", "position", "kind", "canonical_identity", "document_json"], json: ["document_json"], optional: true },
-    { name: "screen_effect_audio_routes", columns: ["variant_id", "route_id", "position"], optional: true },
+    { name: "screen_effect_variants", columns: ["id", "effect_id", "position", "kind", "enabled", "weight", "document_json", "visual_asset_id", "sound_asset_id"], orderBy: ["effect_id", "position", "id"], json: ["document_json"], optional: true },
+    { name: "screen_effect_bindings", columns: ["id", "effect_id", "position", "kind", "canonical_identity", "document_json"], orderBy: ["effect_id", "position", "id"], json: ["document_json"], optional: true },
+    { name: "screen_effect_audio_routes", columns: ["variant_id", "route_id", "position"], orderBy: ["variant_id", "position", "route_id"], optional: true },
     { name: "module_playback_settings", columns: ["module_id", "paused", "cooldown_seconds", "updated_at"], optional: true }
   ],
   check(scratch) {

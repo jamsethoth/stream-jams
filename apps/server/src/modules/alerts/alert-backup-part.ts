@@ -11,11 +11,12 @@ export const alertBackupPart: BackupPart = {
       duplicate: { name: () => "duplicates another set name case-insensitively", enabled: () => "makes more than one active alert set" }
     },
     { name: "alert_rules", columns: ["id", "name", "event_type", "enabled", "cooldown_seconds", "priority", "external_identity_json"], json: ["external_identity_json"] },
-    { name: "alert_rule_collections", columns: ["rule_id", "collection_id"] },
-    { name: "alert_rule_conditions", columns: ["rule_id", "position", "field", "operator", "value_json"], json: ["value_json"] },
+    { name: "alert_rule_collections", columns: ["rule_id", "collection_id"], orderBy: ["rule_id", "collection_id"] },
+    { name: "alert_rule_conditions", columns: ["rule_id", "position", "field", "operator", "value_json"], orderBy: ["rule_id", "position"], json: ["value_json"] },
     {
       name: "alert_variants",
       columns: ["id", "rule_id", "name", "enabled", "weight", "visual_asset_id", "audio_asset_id", "text_template", "tts_config_json", "duration_ms", "layout_json", "conditions_json", "priority", "variant_order"],
+      orderBy: ["rule_id", "variant_order", "id"],
       json: ["tts_config_json", "layout_json", "conditions_json"]
     },
     {
