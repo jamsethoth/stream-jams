@@ -7,7 +7,7 @@ This is candidate 5 of the architecture review of 2026-12-14 (`C:\StreamJamsDev\
 ## What Changes
 
 - `apps/server/src/http/domain-error-table.ts` holds one table from domain error to HTTP status and response body. Entries are grouped by scope, one per route family, and are tried in order; the first match answers. Because one class can map to different codes per family, an entry belongs to a scope.
-- A converted route opts in with Fastify's route option `errorHandler: domainErrorHandler(scope)`. Fastify chains that handler before the app's handler: a mapped error is answered there, any other error goes on to the app's handler unchanged. The route option, not `config` read by the global handler, keeps the mapping working in route tests that build a bare `Fastify()` app.
+- A converted route wraps its handler: `mapDomainErrors(scope, handler)`. The wrapper catches what the handler throws, answers it from the scope's entries, and rethrows anything they do not match to the app's handler. It covers exactly what the old per-route `try` covered: preHandler, body-parser and serialization failures never reach it, and the response is still sent from the handler, so headers are untouched. A Fastify route `errorHandler` was tried first and rejected in review: it also sees hook and serialization failures, and a synchronous rethrow of a non-`Error` value turns into a 200 payload.
 - The app's global handler consults the table's `global` scope, which now holds the two classes it mapped inline (`AudioOutputError`, uncaused `HttpResponseError`) and the unsupported media type error. Anything else is still a logged 500 with an error ID.
 - Converted handlers lose their `try`/`catch`: parse input, call the module, return. The `send*Error` helpers of the converted families are deleted.
 - Converted families: timers (management and automation), Screen Effects, moderation, overlay modules, overlay outputs, playback operations, automation controls, `/alerts/test`, alert sets, management assets, management providers, and the music reconnect and credential routes.
@@ -22,4 +22,4 @@ This is candidate 5 of the architecture review of 2026-12-14 (`C:\StreamJamsDev\
 ## Impact
 
 - No change to routes, status codes, error codes, messages, headers or response key order. Existing `inject()` route tests pass unchanged.
-- A converted route's scope also sees errors thrown by its preHandlers and body parser. Those are the auth and rate-limit preHandlers, which answer rather than throw, and Fastify's parser errors, which are plain `Error` or `RangeError` objects with `FST_` codes that no scoped entry matches.
+- Unmapped failures, including rejected non-`Error` values, still reach the app's handler as logged 500s with an error ID.

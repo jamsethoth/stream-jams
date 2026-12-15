@@ -6,7 +6,7 @@ import {
   type ModerationSettingsUpdate
 } from "@stream-jams/core";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
-import { domainErrorHandler } from "../domain-error-table.js";
+import { mapDomainErrors } from "../domain-error-table.js";
 
 export interface ModerationRouteDependencies {
   readonly moderationService: Pick<ModerationService, "getSettings" | "updateSettings" | "preview">;
@@ -17,17 +17,16 @@ export interface ModerationRouteDependencies {
 
 export function registerModerationRoutes(app: FastifyInstance, dependencies: ModerationRouteDependencies): void {
   const preHandler = [dependencies.managementRateLimitPreHandler, dependencies.managementAuthPreHandler];
-  const scoped = { preHandler, errorHandler: domainErrorHandler("moderation") };
 
   app.get("/moderation/settings", { preHandler }, async () => dependencies.moderationService.getSettings());
 
-  app.patch("/moderation/settings", scoped, async (request) =>
+  app.patch("/moderation/settings", { preHandler }, mapDomainErrors("moderation", async (request) =>
     dependencies.runConfigurationMutation(
       () => dependencies.moderationService.updateSettings(parseSettingsUpdate(request.body))
-    ));
+    )));
 
-  app.post("/moderation/preview", scoped, async (request) =>
-    dependencies.moderationService.preview(parsePreviewInput(request.body)));
+  app.post("/moderation/preview", { preHandler }, mapDomainErrors("moderation", async (request) =>
+    dependencies.moderationService.preview(parsePreviewInput(request.body))));
 }
 
 function parseSettingsUpdate(body: unknown): ModerationSettingsUpdate {

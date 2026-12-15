@@ -7,7 +7,7 @@ import {
   UnknownOverlayModuleError
 } from "@stream-jams/core";
 import { createBaseServerApp } from "../app.js";
-import { domainErrorHandler, domainErrorTable, mapDomainError } from "./domain-error-table.js";
+import { domainErrorTable, mapDomainError, mapDomainErrors } from "./domain-error-table.js";
 import { HttpResponseError } from "./errors.js";
 import { AlertAggregateConflictError } from "../modules/alerts/alert-aggregate-mutation-store.js";
 import {
@@ -195,50 +195,71 @@ describe("domain error table", () => {
   });
 });
 
-describe("domainErrorHandler on a route", () => {
-  function createApp(thrown: unknown) {
+describe("mapDomainErrors on a route", () => {
+  const internalError = '{"error":{"code":"INTERNAL_SERVER_ERROR","id":"err_table","message":"A server error occurred. Use the error ID to find details in backend logs."}}';
+
+  function createApp(handler: () => unknown, preHandler?: () => void) {
     const serverErrorLogger = vi.fn();
     const app = createBaseServerApp({
       metadata: { appName: "stream-jams", version: "1.2.3" },
       generateServerErrorId: () => "err_table",
       serverErrorLogger
     });
-    app.post("/scoped", { errorHandler: domainErrorHandler("timers") }, async (_request, reply) => {
-      reply.header("cache-control", "no-store");
-      throw thrown;
-    });
+    app.post("/scoped", preHandler === undefined ? {} : { preHandler: async () => preHandler() },
+      mapDomainErrors("timers", async (_request, reply) => {
+        reply.header("cache-control", "no-store");
+        return handler();
+      }));
     return { app, serverErrorLogger };
   }
+  const throwing = (thrown: unknown) => () => { throw thrown; };
 
   it("answers a scoped domain error without logging it and keeps headers set by the handler", async () => {
-    const { app, serverErrorLogger } = createApp(new TimerDefinitionNotFoundError("t-1"));
+    const { app, serverErrorLogger } = createApp(throwing(new TimerDefinitionNotFoundError("t-1")));
     const response = await app.inject({ method: "POST", url: "/scoped" });
 
     expect(response.statusCode).toBe(404);
     expect(response.body).toBe('{"error":{"code":"TIMER_NOT_FOUND","message":"Timer \\"t-1\\" was not found"}}');
     expect(response.headers["cache-control"]).toBe("no-store");
+    expect(response.headers["content-type"]).toBe("application/json; charset=utf-8");
     expect(serverErrorLogger).not.toHaveBeenCalled();
   });
 
   it("answers a validation error with the scope's 400", async () => {
-    const { app } = createApp(zodError);
+    const { app } = createApp(throwing(zodError));
     const response = await app.inject({ method: "POST", url: "/scoped" });
 
     expect(response.statusCode).toBe(400);
     expect(response.json()).toEqual({ error: { code: "INVALID_TIMER_REQUEST", message: "Invalid timer request" } });
   });
 
-  it("passes an unmapped error on to the app handler as a logged 500", async () => {
-    const { app, serverErrorLogger } = createApp(new Error("sensitive failure detail"));
+  it.each([
+    ["an unmapped Error", throwing(new Error("sensitive failure detail"))],
+    ["a rejected string", throwing("sensitive failure detail")],
+    ["a rejected plain object", throwing({ detail: "sensitive failure detail" })],
+    ["a response that cannot be serialized", () => ({ value: 1n })]
+  ])("passes %s on to the app handler as a logged 500", async (_name, handler) => {
+    const { app, serverErrorLogger } = createApp(handler);
     const response = await app.inject({ method: "POST", url: "/scoped" });
 
     expect(response.statusCode).toBe(500);
-    expect(response.body).toBe('{"error":{"code":"INTERNAL_SERVER_ERROR","id":"err_table","message":"A server error occurred. Use the error ID to find details in backend logs."}}');
+    expect(response.body).toBe(internalError);
     expect(serverErrorLogger).toHaveBeenCalledWith(expect.objectContaining({ errorId: "err_table", statusCode: 500, url: "/scoped" }));
   });
 
+  it("leaves a preHandler failure to the app handler even when the scope would map it", async () => {
+    const handler = vi.fn();
+    const { app, serverErrorLogger } = createApp(handler, () => { throw new TypeError("hook bug"); });
+    const response = await app.inject({ method: "POST", url: "/scoped" });
+
+    expect(response.statusCode).toBe(500);
+    expect(response.body).toBe(internalError);
+    expect(handler).not.toHaveBeenCalled();
+    expect(serverErrorLogger).toHaveBeenCalledOnce();
+  });
+
   it("passes a global-table error on to the app handler", async () => {
-    const { app, serverErrorLogger } = createApp(new HttpResponseError(409, "EXPECTED_CONFLICT", "The request conflicts."));
+    const { app, serverErrorLogger } = createApp(throwing(new HttpResponseError(409, "EXPECTED_CONFLICT", "The request conflicts.")));
     const response = await app.inject({ method: "POST", url: "/scoped" });
 
     expect(response.statusCode).toBe(409);

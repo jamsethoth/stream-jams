@@ -1,6 +1,6 @@
 import type { OverlayModuleConfigService, OverlayModuleRegistry } from "@stream-jams/core";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
-import { domainErrorHandler } from "../domain-error-table.js";
+import { mapDomainErrors } from "../domain-error-table.js";
 import { sendHttpError } from "../errors.js";
 
 export interface OverlayModuleRouteDependencies {
@@ -15,16 +15,15 @@ export interface OverlayModuleRouteDependencies {
 
 export function registerOverlayModuleRoutes(app: FastifyInstance, dependencies: OverlayModuleRouteDependencies): void {
   const preHandler = [dependencies.managementRateLimitPreHandler, dependencies.managementAuthPreHandler];
-  const scoped = { preHandler, errorHandler: domainErrorHandler("overlay-modules") };
 
   app.get("/overlay-modules", { preHandler }, async () =>
     dependencies.overlayModuleRegistry.listModules().map(serializeModuleDefinition)
   );
 
-  app.get("/overlay-modules/:moduleId/config", scoped, async (request) =>
-    await dependencies.overlayModuleConfigService.getModuleConfig(readModuleId(request.params)));
+  app.get("/overlay-modules/:moduleId/config", { preHandler }, mapDomainErrors("overlay-modules", async (request) =>
+    await dependencies.overlayModuleConfigService.getModuleConfig(readModuleId(request.params))));
 
-  app.put("/overlay-modules/:moduleId/config", scoped, async (request, reply) => {
+  app.put("/overlay-modules/:moduleId/config", { preHandler }, mapDomainErrors("overlay-modules", async (request, reply) => {
     const payload = parseConfigPayload(request.body);
     if (payload === null) {
       return sendHttpError(reply, 400, {
@@ -38,9 +37,9 @@ export function registerOverlayModuleRoutes(app: FastifyInstance, dependencies: 
       enabled: payload.enabled,
       config: payload.config
     });
-  });
+  }));
 
-  app.patch("/overlay-modules/:moduleId/enabled", scoped, async (request, reply) => {
+  app.patch("/overlay-modules/:moduleId/enabled", { preHandler }, mapDomainErrors("overlay-modules", async (request, reply) => {
     const payload = parseEnabledPayload(request.body);
     if (payload === null) {
       return sendHttpError(reply, 400, {
@@ -50,7 +49,7 @@ export function registerOverlayModuleRoutes(app: FastifyInstance, dependencies: 
     }
 
     return await dependencies.overlayModuleConfigService.setModuleEnabled(readModuleId(request.params), payload.enabled);
-  });
+  }));
 }
 
 function readModuleId(params: unknown): string {

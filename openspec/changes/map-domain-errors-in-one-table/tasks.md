@@ -2,7 +2,7 @@
 
 ## 1. Table
 
-- [x] 1.1 Add `http/domain-error-table.ts`: scoped, ordered entries, `mapDomainError` and `domainErrorHandler`.
+- [x] 1.1 Add `http/domain-error-table.ts`: scoped, ordered entries, `mapDomainError` and the `mapDomainErrors` handler wrapper.
 - [x] 1.2 Move the global handler's inline mappings into the table's `global` scope.
 - [x] 1.3 Table-driven test: every entry, exact response JSON, unmapped and cross-scope errors, validation errors, and the route handler chaining to the app handler.
 

@@ -11,7 +11,7 @@ import {
   ttsProviderSafetySettingsSchema
 } from "@stream-jams/core";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
-import { domainErrorHandler } from "../domain-error-table.js";
+import { mapDomainErrors } from "../domain-error-table.js";
 import { sendHttpError } from "../errors.js";
 import type { ProviderManagementService } from "../../modules/providers/provider-management-service.js";
 import type { ManagementOverviewService } from "../../modules/providers/management-overview-service.js";
@@ -41,7 +41,6 @@ export function registerManagementProviderRoutes(
 ): void {
   const { overview, providers } = dependencies;
   const preHandler = dependencies.preHandlers;
-  const scoped = { preHandler, errorHandler: domainErrorHandler("providers") };
 
   app.get("/management/providers", { preHandler }, async (request, reply) => {
     const capability = providerCapabilitySchema.safeParse(readValue(request.query, "capability"));
@@ -54,28 +53,28 @@ export function registerManagementProviderRoutes(
     return parseList(await overview.listRegisteredProviders(capability.data), registeredProviderViewSchema);
   });
 
-  app.post("/management/providers/validate", scoped, async (request, reply) => {
+  app.post("/management/providers/validate", { preHandler }, mapDomainErrors("providers", async (request, reply) => {
     const setup = providerSetupInputSchema.safeParse(request.body);
     if (!setup.success) return sendHttpError(reply, 400, { code: "INVALID_PROVIDER_CONFIGURATION", message: "Use credential-free local provider settings: a loopback host, valid port, and path-only endpoint." });
     return providerValidationResultSchema.parse(await providers.validateProvider(setup.data));
-  });
+  }));
 
-  app.post("/management/providers", scoped, async (request, reply) => {
+  app.post("/management/providers", { preHandler }, mapDomainErrors("providers", async (request, reply) => {
     const setup = providerSetupInputSchema.safeParse(request.body);
     if (!setup.success) return sendHttpError(reply, 400, { code: "INVALID_PROVIDER_CONFIGURATION", message: "Use credential-free local provider settings: a loopback host, valid port, and path-only endpoint." });
     const result = providerRegistrationAttemptSchema.parse(
       await providers.registerProvider(setup.data)
     );
     return reply.status(result.status === "registered" ? 201 : 422).send(result);
-  });
+  }));
 
-  app.get("/management/providers/:providerId", scoped, async (request) => {
+  app.get("/management/providers/:providerId", { preHandler }, mapDomainErrors("providers", async (request) => {
     return registeredProviderDetailSchema.parse(
       await overview.getRegisteredProvider(readParam(request.params, "providerId"))
     );
-  });
+  }));
 
-  app.post("/management/providers/:providerId/activate", scoped, async (request, reply) => {
+  app.post("/management/providers/:providerId/activate", { preHandler }, mapDomainErrors("providers", async (request, reply) => {
     const confirmation = readValue(request.body, "confirmWarnings");
     if (confirmation !== undefined && typeof confirmation !== "boolean") {
       return sendHttpError(reply, 400, {
@@ -86,13 +85,13 @@ export function registerManagementProviderRoutes(
     return providerActivationResultSchema.parse(
       await providers.activateProvider(readParam(request.params, "providerId"), confirmation ?? false)
     );
-  });
+  }));
 
-  app.post("/management/providers/:providerId/deactivate", scoped, async (request) => {
+  app.post("/management/providers/:providerId/deactivate", { preHandler }, mapDomainErrors("providers", async (request) => {
     return registeredProviderViewSchema.parse(
       await providers.deactivateProvider(readParam(request.params, "providerId"))
     );
-  });
+  }));
 
   app.get("/management/providers/:providerId/activation-impact", { preHandler }, async (request) =>
     providerActivationImpactSchema.parse(
@@ -106,21 +105,21 @@ export function registerManagementProviderRoutes(
     )
   );
 
-  app.put("/management/providers/:providerId/tts-safety", scoped, async (request) => {
+  app.put("/management/providers/:providerId/tts-safety", { preHandler }, mapDomainErrors("providers", async (request) => {
     return ttsProviderSafetySettingsSchema.parse(
       await providers.updateTtsSafety(
         readParam(request.params, "providerId"),
         ttsProviderSafetySettingsSchema.parse(request.body)
       )
     );
-  });
+  }));
 
-  app.post("/management/providers/:providerId/test-voice", scoped, async (request) => {
+  app.post("/management/providers/:providerId/test-voice", { preHandler }, mapDomainErrors("providers", async (request) => {
     return providerVoiceTestResultSchema.parse(
       await providers.testVoice(
         readParam(request.params, "providerId"),
         "Stream Jams voice test. Your text to speech provider is ready."
       )
     );
-  });
+  }));
 }

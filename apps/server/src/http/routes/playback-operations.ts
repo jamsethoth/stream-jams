@@ -1,6 +1,6 @@
 import type { MergedOperationsSnapshot } from "@stream-jams/core";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
-import { domainErrorHandler } from "../domain-error-table.js";
+import { mapDomainErrors } from "../domain-error-table.js";
 import { sendHttpError } from "../errors.js";
 
 export interface PlaybackOperationsRouteService {
@@ -23,18 +23,17 @@ export function registerPlaybackOperationsRoutes(
   dependencies: PlaybackOperationsRouteDependencies
 ): void {
   const preHandler = [dependencies.managementRateLimitPreHandler, dependencies.managementAuthPreHandler];
-  const scoped = { preHandler, errorHandler: domainErrorHandler("playback-operations") };
   app.get("/playback/operations", { preHandler }, async () => dependencies.playbackOperationsService.getSnapshot());
 
   for (const action of ["skip", "remove", "replay"] as const) {
-    app.post(`/playback/operations/:moduleId/:occurrenceId/${action}`, scoped, async (request, reply) => {
+    app.post(`/playback/operations/:moduleId/:occurrenceId/${action}`, { preHandler }, mapDomainErrors("playback-operations", async (request, reply) => {
       const identifiers = readIdentifiers(request.params);
       if (identifiers === null) return invalidRequest(reply);
       return await dependencies.playbackOperationsService[action](identifiers.moduleId, identifiers.occurrenceId);
-    });
+    }));
   }
 
-  app.post("/playback/operations/:moduleId/clear", scoped, async (request, reply) => {
+  app.post("/playback/operations/:moduleId/clear", { preHandler }, mapDomainErrors("playback-operations", async (request, reply) => {
     const moduleId = readModuleId(request.params);
     const payload = readClearPayload(request.body);
     if (moduleId === null || payload === null) return invalidRequest(reply);
@@ -43,14 +42,14 @@ export function registerPlaybackOperationsRoutes(
       payload.expectedPendingCount,
       payload.observedRevision
     );
-  });
+  }));
 
-  app.post("/playback/operations/:moduleId/pause", scoped, async (request, reply) => {
+  app.post("/playback/operations/:moduleId/pause", { preHandler }, mapDomainErrors("playback-operations", async (request, reply) => {
     const moduleId = readModuleId(request.params);
     const paused = readPaused(request.body);
     if (moduleId === null || paused === null) return invalidRequest(reply);
     return await dependencies.playbackOperationsService.setModulePaused(moduleId, paused);
-  });
+  }));
 }
 
 function readIdentifiers(params: unknown): { readonly moduleId: string; readonly occurrenceId: string } | null {

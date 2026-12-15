@@ -94,8 +94,8 @@ const providerErrors: readonly DomainErrorMapping[] = [
 
 /**
  * Domain error → HTTP response, per route family, first match wins. A route opts
- * in with `errorHandler: domainErrorHandler(scope)`; the app's error handler maps
- * `global`. Errors no entry matches stay logged 500s.
+ * in by wrapping its handler in `mapDomainErrors(scope, handler)`; the app's error
+ * handler maps `global`. Errors no entry matches stay logged 500s.
  */
 export const domainErrorTable = {
   global: [
@@ -248,13 +248,19 @@ export function mapDomainError(error: unknown, scope: keyof typeof domainErrorTa
 }
 
 /**
- * Route `errorHandler` option for one scope. Fastify chains it before the app's
- * handler: a mapped error is answered here, any other goes on to the app's handler.
+ * Wraps a route handler so a domain error it throws is answered from its scope.
+ * Only the handler's own work is covered, as the per-route catch blocks did: hook,
+ * body-parser and serialization failures, and errors no entry matches, go on to the
+ * app's error handler unchanged.
  */
-export function domainErrorHandler(scope: DomainErrorScope) {
-  return (error: unknown, _request: FastifyRequest, reply: FastifyReply) => {
-    const mapped = mapDomainError(error, scope);
-    if (mapped === undefined) throw error;
-    return reply.status(mapped.statusCode).send(mapped.body);
+export function mapDomainErrors(scope: DomainErrorScope, handler: (request: FastifyRequest, reply: FastifyReply) => unknown) {
+  return async (request: FastifyRequest, reply: FastifyReply): Promise<unknown> => {
+    try {
+      return await handler(request, reply);
+    } catch (error) {
+      const mapped = mapDomainError(error, scope);
+      if (mapped === undefined) throw error;
+      return reply.status(mapped.statusCode).send(mapped.body);
+    }
   };
 }

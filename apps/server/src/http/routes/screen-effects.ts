@@ -1,7 +1,7 @@
 import { screenEffectDocumentSchema, screenEffectSetInputSchema } from "@stream-jams/core";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import type { EffectManagementService } from "../../modules/screen-effects/effect-management-service.js";
-import { domainErrorHandler } from "../domain-error-table.js";
+import { mapDomainErrors } from "../domain-error-table.js";
 
 export interface ScreenEffectRouteDependencies {
   readonly effectSets?: Pick<EffectManagementService, "listSets" | "createSet" | "renameSet" | "activateSet" | "removeSet">;
@@ -18,67 +18,66 @@ export function registerScreenEffectRoutes(
   dependencies: ScreenEffectRouteDependencies
 ): void {
   const preHandler = [dependencies.managementRateLimitPreHandler, dependencies.managementAuthPreHandler];
-  const scoped = { preHandler, errorHandler: domainErrorHandler("screen-effects") };
 
   const sets = dependencies.effectSets;
   if (sets !== undefined) {
     app.get("/screen-effect-sets", { preHandler }, async () => sets.listSets());
-    app.post("/screen-effect-sets", scoped, async (request, reply) => {
+    app.post("/screen-effect-sets", { preHandler }, mapDomainErrors("screen-effects", async (request, reply) => {
       const body = readObject(request.body, ["id", "name", "sourceId"]);
       const input = screenEffectSetInputSchema.parse({ id: body.id, name: body.name });
       const sourceId = body.sourceId === undefined ? undefined : parseEffectId(body.sourceId);
       return reply.status(201).send(await sets.createSet(input, sourceId));
-    });
-    app.put("/screen-effect-sets/:effectId", scoped, async (request) => {
+    }));
+    app.put("/screen-effect-sets/:effectId", { preHandler }, mapDomainErrors("screen-effects", async (request) => {
       const body = readObject(request.body, ["name"]);
       const input = screenEffectSetInputSchema.parse({ id: readEffectId(request.params), name: body.name });
       return await sets.renameSet(input.id, input.name);
-    });
-    app.post("/screen-effect-sets/:effectId/activate", scoped, async (request, reply) => {
+    }));
+    app.post("/screen-effect-sets/:effectId/activate", { preHandler }, mapDomainErrors("screen-effects", async (request, reply) => {
       const body = readObject(request.body, ["confirmLiveImpact"]);
       await sets.activateSet(readEffectId(request.params), body.confirmLiveImpact === true);
       return reply.status(204).send();
-    });
-    app.delete("/screen-effect-sets/:effectId", scoped, async (request, reply) => {
+    }));
+    app.delete("/screen-effect-sets/:effectId", { preHandler }, mapDomainErrors("screen-effects", async (request, reply) => {
       await sets.removeSet(readEffectId(request.params));
       return reply.status(204).send();
-    });
+    }));
   }
 
   app.get("/screen-effects", { preHandler }, async () => dependencies.effectManagementService.list());
 
-  app.get("/screen-effects/:effectId", scoped, async (request) =>
-    await dependencies.effectManagementService.get(readEffectId(request.params)));
+  app.get("/screen-effects/:effectId", { preHandler }, mapDomainErrors("screen-effects", async (request) =>
+    await dependencies.effectManagementService.get(readEffectId(request.params))));
 
-  app.post("/screen-effects", scoped, async (request, reply) => {
+  app.post("/screen-effects", { preHandler }, mapDomainErrors("screen-effects", async (request, reply) => {
     const document = screenEffectDocumentSchema.parse(request.body);
     const query = readObject(request.query, ["set"]);
     const setId = query.set === undefined ? undefined : parseEffectId(query.set);
     return reply.status(201).send(await dependencies.effectManagementService.create(document, setId));
-  });
+  }));
 
-  app.put("/screen-effects/:effectId", scoped, async (request) => {
+  app.put("/screen-effects/:effectId", { preHandler }, mapDomainErrors("screen-effects", async (request) => {
     const input = parseUpdateRequest(request.body);
     return await dependencies.effectManagementService.update(
       readEffectId(request.params),
       input.document,
       input.confirmLiveImpact
     );
-  });
+  }));
 
-  app.delete("/screen-effects/:effectId", scoped, async (request, reply) => {
+  app.delete("/screen-effects/:effectId", { preHandler }, mapDomainErrors("screen-effects", async (request, reply) => {
     await dependencies.effectManagementService.remove(readEffectId(request.params));
     return reply.status(204).send();
-  });
+  }));
 
-  app.post("/screen-effects/:effectId/test", scoped, async (request) => {
+  app.post("/screen-effects/:effectId/test", { preHandler }, mapDomainErrors("screen-effects", async (request) => {
     const input = parseTestRequest(request.body);
     return await dependencies.effectManagementService.test(
       readEffectId(request.params),
       input.variantId,
       input.confirmLiveImpact
     );
-  });
+  }));
 }
 
 function readEffectId(params: unknown): string {
