@@ -112,7 +112,8 @@ function ManagementAppContent(apis: Omit<ManagementPageContext, "onNavigate">) {
           aria-label={`${definition.title} content`}
           className={definition.focused ? "management-route-content management-route-content--focused" : "management-route-content"}
         >
-          <Suspense fallback={<p role="status">{loading}</p>}>{page}</Suspense>
+          {/* Keyed so the previous page unmounts at once instead of staying hidden while the next one loads. */}
+          <Suspense key={navigation.route.id} fallback={<p role="status">{loading}</p>}>{page}</Suspense>
         </section>
       </main>
       {navigation.guard}

@@ -48,6 +48,7 @@ test("production Fastify shell loads hashed management route assets", async ({ p
   expect(response?.headers()["x-frame-options"]).toBe("DENY");
   await expect(page.locator("main.management-main")).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Primary" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Setup readiness" })).toBeVisible();
   const resources = await page.evaluate(() => performance.getEntriesByType("resource")
     .map((entry) => new URL(entry.name).pathname)
     .filter((path) => path.endsWith(".js") || path.endsWith(".css")));
@@ -60,7 +61,8 @@ test("production Fastify shell loads hashed management route assets", async ({ p
   if (bootstrap === undefined || management === undefined) {
     throw new Error("Production web manifest is missing the bootstrap or management route entry.");
   }
-  const expectedResources = collectStaticResources(manifest, "src/App.tsx");
+  // Every page is its own chunk, so opening Home loads the shell and Home and no other page.
+  const expectedResources = collectStaticResources(manifest, "src/App.tsx", "src/management/home/HomePanel.tsx");
   const loadedResources = [...new Set(resources)].sort();
 
   expect(expectedResources.some((path) => path.endsWith(".js"))).toBe(true);
@@ -77,7 +79,7 @@ test("production Fastify shell loads hashed management route assets", async ({ p
 
 function collectStaticResources(
   manifest: Readonly<Record<string, { readonly file: string; readonly css?: readonly string[]; readonly imports?: readonly string[] }>>,
-  startKey: string
+  ...startKeys: readonly string[]
 ): string[] {
   const visited = new Set<string>();
   const resources = new Set<string>();
@@ -90,7 +92,7 @@ function collectStaticResources(
     for (const cssFile of entry.css ?? []) resources.add(`/${cssFile}`);
     for (const importedKey of entry.imports ?? []) visit(importedKey);
   };
-  visit(startKey);
+  startKeys.forEach(visit);
   return [...resources].sort();
 }
 
