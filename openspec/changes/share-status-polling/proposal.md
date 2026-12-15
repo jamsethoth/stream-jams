@@ -2,7 +2,7 @@
 
 ## Why
 
-Eleven management and operator loops poll runtime status, and each page wrote its own loop. The loops disagree on whether they pause in a hidden tab, refresh when the tab returns, back off after errors, and label retained state as stale. So the same outage looks and behaves differently from page to page. `docs/ui-guidelines.md` "Status Freshness" asks for one behaviour. Each page must update at least every five seconds while visible. When a refresh fails, the page keeps the last known state, labels it stale, and shows an actionable error.
+Sixteen management and operator loops poll runtime status, and each page wrote its own loop. The loops disagree on whether they pause in a hidden tab, refresh when the tab returns, back off after errors, and label retained state as stale. So the same outage looks and behaves differently from page to page. `docs/ui-guidelines.md` "Status Freshness" asks for one behaviour. Each page must update at least every five seconds while visible. When a refresh fails, the page keeps the last known state, labels it stale, and shows an actionable error.
 
 This is candidate 10 of the architecture review of 2026-12-14 (`C:\StreamJamsDev\briefs\architecture-review-2026-12-14-stream-jams.html`, card `c10`).
 
@@ -22,6 +22,15 @@ This is candidate 10 of the architecture review of 2026-12-14 (`C:\StreamJamsDev
 | Timers states and sources | 5 s | yes, no refresh on return | yes | yes | no | last value + stale banner |
 | Video queue | 1.5 s | yes, refreshes on return | yes, and during a command | yes | doubling to 15 s | last value + banner |
 | Operator playback and timers | 2 s | yes, refreshes on return | yes, and during a command | yes | doubling to 15 s | last value + stale banners |
+
+Data overlays (#182) merged while this change was in review and added four more loops, converted here too:
+
+| Loop | Interval | Pauses when hidden | Skips while in flight | Discards stale responses | Backs off after errors | Shown on error |
+| --- | --- | --- | --- | --- | --- | --- |
+| Data definitions | 5 s | yes, refreshes on return | yes, and during a command | by revision | no | last value + stale text |
+| Twitch data sources | 5 s | yes, no refresh on return | yes, and during a command | yes | no | last value + stale text |
+| Data template picker source status | 5 s | no | yes | on unmount only | no | "status unavailable" and apply blocked |
+| Operator Data | 2 s | yes, no refresh on return | yes, and during a command | yes | no | last value + stale text |
 
 Not counted as status polling, and unchanged:
 
@@ -47,7 +56,8 @@ On 2026-12-14 the maintainer chose:
   - `invalidate`, which discards an in-flight response while a page command runs;
   - `markFresh`, used after a page applied a fresh server response itself;
   - `onValue`, for pages that merge polled status into their own state;
-  - `canPoll`, which skips ticks while a page command is in flight.
+  - `canPoll`, which holds ticks and the tab-return refresh while a page command is in flight;
+  - `needsPolling`, which skips ticks while status is settled (Home) but still refreshes when the tab returns.
 - Pages say "poll this, every N seconds" and render value, stale flag and error. `useAudioStatus` becomes a thin wrapper.
 - The error is built once per outage. Later consecutive failures keep the first error and its reference, as Alert sets already did, so an outage writes one console line instead of one per failed request.
 - An explicit refresh never waits behind an in-flight request: the older response is discarded. Before, `useAudioStatus` waited for it, and Automation did not.
@@ -56,7 +66,9 @@ On 2026-12-14 the maintainer chose:
 ### Visible changes
 
 - Alert sets, Providers and Home stop polling while the tab is hidden and refresh at once when it returns.
-- Music desktop placement, Music sources and Timers refresh at once when the tab returns.
+- Music desktop placement, Music sources, Timers, Twitch data sources and Operator Data refresh at once when the tab returns.
+- The Data template picker stops checking Twitch source status while the tab is hidden and checks at once when it returns.
+- A successful command on Data definitions or Operator Data clears the stale message, because its response is current. A failed one no longer hides it.
 - Home and Providers show "Showing the last known … ; it may be stale." with their refresh error.
 - During an outage every page retries after 1, 2, 4 … intervals up to 15 s, so recovery can take up to 15 s to show.
 - A refresh failure on the Video queue reads "The video queue could not be refreshed" once a queue is shown. Before, it read "could not be loaded".
