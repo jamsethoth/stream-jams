@@ -24,6 +24,7 @@
 
 ## 5. Verification
 
-- [ ] 5.1 Lint, typecheck, web Vitest suite and Storybook gates.
-- [ ] 5.2 Playwright specs for the affected pages.
-- [ ] 5.3 Live check on the dev instance: a status page refreshes, pauses while hidden, and shows the agreed behaviour when the server stops.
+- [x] 5.1 Lint, typecheck, web Vitest suite and Storybook gates.
+- [x] 5.2 Playwright specs for the affected pages.
+- [x] 5.3 Live check on the dev instance: a status page refreshes, pauses while hidden, and shows the agreed behaviour when the server stops.
+- [x] 5.4 Raise the Operator bundle budget from 183.5 to 184.5 KiB gzip (main 183.35, this change 183.73; maintainer approved).
