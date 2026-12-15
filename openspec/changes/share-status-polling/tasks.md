@@ -34,4 +34,4 @@
 - [x] 6.1 Merge main and convert Data definitions, Twitch data sources, the template picker and Operator Data.
 - [x] 6.2 Hold the tab-return refresh during a page command; split Home's settled check into `needsPolling`.
 - [x] 6.3 Rerun lint, typecheck, the web Vitest suite, Storybook gates and Playwright on the merged branch.
-- [ ] 6.4 Settle the Operator bundle budget on top of main's 189.25 KiB (main 188.99, this change 189.34).
+- [x] 6.4 Raise the Operator bundle budget from main's 189.25 to 192 KiB gzip (main 188.99, this change 189.34; maintainer approved). This replaces 5.4.
