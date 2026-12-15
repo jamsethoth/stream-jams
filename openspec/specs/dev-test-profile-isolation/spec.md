@@ -34,8 +34,10 @@ In the `dev` and `test` profiles the system SHALL refuse to start, before openin
 - a resolved config, data, asset, backup or log path is inside the production root `~/.stream-jams` (compared case-insensitively on Windows after resolving links);
 - the configured port is 39187;
 - the credential prefix is `stream-jams`;
-- the Electron user data directory is the production profile;
+- the Electron user data directory is, or is inside, the production profile (compared the same way, after resolving links);
 - the data directory holds a profile marker that says `production`.
+
+The server, the desktop host and the test guard SHALL take the production locations, the containment comparison and the test credential prefix from one shared module.
 
 #### Scenario: Dev pointed at production data
 - **WHEN** a `dev` config sets `storage.dataDirectory` to `~/.stream-jams/data`
@@ -48,6 +50,10 @@ In the `dev` and `test` profiles the system SHALL refuse to start, before openin
 #### Scenario: Path differs only by case or a junction
 - **WHEN** a `test` data directory resolves to the production data directory through different letter case or a directory junction
 - **THEN** startup fails as if the production path had been given directly
+
+#### Scenario: Electron profile reached through a junction
+- **WHEN** the `dev` desktop's Electron user data directory, or a folder on its path, is a junction or symlink to the production Electron profile
+- **THEN** the desktop host refuses to start, naming the production Electron profile
 
 ### Requirement: Profile Markers Guard Data Directories
 Every runtime SHALL write `profile.json` with its profile into a data directory that has no marker. The production profile SHALL refuse a data directory marked `dev` or `test`. `dev` and `test` SHALL refuse one marked `production`.
