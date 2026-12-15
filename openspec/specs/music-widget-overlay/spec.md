@@ -167,7 +167,7 @@ Music SHALL render through ordinary landscape/vertical module browser routes and
 - **AND** empty/disabled output still advertises the same saved canvas geometry
 
 ### Requirement: Live Failures Are Transparent And Preview Is Isolated
-Empty, disconnected, authentication-failed, stale, malformed or disabled Music output SHALL be transparent without setup text, debug details or secrets. Management SHALL expose actionable status and mark retained evidence stale. Local mock preview SHALL use the production renderer and SHALL never publish fixture data to ordinary recipients or change the selected provider. Public Music test output SHALL remain retired.
+Empty, disconnected, authentication-failed, stale, malformed or disabled Music output SHALL be transparent without setup text, debug details or secrets. Management SHALL expose actionable status and mark retained evidence stale. Local mock preview SHALL use the production renderer and SHALL never publish fixture data to ordinary recipients or change the selected provider. Public Music test output SHALL remain retired. While the selected source is connected, fresh and reporting a track, whether playing or paused, the management preview SHALL render that track and its artwork through the production renderer and update as it changes; otherwise it SHALL render the sample track. The preview SHALL read live playback only through authorized management routes and SHALL NOT publish to ordinary recipients.
 
 #### Scenario: Source fails during live output
 - **WHEN** Pear disconnects or requires authentication
@@ -177,6 +177,11 @@ Empty, disconnected, authentication-failed, stale, malformed or disabled Music o
 #### Scenario: User previews appearance with mock metadata
 - **WHEN** the user previews a mock track with unsaved appearance settings
 - **THEN** only the local preview changes and ordinary provider/settings remain intact
+
+#### Scenario: Preview follows the playing track
+- **WHEN** the selected source is connected and reports a playing or paused track while the Music page is open
+- **THEN** the layout preview shows that track's title, artists, album and artwork with the unsaved appearance settings
+- **AND** it returns to the sample track when the source disconnects, goes stale or stops reporting a track
 
 ### Requirement: Music Management Uses Existing UX Conventions
 Management SHALL expose Music source setup, pair/test/reconnect, selection, module enablement, saved appearance and output links through the existing shell and typed API clients. Setup SHALL show validation failures inline; status SHALL refresh at least every five seconds while visible; failed refresh SHALL retain clearly stale evidence. Controls SHALL have accessible names, keyboard support, loading/empty/error states and explicit unsaved-change behavior.

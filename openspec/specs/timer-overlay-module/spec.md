@@ -109,7 +109,7 @@ The Timers module SHALL produce normalized visual snapshots for landscape and ve
 
 ### Requirement: Timer Stack Presentation Is Configurable And Deterministic
 
-Each landscape/vertical target profile SHALL store independent bounded card geometry, appearance, vertical/horizontal orientation and a visible maximum from 1 through 12. Desktop placement/scale SHALL be separate from content geometry. Browser slots SHALL have fixed configured dimensions independent of active count and reserve the overflow badge outside the visible slot count. Default/migrated appearance SHALL match existing bounded size-derived typography/spacing; explicit visual edits SHALL use the per-profile saved appearance. Labels SHALL remain single-line dynamically ellipsized, countdowns right-aligned and contents vertically centered. A default clock icon SHALL appear when no user icon is configured. The badge SHALL appear below vertical stacks and to the right of horizontal stacks, with fixed space and bounded text for large counts. Desktop continues to use landscape appearance; profile editing does not alter timer runtime state.
+Each landscape/vertical target profile SHALL store independent bounded card geometry, appearance, vertical/horizontal orientation and a visible maximum from 1 through 12. Desktop placement/scale SHALL be separate from content geometry. Browser slots SHALL have fixed configured dimensions independent of active count and reserve the overflow badge outside the visible slot count. Default/migrated appearance SHALL match existing bounded size-derived typography/spacing; explicit visual edits SHALL use the per-profile saved appearance. Labels SHALL remain single-line dynamically ellipsized, countdowns right-aligned and contents vertically centered. A default clock icon SHALL appear when no user icon is configured. The badge SHALL appear after the last visible card: below top-to-bottom stacks and to the right of left-to-right stacks, and at the opposite end when the stack direction is reversed, with fixed space and bounded text for large counts. Desktop continues to use landscape appearance; profile editing does not alter timer runtime state.
 
 #### Scenario: Running and paused timers share a region
 - **WHEN** several timers are active
@@ -183,3 +183,36 @@ Invalid timer presentation, missing assets, disconnected outputs, and cue failur
 #### Scenario: Region configuration is invalid
 - **WHEN** management submits out-of-bounds geometry, orientation, or visible capacity
 - **THEN** the save is rejected atomically and the prior configuration remains authoritative
+
+### Requirement: Timer Stack Direction Is Configurable
+Each Timer profile appearance SHALL offer four stack directions: top to bottom, bottom to top, left to right and right to left.
+
+A reversed direction SHALL place the first card in visible order at the bottom (vertical) or right (horizontal) end of the reserved footprint, with later cards stepping toward the start. In a reversed stack the overflow badge SHALL sit at the top (vertical) or left (horizontal) end, beyond the last visible card. Direction SHALL NOT change the sort order, the browser content canvas size, the reserved footprint or the saved desktop placement.
+
+Desktop placement MAY override the reverse flag for the desktop overlay only. When it has no override, the desktop overlay SHALL follow the profile appearance. Configurations saved without a direction SHALL keep the original top-to-bottom or left-to-right behaviour.
+
+#### Scenario: Bottom-anchored stack lists soonest timer at the bottom
+- **WHEN** the operator saves Bottom to top and six timers are active with four visible
+- **THEN** the browser source shows the timer with the least time remaining in the bottom slot and the next three above it
+- **AND** the "+2 more" badge sits above the topmost card, without changing the browser canvas size
+
+#### Scenario: Desktop keeps its own direction
+- **WHEN** the browser source direction is Bottom to top and the desktop direction is set to Top to bottom
+- **THEN** the desktop overlay lists the soonest timer at the top with the badge below the cards, and the browser source stays reversed
+
+#### Scenario: Older configuration keeps its direction
+- **WHEN** a saved Timer configuration has no direction
+- **THEN** it validates unchanged and renders top to bottom or left to right as before
+
+### Requirement: Timer Card Shadow Is Configurable
+Each Timer profile appearance SHALL offer a card shadow with X and Y offset, blur, spread and an RGBA color, using the same shadow fields as the Music widget. A fully transparent color SHALL mean no shadow.
+
+The browser content canvas SHALL reserve a transparent margin on each side sized from the shadow, and no margin when the shadow is off. Configurations saved without a shadow SHALL keep the original card shadow and the original 48/40/48/56px margin.
+
+#### Scenario: Shadow off starts the stack at the source corner
+- **WHEN** the operator turns the Timer shadow off and saves
+- **THEN** the browser source content canvas shrinks to the stack's footprint with no margin, so the first card of a top-to-bottom or left-to-right stack sits at its top-left corner
+
+#### Scenario: Older configuration keeps its shadow
+- **WHEN** a saved Timer configuration has no shadow
+- **THEN** cards render with the original shadow and the browser content canvas keeps its original size

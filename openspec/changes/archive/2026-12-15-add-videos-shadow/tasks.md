@@ -19,4 +19,4 @@
 
 - [x] 4.1 Core tests for validation, projection and canvas margin; overlay and editor unit tests; Storybook story.
 - [x] 4.2 Playwright: a saved shadow widens the live browser source and moves the box past the margin.
-- [ ] 4.3 Maintainer checks the Videos shadow, caption title, channel and font in OBS and on the Windows desktop overlay.
+- [x] 4.3 Maintainer checks the Videos shadow, caption title, channel and font in OBS and on the Windows desktop overlay. Checked December 15, 2026 at the maintainer's request with the packaged app in a disposable test profile, OBS 33.0.1 and a real monitor: a 640 x 460 box with a 16 px shadow margin gave a 672 x 492 source with an unclipped shadow, and turning the shadow off gave 640 x 460; the YouTube title, channel and requester and the Serif font showed in both outputs.

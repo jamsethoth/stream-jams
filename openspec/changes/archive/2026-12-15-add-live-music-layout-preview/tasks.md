@@ -16,4 +16,4 @@
 - [x] 3.1 Server unit and route tests, including unauthorized access.
 - [x] 3.2 Music API and page tests for live track, artwork and fallback.
 - [x] 3.3 Playwright test: preview follows a fixture Pear track and returns to the sample when playback stops.
-- [ ] 3.4 Maintainer plays music in Pear Desktop on Windows and sees the preview follow it.
+- [x] 3.4 Maintainer plays music in Pear Desktop on Windows and sees the preview follow it. Checked December 15, 2026 with the packaged app in a disposable test profile: the maintainer paired Pear Desktop, played a track, skipped to another and closed Pear; the preview showed each track with its artwork, then returned to the sample.
