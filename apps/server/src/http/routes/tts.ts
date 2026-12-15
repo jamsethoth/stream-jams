@@ -1,5 +1,6 @@
 import type { TtsProviderTestInput, TtsService } from "@stream-jams/core";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
+import { mapDomainErrors } from "../domain-error-table.js";
 import { sendHttpError } from "../errors.js";
 
 export interface TtsRouteDependencies {
@@ -12,7 +13,7 @@ export function registerTtsRoutes(app: FastifyInstance, dependencies: TtsRouteDe
   const preHandler = [dependencies.managementRateLimitPreHandler, dependencies.managementAuthPreHandler];
 
   app.get("/tts/providers", { preHandler }, async () => dependencies.ttsService.listProviders());
-  app.post("/tts/test", { preHandler }, async (request, reply) => {
+  app.post("/tts/test", { preHandler }, mapDomainErrors("tts", async (request, reply) => {
     const input = parseTtsTestInput(request.body);
     if (input === null) {
       return sendHttpError(reply, 400, {
@@ -21,26 +22,8 @@ export function registerTtsRoutes(app: FastifyInstance, dependencies: TtsRouteDe
       });
     }
 
-    try {
-      return await dependencies.ttsService.testProvider(input);
-    } catch (error) {
-      if (isTtsClientError(error)) {
-        return sendHttpError(reply, 400, {
-          code: error.code,
-          message: error.message
-        });
-      }
-
-      if (isTtsProviderFailureError(error)) {
-        return sendHttpError(reply, 502, {
-          code: error.code,
-          message: error.message
-        });
-      }
-
-      throw error;
-    }
-  });
+    return dependencies.ttsService.testProvider(input);
+  }));
 }
 
 function parseTtsTestInput(body: unknown): TtsProviderTestInput | null {
@@ -75,18 +58,6 @@ function parseTtsTestInput(body: unknown): TtsProviderTestInput | null {
     volume,
     metadata
   };
-}
-
-function isTtsClientError(error: unknown): error is Error & { readonly code: string } {
-  return isTtsErrorWithCode(error, "UNKNOWN_TTS_PROVIDER") || isTtsErrorWithCode(error, "UNSUPPORTED_TTS_OPTION");
-}
-
-function isTtsProviderFailureError(error: unknown): error is Error & { readonly code: string } {
-  return isTtsErrorWithCode(error, "TTS_PROVIDER_FAILURE");
-}
-
-function isTtsErrorWithCode(error: unknown, code: string): error is Error & { readonly code: string } {
-  return error instanceof Error && "code" in error && error.code === code;
 }
 
 function parseNullableString(value: unknown): string | null | undefined {

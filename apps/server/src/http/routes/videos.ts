@@ -2,11 +2,10 @@ import { z } from "zod";
 import type { FastifyInstance, FastifyReply, FastifyRequest, preHandlerHookHandler } from "fastify";
 import { type VideoQueuePurpose, type VideoQueueResponse, type VideoSubmissionResult } from "@stream-jams/core";
 import { getAutomationGrant } from "../middleware/automation-security.js";
+import { mapDomainErrors } from "../domain-error-table.js";
 import { sendHttpError } from "../errors.js";
-import { VideoQueueConflictError } from "../../modules/videos/video-queue-repository.js";
-import { VideoQueueCommandError, type VideoItemCommand, type VideoQueueCommand } from "../../modules/videos/video-queue-service.js";
-import type { VideoRequestContext, VideoRequestResult, VideoRequeueResult } from "../../modules/videos/video-request-intake.js";
-import { ManualSubmissionRejectedError } from "../../modules/events/manual-event-service.js";
+import type { VideoItemCommand, VideoQueueCommand } from "../../modules/videos/video-queue-service.js";
+import { RetiredVideoTestError, VideoScopeError, type VideoRequestContext, type VideoRequestResult, type VideoRequeueResult } from "../../modules/videos/video-request-intake.js";
 
 export type VideoRequeueOutcome =
   | { readonly status: "accepted"; readonly queue: VideoQueueResponse }
@@ -58,24 +57,24 @@ export function registerVideoRoutes(app: FastifyInstance, dependencies: VideoRou
   const automation = { preHandler: dependencies.automationAuthPreHandler, bodyLimit: 4_096 };
   const { videos } = dependencies;
 
-  app.get("/videos/live/submissions/:busId", management, async (request, reply) => handle(reply, () => lookupSubmission(videos, request, reply)));
-  app.get("/automation/v1/videos/live/submissions/:busId", automation, async (request, reply) => handle(reply, () => {
+  app.get("/videos/live/submissions/:busId", management, mapDomainErrors("videos", (request, reply) => lookupSubmission(videos, request, reply)));
+  app.get("/automation/v1/videos/live/submissions/:busId", automation, mapDomainErrors("videos", (request, reply) => {
     requireScope(request, "videos:read");
     return lookupSubmission(videos, request, reply);
   }));
 
-  app.get("/videos/:purpose", management, async (request, reply) => handle(reply, () => videos.response(readPurpose(request))));
-  app.post("/videos/:purpose/requests", management, async (request, reply) => handle(reply, async () => {
+  app.get("/videos/:purpose", management, mapDomainErrors("videos", (request) => videos.response(readPurpose(request))));
+  app.post("/videos/:purpose/requests", management, mapDomainErrors("videos", async (request, reply) => {
     const via = submitterSchema.catch("management").parse((request.query as { readonly from?: unknown } | undefined)?.from);
     rejectRetiredPurpose(request.query);
     return submitted(reply, await videos.submit(readPurpose(request), withoutLivePurpose(request.body), { via, mayAutoplay: true }));
   }));
-  app.post("/videos/:purpose/commands", management, async (request, reply) => handle(reply, () => {
+  app.post("/videos/:purpose/commands", management, mapDomainErrors("videos", (request) => {
     const body = commandBodySchema.parse(request.body);
     return videos.command(readPurpose(request), body.expectedRevision, body.command);
   }));
   // Replay from Recent. Management and the Operator only; the automation API has no replay.
-  app.post("/videos/:purpose/recent/requeue", management, async (request, reply) => handle(reply, async () => {
+  app.post("/videos/:purpose/recent/requeue", management, mapDomainErrors("videos", async (request, reply) => {
     const via = submitterSchema.catch("management").parse((request.query as { readonly from?: unknown } | undefined)?.from);
     const purpose = readPurpose(request);
     const body = requeueBodySchema.parse(request.body);
@@ -83,32 +82,29 @@ export function registerVideoRoutes(app: FastifyInstance, dependencies: VideoRou
     if (result.status === "accepted") return result.queue;
     return reply.status(result.reason === "module-disabled" ? 409 : 422).send({ error: { code: "VIDEO_REQUEST_REJECTED", message: requeueRejectionMessage(result.reason), reason: result.reason }, fields: [] });
   }));
-  app.post("/videos/:purpose/current/:action", management, async (request, reply) => handle(reply, () => control(videos, request)));
+  app.post("/videos/:purpose/current/:action", management, mapDomainErrors("videos", (request) => control(videos, request)));
 
-  app.get("/automation/v1/videos/:purpose", automation, async (request, reply) => handle(reply, () => {
+  app.get("/automation/v1/videos/:purpose", automation, mapDomainErrors("videos", (request, reply) => {
     requireScope(request, "videos:read");
     reply.header("cache-control", "no-store");
     return videos.response(readPurpose(request));
   }));
-  app.post("/automation/v1/videos/:purpose/requests", automation, async (request, reply) => handle(reply, async () => {
+  app.post("/automation/v1/videos/:purpose/requests", automation, mapDomainErrors("videos", async (request, reply) => {
     requireScope(request, "videos:submit");
     const mayAutoplay = getAutomationGrant(request).scopes.includes("videos:control");
     rejectRetiredPurpose(request.query);
     return submitted(reply, await videos.submit(readPurpose(request), withoutLivePurpose(request.body), { via: "automation", mayAutoplay, scopes: getAutomationGrant(request).scopes }));
   }));
-  app.post("/automation/v1/videos/:purpose/commands", automation, async (request, reply) => handle(reply, () => {
+  app.post("/automation/v1/videos/:purpose/commands", automation, mapDomainErrors("videos", (request) => {
     requireScope(request, "videos:control");
     const body = commandBodySchema.parse(request.body);
     return videos.command(readPurpose(request), body.expectedRevision, body.command);
   }));
-  app.post("/automation/v1/videos/:purpose/current/:action", automation, async (request, reply) => handle(reply, () => {
+  app.post("/automation/v1/videos/:purpose/current/:action", automation, mapDomainErrors("videos", (request) => {
     requireScope(request, "videos:control");
     return control(videos, request);
   }));
 }
-
-class VideoScopeError extends Error {}
-class RetiredVideoTestError extends Error {}
 
 function requireScope(request: FastifyRequest, scope: "videos:read" | "videos:submit" | "videos:control"): void {
   if (!getAutomationGrant(request).scopes.includes(scope)) throw new VideoScopeError();
@@ -161,22 +157,6 @@ function rejectionMessage(reason: Extract<VideoRequestResult, { status: "rejecte
 
 function requeueRejectionMessage(reason: Extract<VideoRequeueOutcome, { status: "rejected" }>["reason"]): string {
   return reason === "module-disabled" ? rejectionMessage(reason) : "That link is no longer allowed. Add its host in Videos settings to replay it.";
-}
-
-async function handle(reply: FastifyReply, work: () => unknown): Promise<unknown> {
-  try {
-    return await work();
-  } catch (error) {
-    if (error instanceof RetiredVideoTestError) return sendHttpError(reply, 410, { code: "VIDEO_TEST_RETIRED", message: "The isolated Videos test queue was retired. Refresh the live queue and use /videos/live; remove purpose selectors before submitting explicitly." });
-    if (error instanceof ManualSubmissionRejectedError) return reply.status(error.reason === "forbidden" ? 403 : 422).send({ error: { code: "MANUAL_SUBMISSION_REJECTED", message: error.message, referenceId: error.referenceId } });
-    if (error instanceof VideoScopeError) return sendHttpError(reply, 403, { code: "AUTOMATION_SCOPE_REQUIRED", message: "This installation has not been granted this operation." });
-    if (error instanceof z.ZodError) return sendHttpError(reply, 400, { code: "VIDEO_INVALID_INPUT", message: "Invalid video request. Refresh and try again." });
-    if (error instanceof VideoQueueConflictError) return sendHttpError(reply, 409, { code: "VIDEO_QUEUE_CONFLICT", message: "The video queue changed. Refresh before trying again." });
-    if (error instanceof VideoQueueCommandError) {
-      return sendHttpError(reply, error.code === "invalid-order" ? 400 : error.code === "queue-full" ? 429 : 409, { code: "VIDEO_QUEUE_COMMAND_REJECTED", message: error.message, reason: error.code });
-    }
-    throw error;
-  }
 }
 
 /** `purpose=live` names the only queue and is accepted and ignored; any other purpose was retired (410). */
