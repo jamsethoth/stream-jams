@@ -255,21 +255,24 @@ export class TwitchEventSource implements EventSource {
 
   async #recordRuntimeError(message: string, exception?: unknown, reason?: EventSourceStatusReason): Promise<void> {
     const referenceId = this.#generateReferenceId();
-    this.#runtimeError = {
+    const runtimeError: RuntimeSyncError = {
       message,
       occurredAt: this.#now().toISOString(),
       referenceId,
       ...(reason === undefined ? {} : { reason })
     };
+    this.#runtimeError = runtimeError;
     try {
       await this.#onDiagnostic({ message, referenceId, ...(exception === undefined ? {} : { exception }) });
     }
     // error-provenance: allow expected -- failure is intentionally converted to the bounded fallback at this boundary
     catch {
+      // A disconnect or reconnect while logging cleared this error; the fallback must not bring it back.
+      if (this.#runtimeError !== runtimeError) return;
       // The reason belongs to the original message, which this replaces.
       this.#runtimeError = {
         message: "Twitch EventSub diagnostics logging failed",
-        occurredAt: this.#runtimeError.occurredAt,
+        occurredAt: runtimeError.occurredAt,
         referenceId
       };
     }

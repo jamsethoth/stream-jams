@@ -6,10 +6,10 @@ export interface EventSourceContractHarness {
   /** Makes a registration of this source's kind active or inactive. */
   setActive(active: boolean): void;
   /**
-   * Starts delivering one event that intake will reject, holding it in intake. The returned function lets intake
-   * reject it and resolves once the source has handled the outcome.
+   * Starts delivering one event that intake will reject, and resolves once intake holds it. The resolved function
+   * lets intake reject it and resolves once the source has handled the outcome.
    */
-  startRejectedEvent(): () => Promise<void>;
+  startRejectedEvent(): Promise<() => Promise<void>>;
   /** Makes the source's provider authorization need an update before it can connect. */
   requireAuthorizationUpdate?(): void;
 }
@@ -64,7 +64,7 @@ export function describeEventSourceContract(
       setActive(true);
       await source.syncActiveRegistration();
 
-      await startRejectedEvent()();
+      await (await startRejectedEvent())();
       expect(source.getStatus()).toMatchObject({ state: "connected", message: null, referenceId: null });
       expect(source.getWarnings()).toMatchObject({ rejectedEventCount: 1, lastRejectedAt: expect.any(String) });
       expect(source.getWarnings().lastRejectionReferenceId).not.toBeNull();
@@ -72,7 +72,7 @@ export function describeEventSourceContract(
       source.disconnect();
       expect(source.getWarnings()).toMatchObject({ rejectedEventCount: 0, lastRejectedAt: null, lastRejectionReferenceId: null });
 
-      await startRejectedEvent()();
+      await (await startRejectedEvent())();
       expect(source.getWarnings().rejectedEventCount).toBe(1);
       await source.syncActiveRegistration();
       expect(source.getWarnings()).toMatchObject({ rejectedEventCount: 0, lastRejectedAt: null, lastRejectionReferenceId: null });
@@ -83,13 +83,13 @@ export function describeEventSourceContract(
       setActive(true);
       await source.syncActiveRegistration();
 
-      const finishStale = startRejectedEvent();
+      const finishStale = await startRejectedEvent();
       source.disconnect();
       await source.syncActiveRegistration();
       await finishStale();
       expect(source.getWarnings().rejectedEventCount).toBe(0);
 
-      await startRejectedEvent()();
+      await (await startRejectedEvent())();
       expect(source.getWarnings().rejectedEventCount).toBe(1);
     });
 

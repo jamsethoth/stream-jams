@@ -13,6 +13,7 @@ describeEventSourceContract("Twitch EventSub", async () => {
   let active = false;
   let account = connectedAccount;
   let hold = Promise.resolve();
+  let entered = () => {};
   const secretStore = new InMemorySecretStore();
   await secretStore.setSecret(createTwitchTokenSecretRef("141981764", "access_token"), "access-token-1");
   const eventSubClient = new RecordingEventSubClient();
@@ -27,6 +28,7 @@ describeEventSourceContract("Twitch EventSub", async () => {
     clientId: "client-id",
     eventSubClient,
     intake: intakeFrom(async () => {
+      entered();
       await hold;
       return rejected;
     }),
@@ -36,10 +38,12 @@ describeEventSourceContract("Twitch EventSub", async () => {
   return {
     source,
     setActive: (next) => { active = next; },
-    startRejectedEvent() {
+    async startRejectedEvent() {
       let release = () => {};
       hold = new Promise((resolve) => { release = resolve; });
+      const held = new Promise<void>((resolve) => { entered = resolve; });
       const delivery = source.handleNotification({});
+      await held;
       return async () => {
         release();
         await delivery;
@@ -339,6 +343,54 @@ describe("TwitchEventSource", () => {
     await expect(service.handleNotification({})).rejects.toThrow("diagnostic log unavailable");
     expect(service.getStatus()).toMatchObject({ state: "connected", rejectedCount: 1, message: null, referenceId: null });
     expect(service.getWarnings()).toMatchObject({ rejectedEventCount: 1, lastRejectionReferenceId: null });
+  });
+
+  it("replaces the error with the logging failure, without its reason, when its diagnostic cannot be written", async () => {
+    const service = new TwitchEventSource({
+      registrations: twitchRegistrations(true),
+      accountRepository: new InMemoryTwitchAccountRepository({ ...connectedAccount, scopes: ["bits:read"] }),
+      clientId: "client-id",
+      eventSubClient: new RecordingEventSubClient(),
+      intake: intakeFrom(unusedIngest),
+      generateReferenceId: () => "ref-twitch-scopes",
+      onDiagnostic: async () => { throw new Error("log unavailable"); },
+      secretStore: new InMemorySecretStore()
+    });
+
+    await service.connectStoredAccount();
+
+    expect(service.getStatus()).toMatchObject({
+      state: "error",
+      message: "Twitch EventSub diagnostics logging failed",
+      referenceId: "ref-twitch-scopes"
+    });
+    expect(service.getStatus().reason).toBeUndefined();
+  });
+
+  it("stays idle when its diagnostic fails to write after Stream Jams disconnected it", async () => {
+    let failDiagnostic: (error: Error) => void = () => {};
+    let diagnosticStarted = () => {};
+    const started = new Promise<void>((resolve) => { diagnosticStarted = resolve; });
+    const service = new TwitchEventSource({
+      registrations: twitchRegistrations(true),
+      accountRepository: new InMemoryTwitchAccountRepository(null),
+      clientId: "client-id",
+      eventSubClient: new RecordingEventSubClient(),
+      intake: intakeFrom(unusedIngest),
+      onDiagnostic: () => new Promise((_resolve, reject) => {
+        failDiagnostic = reject;
+        diagnosticStarted();
+      }),
+      secretStore: new InMemorySecretStore()
+    });
+
+    const connecting = service.connectStoredAccount();
+    await started;
+    service.disconnect();
+    failDiagnostic(new Error("log unavailable"));
+
+    await expect(connecting).resolves.toMatchObject({ state: "idle", message: null, referenceId: null });
+    expect(service.getStatus()).toMatchObject({ state: "idle", message: null, referenceId: null });
   });
 
   it.each([

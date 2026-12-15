@@ -17,10 +17,12 @@ import {
 describeEventSourceContract("Streamer.bot", () => {
   const client = new FakeClient({ Twitch: supportedEvents });
   let hold = Promise.resolve();
+  let entered = () => {};
   const source = runtime({
     client,
     active: null,
     async ingestNormalizedEvent() {
+      entered();
       await hold;
       return { status: "rejected", message: "Streamer.bot event was invalid", referenceId: "ref-intake-rejected" };
     }
@@ -28,10 +30,12 @@ describeEventSourceContract("Streamer.bot", () => {
   return {
     source,
     setActive: (active) => source.setActive(active ? registration() : null),
-    startRejectedEvent() {
+    async startRejectedEvent() {
       let release = () => {};
       hold = new Promise((resolve) => { release = resolve; });
+      const held = new Promise<void>((resolve) => { entered = resolve; });
       const delivery = client.emit(validRaidEnvelope());
+      await held;
       return async () => {
         release();
         await delivery;
