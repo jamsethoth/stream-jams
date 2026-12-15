@@ -61,9 +61,9 @@ type AlertEditorCommands = Pick<
 
 export interface ManagementAlertRouteDependencies {
   readonly sendSavedAlertTest?: (action: Extract<ManualEventAction, { kind: "alert-saved-test" }>) => Promise<AlertEditorTestResult>;
-  readonly alertSets: AlertSetCommands;
-  readonly alertEditor: AlertEditorCommands;
-  readonly reportClientError: (
+  readonly alertSetManagementService: AlertSetCommands;
+  readonly alertEditorService: AlertEditorCommands;
+  readonly reportAlertEditorError: (
     alertId: string,
     input: AlertEditorErrorReportInput
   ) => Promise<AlertEditorErrorReportResult>;
@@ -75,7 +75,7 @@ export function registerManagementAlertRoutes(
   app: FastifyInstance,
   dependencies: ManagementAlertRouteDependencies
 ): void {
-  const { alertSets, alertEditor, reportClientError } = dependencies;
+  const { alertSetManagementService: alertSets, alertEditorService: alertEditor, reportAlertEditorError } = dependencies;
   const preHandler = dependencies.preHandlers;
   const generateErrorId = dependencies.generateServerErrorId ?? (() => `err_${randomUUID()}`);
   const errorContext = (
@@ -83,7 +83,7 @@ export function registerManagementAlertRoutes(
     setId: string | null,
     summary: string,
     nextStep: string
-  ) => ({ reportAlertEditorError: reportClientError, generateErrorId, alertId, setId, summary, nextStep });
+  ) => ({ reportAlertEditorError, generateErrorId, alertId, setId, summary, nextStep });
 
   app.get("/management/alert-sets", { preHandler }, async () =>
     parseList(await alertSets.listSets(), alertSetOverviewSchema)
@@ -297,7 +297,7 @@ export function registerManagementAlertRoutes(
   });
 
   app.post("/management/alerts/:alertId/editor/errors", { preHandler }, async (request) =>
-    alertEditorErrorReportResultSchema.parse(await reportClientError(
+    alertEditorErrorReportResultSchema.parse(await reportAlertEditorError(
       readParam(request.params, "alertId"),
       alertEditorErrorReportInputSchema.parse(request.body)
     ))

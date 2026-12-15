@@ -1,12 +1,13 @@
 import type { CreateOverlayKeyInput, OverlayAccessKeyRepository } from "@stream-jams/core";
-import { InMemoryOverlayAccessKeyRepository, LocalOverlayAccessService, hashOverlayRouteKey,
+import { LocalOverlayAccessService, hashOverlayRouteKey,
   type LocalOverlayAccessServiceOptions } from "../../modules/overlays/overlay-access-service.js";
+import { InMemoryOverlayAccessKeyRepository } from "../../test-support/in-memory-overlay-access-key-repository.js";
 
 /** Explicitly stores credentials created by a historical release; it does not mint through current admission. */
 export class HistoricalOverlayKeyFixture extends LocalOverlayAccessService {
   readonly #repository: OverlayAccessKeyRepository;
-  readonly #historicalOptions: LocalOverlayAccessServiceOptions;
-  constructor(options: LocalOverlayAccessServiceOptions = {}) {
+  readonly #historicalOptions: Partial<LocalOverlayAccessServiceOptions>;
+  constructor(options: Partial<LocalOverlayAccessServiceOptions> = {}) {
     const repository = options.repository ?? new InMemoryOverlayAccessKeyRepository();
     super({ ...options, repository });
     this.#repository = repository;

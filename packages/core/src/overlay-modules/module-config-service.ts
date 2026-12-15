@@ -119,24 +119,6 @@ export class DefaultOverlayModuleConfigService implements OverlayModuleConfigSer
   }
 }
 
-export class InMemoryOverlayModuleConfigRepository implements OverlayModuleConfigRepository {
-  readonly #configsByModuleId = new Map<string, OverlayModuleConfig>();
-
-  constructor(configs: readonly OverlayModuleConfig[] = []) {
-    for (const config of configs) {
-      this.#configsByModuleId.set(config.moduleId, config);
-    }
-  }
-
-  async getModuleConfig(moduleId: string): Promise<OverlayModuleConfig | null> {
-    return this.#configsByModuleId.get(moduleId) ?? null;
-  }
-
-  async saveModuleConfig(config: OverlayModuleConfig): Promise<void> {
-    this.#configsByModuleId.set(config.moduleId, config);
-  }
-}
-
 function cloneConfig<TConfig>(config: TConfig): TConfig {
   return structuredClone(config);
 }

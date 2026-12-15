@@ -16,7 +16,7 @@ type AssetLibraryCommands = Pick<
 >;
 
 export interface ManagementAssetRouteDependencies {
-  readonly assets: AssetLibraryCommands;
+  readonly managementAssetLibraryService: AssetLibraryCommands;
   readonly preHandlers: preHandlerHookHandler[];
 }
 
@@ -24,7 +24,7 @@ export function registerManagementAssetRoutes(
   app: FastifyInstance,
   dependencies: ManagementAssetRouteDependencies
 ): void {
-  const { assets } = dependencies;
+  const { managementAssetLibraryService: assets } = dependencies;
   const preHandler = dependencies.preHandlers;
 
   app.get("/management/assets/library", { preHandler }, async () =>

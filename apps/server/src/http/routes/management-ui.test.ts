@@ -890,8 +890,10 @@ async function createApp() {
     getConfigurationBackupSummary: () => service.getConfigurationBackupSummary(),
     openDataFolder: () => service.openDataFolder(),
     clearOldLogs: () => service.clearOldLogs(),
-    managementAuthPreHandler: createTestManagementSecurity(managementSessionService),
-    managementRateLimitPreHandler: createLocalManagementRateLimitPreHandler({ limiter: managementRateLimiter }),
+    preHandlers: [
+      createLocalManagementRateLimitPreHandler({ limiter: managementRateLimiter }),
+      createTestManagementSecurity(managementSessionService)
+    ],
     generateServerErrorId: () => "err_settings_maintenance",
     serverErrorLogger: vi.fn()
   } as unknown as Parameters<typeof createServerApp>[0];

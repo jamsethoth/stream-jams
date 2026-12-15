@@ -3,7 +3,7 @@ import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import type { ManagementOverviewService } from "../../modules/providers/management-overview-service.js";
 
 export interface ManagementHomeRouteDependencies {
-  readonly overview: Pick<ManagementOverviewService, "getHomeSetupSummary">;
+  readonly managementOverviewService: Pick<ManagementOverviewService, "getHomeSetupSummary">;
   readonly preHandlers: preHandlerHookHandler[];
 }
 
@@ -12,6 +12,6 @@ export function registerManagementHomeRoutes(
   dependencies: ManagementHomeRouteDependencies
 ): void {
   app.get("/management/home", { preHandler: dependencies.preHandlers }, async () =>
-    homeSetupSummarySchema.parse(await dependencies.overview.getHomeSetupSummary())
+    homeSetupSummarySchema.parse(await dependencies.managementOverviewService.getHomeSetupSummary())
   );
 }

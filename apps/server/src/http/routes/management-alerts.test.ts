@@ -32,9 +32,9 @@ describe("management Alert Set routes over the SQLite aggregate store", () => {
     });
     const app = Fastify();
     registerManagementAlertRoutes(app, {
-      alertSets: service,
-      alertEditor: {} as never,
-      reportClientError: async () => { throw new Error("not used"); },
+      alertSetManagementService: service,
+      alertEditorService: {} as never,
+      reportAlertEditorError: async () => { throw new Error("not used"); },
       preHandlers: []
     });
 

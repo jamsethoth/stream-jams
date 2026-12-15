@@ -29,20 +29,20 @@ describe("alert routes", () => {
 
   it("publishes legacy sample tests once and omits client event identity", async () => {
     using database = createInMemoryStreamJamsDatabase();
-    const submitAlertSimulation = vi.fn(async () => ({ status: "accepted" as const, busId: "bus", eventId: "manual", consumers: [{ consumerId: "alerts", outcome: "admitted" as const, referenceId: null }] }));
-    const { app, authHeaders } = await createAppWithAlerts(database, { submitAlertSimulation });
+    const submitManualSimulation = vi.fn(async () => ({ status: "accepted" as const, busId: "bus", eventId: "manual", consumers: [{ consumerId: "alerts", outcome: "admitted" as const, referenceId: null }] }));
+    const { app, authHeaders } = await createAppWithAlerts(database, { submitManualSimulation });
     const response = await app.inject({ method: "POST", url: "/alerts/test", headers: authHeaders, payload: createSampleCheerEvent() });
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({ status: "accepted", busId: "bus", eventId: "manual", consumers: [{ consumerId: "alerts", outcome: "admitted", referenceId: null }] });
-    expect(submitAlertSimulation).toHaveBeenCalledOnce();
-    expect(submitAlertSimulation).toHaveBeenCalledWith({ action: { kind: "simulate-canonical", event: expect.objectContaining({ type: "cheer", metadata: { sample: true } }) } });
-    expect(submitAlertSimulation.mock.calls[0]).not.toHaveProperty("0.action.event.id");
+    expect(submitManualSimulation).toHaveBeenCalledOnce();
+    expect(submitManualSimulation).toHaveBeenCalledWith({ action: { kind: "simulate-canonical", event: expect.objectContaining({ type: "cheer", metadata: { sample: true } }) } });
+    expect(submitManualSimulation.mock.calls[0]).not.toHaveProperty("0.action.event.id");
   });
 
   it("protects legacy simulation and rejects forged targets before publication", async () => {
     using database = createInMemoryStreamJamsDatabase();
-    const submitAlertSimulation = vi.fn(async () => ({ status: "accepted" as const, busId: "bus", eventId: "manual", consumers: [] }));
-    const { app, authHeaders } = await createAppWithAlerts(database, { submitAlertSimulation });
+    const submitManualSimulation = vi.fn(async () => ({ status: "accepted" as const, busId: "bus", eventId: "manual", consumers: [] }));
+    const { app, authHeaders } = await createAppWithAlerts(database, { submitManualSimulation });
     const request = { method: "POST" as const, url: "/alerts/test", payload: createSampleCheerEvent() };
     expect((await app.inject(request)).statusCode).toBe(401);
     expect((await app.inject({ ...request, headers: { authorization: authHeaders.authorization! } })).statusCode).toBe(403);
@@ -50,7 +50,7 @@ describe("alert routes", () => {
     for (const forged of [{ recipients: ["desktop"] }, { sourceRegistrationId: "forged" }]) {
       expect((await app.inject({ ...request, headers: authHeaders, payload: { ...request.payload, ...forged } })).statusCode).toBe(400);
     }
-    expect(submitAlertSimulation).not.toHaveBeenCalled();
+    expect(submitManualSimulation).not.toHaveBeenCalled();
   });
 
   it("rejects missing management sessions before reading alert activation", async () => {
@@ -74,7 +74,7 @@ describe("alert routes", () => {
 async function createAppWithAlerts(
   database: StreamJamsDatabase,
   options: {
-    readonly submitAlertSimulation?: AlertRuleRouteDependencies["submitAlertSimulation"];
+    readonly submitManualSimulation?: AlertRuleRouteDependencies["submitManualSimulation"];
   } = {}
 ) {
   const alertService = createAlertService(database);
@@ -95,9 +95,9 @@ async function createAppWithAlerts(
       version: "1.2.3"
     },
     alertService,
-    ...(options.submitAlertSimulation === undefined
+    ...(options.submitManualSimulation === undefined
       ? {}
-      : { submitAlertSimulation: options.submitAlertSimulation }),
+      : { submitManualSimulation: options.submitManualSimulation }),
     managementAuthPreHandler: createTestManagementSecurity(managementSessionService),
     managementRateLimitPreHandler: createLocalManagementRateLimitPreHandler({ limiter: managementRateLimiter })
   });

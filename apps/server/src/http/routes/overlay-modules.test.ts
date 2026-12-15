@@ -1,8 +1,8 @@
 import {
   DefaultOverlayModuleConfigService,
-  InMemoryOverlayModuleConfigRepository,
   createDefaultOverlayModuleRegistry
 } from "@stream-jams/core";
+import { InMemoryOverlayModuleConfigRepository } from "@stream-jams/test-support";
 import { describe, expect, it } from "vitest";
 import { createOverlayModuleRouteTestApp as createServerApp } from "./test-support/route-test-app.js";
 import { LocalManagementSessionService } from "../../modules/auth/management-session-service.js";

@@ -31,6 +31,8 @@ import { effectOccurrenceKey } from "../screen-effects/effect-playback-coordinat
 
 const alertPlaybackId = (occurrenceId: string) => effectOccurrenceKey("alerts", occurrenceId);
 
+const playing: PlaybackSafetyState = { paused: false, muted: false, doNotDisturb: false };
+
 describe("PlaybackCoordinator", () => {
   it("records a watchdog expiry even when every stop succeeds", async () => {
     vi.useFakeTimers();
@@ -94,7 +96,7 @@ describe("PlaybackCoordinator", () => {
     coordinator.enqueueResolvedTest({ sourceEvent: event, alerts: [createResolvedAlert(event.id, "first", "first")] });
     coordinator.enqueueResolvedTest({ sourceEvent: event, alerts: [createResolvedAlert(event.id, "next", "next")] });
     expect(coordinator.completeCurrent().current?.id).toBe("queue-item-1");
-    await coordinator.skipCurrent();
+    await coordinator.skip("queue-item-1");
     ready.resolve({ deliveredClientIds: ["obs"], start: lateStart });
     await vi.waitFor(() => expect(nextStart).toHaveBeenCalledOnce());
     expect(lateStart).not.toHaveBeenCalled();
@@ -218,7 +220,7 @@ describe("PlaybackCoordinator", () => {
     const event = createCheerEvent({ id: "desktop-skip" });
     const alert = createResolvedAlert(event.id, "resolved", "instruction");
     coordinator.enqueueResolvedTest({ sourceEvent: event, alerts: [{ ...alert, desktopVisualEligible: true, overlayInstruction: { ...alert.overlayInstruction, targetProfileId: "landscape" } }] });
-    const skipped = coordinator.skipCurrent();
+    const skipped = coordinator.skip("queue-item-1");
     expect(desktop.stop).toHaveBeenCalledWith(alertPlaybackId("queue-item-1"));
     expect(coordinator.getSnapshot().current?.id).toBe("queue-item-1");
     finishStop(); await skipped;
@@ -501,7 +503,8 @@ describe("PlaybackCoordinator", () => {
       audio: [deviceAudio()]
     });
 
-    await expect(coordinator.skipCurrent()).resolves.toMatchObject({ current: null });
+    await expect(coordinator.skip("queue-item-1")).resolves.toBe(true);
+    expect(coordinator.getSnapshot().current).toBeNull();
     expect(audio.sink.stop).toHaveBeenCalledExactlyOnceWith(alertPlaybackId("queue-item-1"));
     expect(logError).toHaveBeenCalledWith(
       "Browser overlay playback instructions could not be stopped.",
@@ -546,14 +549,24 @@ describe("PlaybackCoordinator", () => {
     coordinator.enqueueResolvedTest({ sourceEvent: createCheerEvent({ id: "first" }), alerts: [], audio: [deviceAudio()] });
     coordinator.enqueueResolvedTest({ sourceEvent: createCheerEvent({ id: "next" }), alerts: [], audio: [deviceAudio()] });
 
-    const firstSkip = coordinator.skipCurrent();
-    const secondSkip = coordinator.skipCurrent();
+    const firstSkip = coordinator.skip("queue-item-1");
+    const secondSkip = coordinator.skip("queue-item-1");
 
-    expect(secondSkip).toBe(firstSkip);
     expect(audio.sink.stop).toHaveBeenCalledExactlyOnceWith(alertPlaybackId("queue-item-1"));
     stopped.resolve(undefined);
-    await Promise.all([firstSkip, secondSkip]);
+    await expect(Promise.all([firstSkip, secondSkip])).resolves.toEqual([true, true]);
     expect(coordinator.getSnapshot().current?.id).toBe("queue-item-2");
+    await coordinator.close();
+  });
+
+  it("rejects a skip for an occurrence that is no longer current without stopping playback", async () => {
+    const audio = audioFixture();
+    const coordinator = createCoordinator(audio.dependencies);
+    coordinator.enqueueResolvedTest({ sourceEvent: createCheerEvent(), alerts: [], audio: [deviceAudio()] });
+
+    await expect(coordinator.skip("queue-item-0")).resolves.toBe(false);
+    expect(audio.sink.stop).not.toHaveBeenCalled();
+    expect(coordinator.getSnapshot().current?.id).toBe("queue-item-1");
     await coordinator.close();
   });
 
@@ -567,7 +580,7 @@ describe("PlaybackCoordinator", () => {
     coordinator.enqueueResolvedTest({ sourceEvent: createCheerEvent({ id: "first" }), alerts: [], audio: [deviceAudio()] });
     coordinator.enqueueResolvedTest({ sourceEvent: createCheerEvent({ id: "next" }), alerts: [], audio: [deviceAudio()] });
 
-    const skipping = coordinator.skipCurrent();
+    const skipping = coordinator.skip("queue-item-1");
     const closing = coordinator.close();
     stopped.resolve(undefined);
     await Promise.all([skipping, closing]);
@@ -586,7 +599,7 @@ describe("PlaybackCoordinator", () => {
     const coordinator = createCoordinator(audio.dependencies);
     coordinator.enqueueResolvedTest({ sourceEvent: createCheerEvent(), alerts: [], audio: [deviceAudio()] });
 
-    await coordinator.mute();
+    await coordinator.applySafetyState({ ...playing, muted: true });
     preparation.resolve({
       unavailableRouteIds: [],
       batches: [{
@@ -639,7 +652,7 @@ describe("PlaybackCoordinator", () => {
       expect(audio.sink.stop).toHaveBeenCalledTimes(1);
       expect(coordinator.getSnapshot().current?.id).toBe("queue-item-1");
 
-      await coordinator.skipCurrent();
+      await coordinator.skip("queue-item-1");
       await vi.advanceTimersByTimeAsync(0);
       expect(audio.sink.play).toHaveBeenCalledTimes(2);
       expect(audio.sink.stop).toHaveBeenCalledTimes(2);
@@ -659,17 +672,17 @@ describe("PlaybackCoordinator", () => {
       }))
     }));
     const coordinator = createCoordinator(audio.dependencies);
-    await coordinator.pause();
+    await coordinator.applySafetyState({ ...playing, paused: true });
     const content = deviceAudio();
     coordinator.enqueueResolvedTest({ sourceEvent: createCheerEvent(), alerts: [], audio: [content] });
     expect(audio.dependencies.audioOutputService.preparePlayback).not.toHaveBeenCalled();
     boundDeviceId = "at-start";
-    await coordinator.resume();
+    await coordinator.applySafetyState(playing);
     await vi.waitFor(() => expect(audio.sink.play).toHaveBeenCalledTimes(1));
     expect(audio.sink.play.mock.calls[0]?.[0].destinations[0]?.deviceId).toBe("at-start");
     boundDeviceId = "after-start";
     (content.layers[0]! as { assetId: string }).assetId = "changed";
-    await coordinator.mute();
+    await coordinator.applySafetyState({ ...playing, muted: true });
     expect(audio.sink.setMuted).toHaveBeenCalledWith(true);
     expect(audio.sink.play).toHaveBeenCalledTimes(1);
     audio.finished.resolve({ failedRouteIds: [] });
@@ -704,10 +717,10 @@ describe("PlaybackCoordinator", () => {
     coordinator.enqueueResolvedTest({ sourceEvent: createCheerEvent(), alerts: [], audio: [deviceAudio()] });
     coordinator.enqueueResolvedTest({ sourceEvent: createCheerEvent(), alerts: [], audio: [deviceAudio()] });
     await vi.waitFor(() => expect(audio.sink.play).toHaveBeenCalledTimes(1));
-    await expect(coordinator.skipCurrent()).rejects.toThrow("Stop not acknowledged");
+    await expect(coordinator.skip("queue-item-1")).rejects.toThrow("Stop not acknowledged");
     expect(coordinator.getSnapshot().current?.id).toBe("queue-item-1");
     expect(audio.sink.play).toHaveBeenCalledTimes(1);
-    await coordinator.skipCurrent();
+    await coordinator.skip("queue-item-1");
     await vi.waitFor(() => expect(audio.sink.play).toHaveBeenCalledTimes(2));
     await coordinator.close();
   });
@@ -893,7 +906,7 @@ describe("PlaybackCoordinator", () => {
     await vi.waitFor(() => expect(audio.sink.play).toHaveBeenCalledTimes(1));
     coordinator.reportInstructionFinished("obs", "queue-item-1:visual");
     expect(coordinator.getSnapshot().current?.id).toBe("queue-item-1");
-    const skipping = coordinator.skipCurrent();
+    const skipping = coordinator.skip("queue-item-1");
     expect(audio.sink.stop).toHaveBeenCalledWith(alertPlaybackId("queue-item-1"));
     expect(audio.sink.play).toHaveBeenCalledTimes(1);
     const nextFinished = deferred<DeviceAudioResult>();
@@ -916,7 +929,7 @@ describe("PlaybackCoordinator", () => {
       const coordinator = createCoordinator(audio.dependencies);
       coordinator.enqueueResolvedTest({ sourceEvent: createCheerEvent(), alerts: [], audio: [deviceAudio()] });
       expect(audio.dependencies.audioOutputService.preparePlayback).toHaveBeenCalledTimes(1);
-      if (action === "skip") await coordinator.skipCurrent();
+      if (action === "skip") await coordinator.skip("queue-item-1");
       else await coordinator.close();
       preparing.resolve({ unavailableRouteIds: [], batches: [{ ...deviceAudio(), playbackId: "queue-item-1", muted: false, destinations: [{ deviceId: "a", routeIds: ["personal"] }] }] });
       await Promise.resolve();
@@ -1064,41 +1077,15 @@ describe("PlaybackCoordinator", () => {
     });
 
     await coordinator.enqueueEvent(createCheerEvent({ amount: 500 }));
-    await coordinator.pause();
-    await coordinator.resume();
+    await coordinator.applySafetyState({ ...playing, paused: true });
+    await coordinator.applySafetyState(playing);
 
     expect(deliveredInstructionIds).toEqual(["queue-item-1:overlay-instruction-2"]);
   });
 
-  it("persists safety state before applying it and leaves runtime unchanged on failure", async () => {
-    const observedPausedStates: boolean[] = [];
-    const coordinator = createCoordinator({
-      persistPlaybackSafetyState: async (patch) => {
-        observedPausedStates.push(coordinator.getSnapshot().paused);
-        return { paused: patch.paused ?? false, muted: false, doNotDisturb: false };
-      }
-    });
-
-    await expect(coordinator.pause()).resolves.toMatchObject({ paused: true });
-    expect(observedPausedStates).toEqual([false]);
-
-    const failing = createCoordinator({
-      persistPlaybackSafetyState: async () => {
-        throw new Error("config write failed");
-      }
-    });
-
-    await expect(failing.mute()).rejects.toThrow("config write failed");
-    expect(failing.getSnapshot().muted).toBe(false);
-  });
-
-  it("broadcasts persisted mute state and stops current instructions before advancing", async () => {
+  it("broadcasts mute state and stops current instructions before advancing", async () => {
     const calls: string[] = [];
     const coordinator = createCoordinator({
-      persistPlaybackSafetyState: async (patch) => {
-        calls.push(`persist:${String(patch.muted)}`);
-        return { paused: false, muted: patch.muted ?? false, doNotDisturb: false };
-      },
       overlayPlaybackSink: {
         deliverPlaybackInstruction(instruction) {
           calls.push(`deliver:${instruction.id}`);
@@ -1125,13 +1112,12 @@ describe("PlaybackCoordinator", () => {
       alerts: [createResolvedAlert(nextEvent.id, "next", "instruction-next")]
     });
 
-    await coordinator.mute();
-    coordinator.skipCurrent();
+    await coordinator.applySafetyState({ ...playing, muted: true });
+    await coordinator.skip("queue-item-1");
 
     expect(calls).toEqual([
       "deliver:queue-item-1:instruction-a",
       "deliver:queue-item-1:instruction-b",
-      "persist:true",
       "mute:true",
       "stop:queue-item-1:instruction-a,queue-item-1:instruction-b",
       "deliver:queue-item-2:instruction-next"
@@ -1262,7 +1248,7 @@ describe("PlaybackCoordinator", () => {
       }
     });
 
-    expect((await coordinator.resume()).current).toBeNull();
+    expect((await coordinator.applySafetyState(playing)).current).toBeNull();
     expect(deliveryCount).toBe(itemCount);
   });
 
@@ -1432,7 +1418,7 @@ describe("PlaybackCoordinator", () => {
     });
 
     expect(dispatched).toEqual([]);
-    await paused.resume();
+    await paused.applySafetyState(playing);
     await Promise.resolve();
     expect(dispatched).toEqual(["speak-after-resume"]);
 
@@ -1447,7 +1433,7 @@ describe("PlaybackCoordinator", () => {
       alerts: [createRemoteTtsAlert("muted-event", "never-speak-late")]
     });
 
-    await muted.unmute();
+    await muted.applySafetyState(playing);
     await Promise.resolve();
     expect(dispatched).toEqual(["speak-after-resume"]);
 
@@ -1652,7 +1638,6 @@ function createCoordinator(
     readonly ttsService?: Pick<TtsService, "createPlaybackInstructionFromModeratedText">;
     readonly logger?: Pick<Logger, "error">;
     readonly generateReferenceId?: () => string;
-    readonly persistPlaybackSafetyState?: (patch: Partial<PlaybackSafetyState>) => Promise<PlaybackSafetyState>;
     readonly clock?: MutableClock;
     readonly random?: () => number;
     readonly audioPlaybackSink?: AudioPlaybackSink;
@@ -1704,10 +1689,7 @@ function createCoordinator(
     }),
     ...(options.ttsService === undefined ? {} : { ttsService: options.ttsService }),
     ...(options.logger === undefined ? {} : { logger: options.logger }),
-    ...(options.generateReferenceId === undefined ? {} : { generateReferenceId: options.generateReferenceId }),
-    ...(options.persistPlaybackSafetyState === undefined
-      ? {}
-      : { persistPlaybackSafetyState: options.persistPlaybackSafetyState })
+    ...(options.generateReferenceId === undefined ? {} : { generateReferenceId: options.generateReferenceId })
   };
   return new PlaybackCoordinator(dependencies);
 }

@@ -8,7 +8,11 @@ import { registerConfigurationBackupRoutes } from "../configuration-backup.js";
 import { registerDesktopConfigRoutes } from "../desktop-config.js";
 import { registerDiagnosticsRoutes } from "../diagnostics.js";
 import { registerManagementSessionRoutes } from "../management-session.js";
-import { registerManagementUiRoutes } from "../management-ui.js";
+import { registerManagementAlertRoutes, type ManagementAlertRouteDependencies } from "../management-alerts.js";
+import { registerManagementAssetRoutes, type ManagementAssetRouteDependencies } from "../management-assets.js";
+import { registerManagementDiagnosticsRoutes, type ManagementDiagnosticsRouteDependencies } from "../management-diagnostics.js";
+import { registerManagementHomeRoutes, type ManagementHomeRouteDependencies } from "../management-home.js";
+import { registerManagementProviderRoutes, type ManagementProviderRouteDependencies } from "../management-providers.js";
 import { registerModerationRoutes } from "../moderation.js";
 import { registerOverlayModuleRoutes } from "../overlay-modules.js";
 import { registerOverlayOutputManagementRoutes } from "../overlay-output-management.js";
@@ -68,7 +72,6 @@ export const createDesktopConfigRouteTestApp = createRouteTestApp(
 );
 export const createDiagnosticsRouteTestApp = createRouteTestApp(registerDiagnosticsRoutes);
 export const createManagementSessionRouteTestApp = createRouteTestApp(registerManagementSessionRoutes);
-export const createManagementUiRouteTestApp = createRouteTestApp(registerManagementUiRoutes);
 export const createModerationRouteTestApp = createRouteTestApp(registerModerationRoutes);
 export const createOverlayModuleRouteTestApp = createRouteTestApp(registerOverlayModuleRoutes);
 export const createOverlayOutputManagementRouteTestApp = createRouteTestApp(registerOverlayOutputManagementRoutes);
@@ -96,5 +99,21 @@ export function createWebShellOverlayRouteTestApp(
   const app = createBaseServerApp(dependencies);
   const webShellRenderer = registerWebShellRoutes(app, dependencies);
   registerOverlayRoutes(app, { ...dependencies, webShellRenderer });
+  return app;
+}
+export function createManagementUiRouteTestApp(
+  dependencies: BaseServerAppOptions
+    & ManagementHomeRouteDependencies
+    & ManagementProviderRouteDependencies
+    & ManagementAlertRouteDependencies
+    & ManagementAssetRouteDependencies
+    & ManagementDiagnosticsRouteDependencies
+): FastifyInstance {
+  const app = createBaseServerApp(dependencies);
+  registerManagementHomeRoutes(app, dependencies);
+  registerManagementProviderRoutes(app, dependencies);
+  registerManagementAlertRoutes(app, dependencies);
+  registerManagementAssetRoutes(app, dependencies);
+  registerManagementDiagnosticsRoutes(app, dependencies);
   return app;
 }

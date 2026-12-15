@@ -18,6 +18,7 @@ import {
   createWebShellRouteTestApp
 } from "./test-support/route-test-app.js";
 import { LocalOverlayAccessService } from "../../modules/overlays/overlay-access-service.js";
+import { InMemoryOverlayAccessKeyRepository } from "../../test-support/in-memory-overlay-access-key-repository.js";
 
 const temporaryDirectories: string[] = [];
 
@@ -324,6 +325,7 @@ function createAccessService(rawKeys: readonly string[]): LocalOverlayAccessServ
   let rawKeyIndex = 0;
   let id = 0;
   return new LocalOverlayAccessService({
+    repository: new InMemoryOverlayAccessKeyRepository(),
     clock: () => new Date("2026-05-30T12:00:00.000Z"),
     generateId: () => {
       id += 1;

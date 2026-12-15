@@ -213,7 +213,7 @@ import type {
 } from "../modules/events/event-source.js";
 import { ModuleOutputSync, selectModuleOutputClients } from "./module-output-sync.js";
 import { onceAsync } from "./once-async.js";
-import { trackRuntimeTask } from "./tracked-runtime-task.js";
+import { createRuntimeLifecycle } from "./runtime-lifecycle.js";
 import { AudioOutputService } from "../modules/audio/audio-output-service.js";
 import { DesktopAudioSink } from "../modules/audio/desktop-audio-sink.js";
 import { SqliteAudioOutputRouteRepository } from "../modules/audio/sqlite-audio-output-route-repository.js";
@@ -336,19 +336,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
   const logConfigService = new LogConfigService(configStore);
   const logSettings = await logConfigService.getSettings();
   const database = openStreamJamsDatabase(join(initialConfig.storage.dataDirectory, "stream-jams.sqlite"));
-  const cleanups: Array<() => void | Promise<void>> = [() => database.close()];
-  let closing = false;
-  const runtimeWork = new Set<Promise<unknown>>();
-  // Last drain before SQLite closes, after intake/playback and providers stop.
-  cleanups.push(async () => { await Promise.allSettled([...runtimeWork]); });
-  const close = onceAsync(async () => {
-    closing = true;
-    const errors: unknown[] = [];
-    for (const cleanup of cleanups.reverse()) {
-      try { await cleanup(); } catch (error) { errors.push(error); }
-    }
-    if (errors.length > 0) throw new AggregateError(errors, "Local runtime cleanup failed");
-  });
+  const lifecycle = createRuntimeLifecycle(() => database.close());
   try {
   const moderationSettingsRepository = new SqliteModerationSettingsRepository(database.connection);
   const moderationService = new DefaultModerationService({ repository: moderationSettingsRepository });
@@ -383,7 +371,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     }
   });
   const closeLocalMedia = onceAsync(() => localMediaService.close());
-  cleanups.push(closeLocalMedia);
+  lifecycle.onClose(closeLocalMedia);
   const assetValidator = new DefaultAssetValidator();
   const mediaImportPipeline = new DefaultMediaImportPipeline({
     validator: assetValidator,
@@ -403,7 +391,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     ...(options.generateManagementCsrfToken === undefined ? {} : { generateCsrfToken: options.generateManagementCsrfToken })
   });
   const mediaPreviewService = new MediaPreviewService({ media: localMediaService, sessions: managementSessionService, now: () => now().getTime() });
-  cleanups.push(() => mediaPreviewService.close());
+  lifecycle.onClose(() => mediaPreviewService.close());
   const managementRateLimiter = new LocalManagementRateLimiter({
     maxRequests: 120,
     windowMs: 60_000
@@ -424,7 +412,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
       metadata: { occurrenceId, ...diagnostics }
     })
   });
-  if (desktopVisualSink !== undefined) cleanups.push(() => desktopVisualSink.close());
+  if (desktopVisualSink !== undefined) lifecycle.onClose(() => desktopVisualSink.close());
   const overlayModuleConfigService = new DefaultOverlayModuleConfigService({
     registry: overlayModuleRegistry,
     repository: new SqliteOverlayModuleConfigRepository(database.connection),
@@ -486,24 +474,14 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
   }
   const retiredSecretFailures = await cleanupRetiredOutputSecrets(overlayKeyRepository, secretStore);
   if (retiredSecretFailures > 0) await logRetiredSecretCleanupFailure(retiredSecretFailures);
-  function trackRuntimeWork(work: () => Promise<void>): Promise<void> {
-    if (closing) return Promise.resolve();
-    const pending = trackRuntimeTask({
-      work,
-      logger: runtimeLogger,
-      context: {
-        module: "runtime",
-        source: "runtime.task.failed",
-        correlationId: generateRuntimeReferenceId(),
-        processingId: null
-      },
-      message: "Tracked runtime work failed",
-      onFinally: () => runtimeWork.delete(pending)
-    });
-    runtimeWork.add(pending);
-    return pending;
-  }
-  const speakerBotSocketFactory = options.speakerBotSocketFactory ?? createNodeProviderWebSocket;
+  const trackRuntimeWork = (work: () => Promise<void>) => lifecycle.track(work, (error) =>
+    runtimeLogger.error("Tracked runtime work failed", {
+      module: "runtime",
+      source: "runtime.task.failed",
+      correlationId: generateRuntimeReferenceId(),
+      processingId: null
+    }, error));
+  const speakerBotSocketFactory = options.speakerBotSocketFactory ?? createNodeWebSocket;
   const ttsProviderRegistry = createDefaultTtsProviderRegistry({
     speakerBot: {
       client: new SpeakerBotClient({
@@ -543,7 +521,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     );
   }, 60_000);
   videoAdmissionCleanup.unref();
-  cleanups.push(() => clearInterval(videoAdmissionCleanup));
+  lifecycle.onClose(() => clearInterval(videoAdmissionCleanup));
   const videoQueueService = new VideoQueueService({
     repository: new SqliteVideoQueueRepository(database.connection),
     getConfig: () => videosConfig,
@@ -1096,7 +1074,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     clearTimeout(eventReplayTimer);
     eventReplayTimer = setTimeout(() => { void trackRuntimeWork(() => eventBus.resume()); }, options.eventReplayDelayMs ?? defaultEventReplayDelayMs);
   };
-  cleanups.push(() => clearTimeout(eventReplayTimer));
+  lifecycle.onClose(() => clearTimeout(eventReplayTimer));
   const eventIntakeService = new EventIntakeService({
     sink: eventBus,
     generateReferenceId: generateEventSourceReferenceId,
@@ -1183,7 +1161,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     void trackRuntimeWork(() => twitchAuthService.validateConnectedAccount().then(() => undefined)).catch(
     // error-provenance: allow expected -- failure is intentionally converted to the bounded fallback at this boundary
     async () => {
-      if (closing) return;
+      if (lifecycle.closing) return;
       await twitchEventSource.reportAuthorizationFailure();
     });
   }, 60 * 60 * 1_000);
@@ -1191,9 +1169,9 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     const unref = (twitchValidationInterval as { readonly unref?: () => void }).unref;
     unref?.call(twitchValidationInterval);
   }
-  cleanups.push(() => (options.cancelRecurring ?? clearInterval)(twitchValidationInterval as ReturnType<typeof setInterval>));
+  lifecycle.onClose(() => (options.cancelRecurring ?? clearInterval)(twitchValidationInterval as ReturnType<typeof setInterval>));
   const musicPairingService = new PearPairingService({ identityStore: secretStore });
-  cleanups.push(() => musicPairingService.dispose());
+  lifecycle.onClose(() => musicPairingService.dispose());
   const musicRuntimeCoordinator = new MusicRuntimeCoordinator({
     getConfig: async () => {
       const module = await overlayModuleConfigService.getModuleConfig("music");
@@ -1213,7 +1191,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     }),
     now: () => now().getTime()
   });
-  cleanups.push(() => musicRuntimeCoordinator.stop());
+  lifecycle.onClose(() => musicRuntimeCoordinator.stop());
   await musicRuntimeCoordinator.reconcile();
   const musicArtworkService = new MusicArtworkService({
     getPolicy: owner => musicRuntimeCoordinator.getArtworkPolicy(owner),
@@ -1239,7 +1217,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     artworkGeneration = next;
     artworkProvider = current?.owner.providerId ?? artworkProvider;
   });
-  cleanups.push(async () => {
+  lifecycle.onClose(async () => {
     unsubscribeArtwork();
     if (artworkGeneration !== null && artworkProvider !== null) await musicArtworkService.clearGeneration({ providerId: artworkProvider, generation: artworkGeneration });
   });
@@ -1294,7 +1272,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
         : activeRules.length;
     },
     generateId: () => `provider_${randomBytes(16).toString("base64url")}`,
-    generateReferenceId: () => `ref_${randomBytes(12).toString("base64url")}`,
+    generateReferenceId: generateRuntimeReferenceId,
     logger: runtimeLogger,
     streamerBotSubscriptions: streamerBotEventSource,
     getVerifiedTwitchBroadcasterId: async () =>
@@ -1329,7 +1307,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     moderationService,
     findAssets: (assetIds) => assetRepository.findManyByIds(assetIds),
     generateId: () => `editor_${randomBytes(12).toString("base64url")}`,
-    generateReferenceId: () => `ref_${randomBytes(12).toString("base64url")}`,
+    generateReferenceId: generateRuntimeReferenceId,
     saveAtomically(input) {
       alertAggregateMutationStore.commit({
         expectedRules: [input.expectedRule],
@@ -1489,7 +1467,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     appVersion: createAppVersion().version,
     schemaVersion: currentSchemaVersion,
     now,
-    generateReferenceId: () => `ref_${randomBytes(12).toString("base64url")}`,
+    generateReferenceId: generateRuntimeReferenceId,
     configStore,
     snapshotRepository: new SqliteConfigurationSnapshotRepository(database.connection),
     ensureStarterAlertSet: () => alertSetManagementService.ensureStarterSet(),
@@ -1930,7 +1908,6 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     overlayGateway,
     recordRetiredOutputAttempt: kind => retiredOutputAttempts.record(kind),
     alertService,
-    submitAlertSimulation: input => maintenanceGate.runIntake(() => manualEventService.submit(input, { channel: "management" })),
     assetRepository,
     mediaImportPipeline,
     assetStore,
@@ -1943,7 +1920,6 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     mediaPreviewService,
     assetLibraryService,
     playbackCoordinator,
-    legacyPlaybackOperationsService: playbackOperationsService,
     playbackOperationsService,
     effectManagementService,
     timerManagementService,
@@ -1997,18 +1973,18 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     }, report.exception ?? undefined);
   };
   registerManagementCorsPreflightRoute(app, managementOriginPolicy);
-  cleanups.push(() => app.close());
+  lifecycle.onClose(() => app.close());
   // Reverse cleanup must revoke media and cancel backpressured readers before
   // Fastify waits for HTTP drain; SQLite still closes after both have settled.
-  cleanups.push(closeLocalMedia);
-  cleanups.push(() => {
+  lifecycle.onClose(closeLocalMedia);
+  lifecycle.onClose(() => {
     for (const source of eventSources) source.disconnect();
   });
-  cleanups.push(() => maintenanceGate.stop());
-  cleanups.push(() => playbackCoordinator.close());
-  cleanups.push(() => effectPlaybackCoordinator.close());
-  cleanups.push(() => timerRuntimeCoordinator.close());
-  cleanups.push(async () => {
+  lifecycle.onClose(() => maintenanceGate.stop());
+  lifecycle.onClose(() => playbackCoordinator.close());
+  lifecycle.onClose(() => effectPlaybackCoordinator.close());
+  lifecycle.onClose(() => timerRuntimeCoordinator.close());
+  lifecycle.onClose(async () => {
     unsubscribeTimerOutputs();
     unsubscribeMusicOutputs();
     unsubscribeDataOutputs();
@@ -2047,10 +2023,10 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     recordDesktopDiagnostic,
     syncEventSourceRuntime,
     scheduleEventReplay,
-    close
+    close: lifecycle.close
   };
   } catch (error) {
-    try { await close(); } catch (cleanupError) {
+    try { await lifecycle.close(); } catch (cleanupError) {
       throw new AggregateError(
         [error, cleanupError],
         "Runtime composition and cleanup failed",
@@ -2168,28 +2144,15 @@ async function writeEventSourceFailureDiagnostic(
 }
 
 interface NodeWebSocketConstructor {
-  new (url: string): TwitchEventSubSocket;
+  new (url: string): TwitchEventSubSocket & SpeakerBotSocket;
 }
 
-interface NodeProviderWebSocketConstructor {
-  new (url: string): SpeakerBotSocket;
-}
-
-function createNodeWebSocket(url: string): TwitchEventSubSocket {
+function createNodeWebSocket(url: string): TwitchEventSubSocket & SpeakerBotSocket {
   const WebSocketConstructor = (globalThis as typeof globalThis & { readonly WebSocket?: NodeWebSocketConstructor }).WebSocket;
   if (WebSocketConstructor === undefined) {
     throw new Error("Global WebSocket runtime is unavailable");
   }
 
-  return new WebSocketConstructor(url);
-}
-
-function createNodeProviderWebSocket(url: string): SpeakerBotSocket {
-  const WebSocketConstructor = (globalThis as typeof globalThis & { readonly WebSocket?: NodeProviderWebSocketConstructor })
-    .WebSocket;
-  if (WebSocketConstructor === undefined) {
-    throw new Error("Global WebSocket runtime is unavailable");
-  }
   return new WebSocketConstructor(url);
 }
 

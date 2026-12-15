@@ -8,7 +8,7 @@ import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { mapDomainErrors } from "../domain-error-table.js";
 
 export interface AlertRuleRouteDependencies {
-  readonly submitAlertSimulation?: (input: ManualEventSubmission) => Promise<ManualSubmissionReceipt>;
+  readonly submitManualSimulation?: (input: ManualEventSubmission) => Promise<ManualSubmissionReceipt>;
   readonly alertService: Pick<AlertService, "getActivationState">;
   readonly managementAuthPreHandler: preHandlerHookHandler;
   readonly managementRateLimitPreHandler: preHandlerHookHandler;
@@ -19,12 +19,12 @@ export function registerAlertRoutes(app: FastifyInstance, dependencies: AlertRul
 
   app.get("/alerts/activation", { preHandler }, async () => dependencies.alertService.getActivationState());
 
-  if (dependencies.submitAlertSimulation !== undefined) {
+  if (dependencies.submitManualSimulation !== undefined) {
     app.post("/alerts/test", { preHandler, bodyLimit: 65_536 }, mapDomainErrors("alert-test", async (request) => {
       const event = { ...readObjectBody(request.body) };
       delete event.id;
       delete event.occurredAt;
-      return await dependencies.submitAlertSimulation!(manualEventSubmissionSchema.parse({ action: { kind: "simulate-canonical", event } }));
+      return await dependencies.submitManualSimulation!(manualEventSubmissionSchema.parse({ action: { kind: "simulate-canonical", event } }));
     }));
   }
 }

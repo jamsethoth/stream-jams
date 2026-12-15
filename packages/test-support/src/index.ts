@@ -1,4 +1,4 @@
-import type { SecretRef, SecretStore } from "@stream-jams/core";
+import type { OverlayModuleConfig, OverlayModuleConfigRepository, SecretRef, SecretStore } from "@stream-jams/core";
 export { startPearProtocolFixture, type PearProtocolFixture } from "./pear-protocol-fixture.js";
 export { assertMusicSourceContract, type MusicSourceContractScenario } from "./music-source-contract.js";
 export { createDisposableMusicSourceFixture } from "./music-source-fixture.js";
@@ -35,6 +35,24 @@ export class InMemorySecretStore implements SecretStore {
 
   async deleteSecret(ref: SecretRef): Promise<void> {
     this.values.delete(this.#keyForRef(ref));
+  }
+}
+
+export class InMemoryOverlayModuleConfigRepository implements OverlayModuleConfigRepository {
+  readonly #configsByModuleId = new Map<string, OverlayModuleConfig>();
+
+  constructor(configs: readonly OverlayModuleConfig[] = []) {
+    for (const config of configs) {
+      this.#configsByModuleId.set(config.moduleId, config);
+    }
+  }
+
+  async getModuleConfig(moduleId: string): Promise<OverlayModuleConfig | null> {
+    return this.#configsByModuleId.get(moduleId) ?? null;
+  }
+
+  async saveModuleConfig(config: OverlayModuleConfig): Promise<void> {
+    this.#configsByModuleId.set(config.moduleId, config);
   }
 }
 

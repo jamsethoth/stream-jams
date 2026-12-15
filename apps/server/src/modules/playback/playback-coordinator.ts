@@ -90,7 +90,6 @@ export interface PlaybackCoordinatorDependencies {
   readonly ttsService?: Pick<TtsService, "createPlaybackInstructionFromModeratedText">;
   readonly logger?: Pick<Logger, "error">;
   readonly generateReferenceId?: () => string;
-  readonly persistPlaybackSafetyState?: (patch: Partial<PlaybackSafetyState>) => Promise<PlaybackSafetyState>;
 }
 
 interface DevicePlaybackState {
@@ -136,7 +135,6 @@ export class PlaybackCoordinator {
   readonly #ttsService: Pick<TtsService, "createPlaybackInstructionFromModeratedText"> | null;
   readonly #logger: Pick<Logger, "error"> | null;
   readonly #generateReferenceId: (() => string) | null;
-  readonly #persistPlaybackSafetyState: (patch: Partial<PlaybackSafetyState>) => Promise<PlaybackSafetyState>;
   #lastDeliveredCurrentItemId: string | null = null;
   #lastRemoteTtsItemId: string | null = null;
   #pendingClientsByInstructionId = new Map<string, PendingBrowserInstruction>();
@@ -166,14 +164,6 @@ export class PlaybackCoordinator {
     this.#ttsService = dependencies.ttsService ?? null;
     this.#logger = dependencies.logger ?? null;
     this.#generateReferenceId = dependencies.generateReferenceId ?? null;
-    this.#persistPlaybackSafetyState = dependencies.persistPlaybackSafetyState ?? (async (patch) => {
-      const snapshot = this.#queue.getSnapshot();
-      return {
-        paused: patch.paused ?? snapshot.paused,
-        muted: patch.muted ?? snapshot.muted,
-        doNotDisturb: patch.doNotDisturb ?? snapshot.doNotDisturb
-      };
-    });
   }
 
   getSnapshot(): PlaybackQueueSnapshot {
@@ -456,12 +446,6 @@ export class PlaybackCoordinator {
     return removed && this.#canCompleteCurrent() ? this.completeCurrent() : snapshot;
   }
 
-  skipCurrent(): Promise<PlaybackQueueSnapshot> {
-    const current = this.#queue.getSnapshot().current;
-    if (this.#closed || current === null) return Promise.resolve(this.#queue.getSnapshot());
-    return this.#stopOccurrenceAndAdvance(current.id, "skipped");
-  }
-
   async skip(occurrenceId: string): Promise<boolean> {
     if (this.#queue.getSnapshot().current?.id !== occurrenceId) return false;
     await this.#stopOccurrenceAndAdvance(occurrenceId, "skipped");
@@ -537,37 +521,6 @@ export class PlaybackCoordinator {
       });
       return this.enqueueResolvedTest({ sourceEvent: item.sourceEvent, alerts, audio, priority: item.priority, deliveredBy: item.deliveredBy, replayDocuments: authored });
     });
-  }
-
-  async pause(): Promise<PlaybackQueueSnapshot> {
-    await this.#persistPlaybackSafetyState({ paused: true });
-    return this.#queue.pause();
-  }
-
-  async resume(): Promise<PlaybackQueueSnapshot> {
-    await this.#persistPlaybackSafetyState({ paused: false });
-    return this.#deliverCurrent(this.#queue.resume());
-  }
-
-  async mute(): Promise<PlaybackQueueSnapshot> {
-    await this.#persistPlaybackSafetyState({ muted: true });
-    const snapshot = this.#queue.mute();
-    this.#overlayPlaybackSink?.setPlaybackMuted?.(snapshot.muted);
-    await this.#audioPlaybackSink?.setMuted(snapshot.muted);
-    return snapshot;
-  }
-
-  async unmute(): Promise<PlaybackQueueSnapshot> {
-    await this.#persistPlaybackSafetyState({ muted: false });
-    const snapshot = this.#queue.unmute();
-    this.#overlayPlaybackSink?.setPlaybackMuted?.(snapshot.muted);
-    await this.#audioPlaybackSink?.setMuted(snapshot.muted);
-    return snapshot;
-  }
-
-  async setDoNotDisturb(enabled: boolean): Promise<PlaybackQueueSnapshot> {
-    await this.#persistPlaybackSafetyState({ doNotDisturb: enabled });
-    return this.#deliverCurrent(this.#queue.setDoNotDisturb(enabled));
   }
 
   #deliverCurrent(initialSnapshot: PlaybackQueueSnapshot): PlaybackQueueSnapshot {

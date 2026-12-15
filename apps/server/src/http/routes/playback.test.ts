@@ -148,7 +148,7 @@ async function createAppWithPlayback() {
       version: "1.2.3"
     },
     playbackCoordinator,
-    legacyPlaybackOperationsService: playbackCoordinator,
+    playbackOperationsService: playbackCoordinator,
     managementAuthPreHandler: createTestManagementSecurity(managementSessionService),
     managementRateLimitPreHandler: createLocalManagementRateLimitPreHandler({ limiter: managementRateLimiter })
   });
