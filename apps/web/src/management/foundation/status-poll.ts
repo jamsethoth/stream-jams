@@ -71,7 +71,8 @@ export function startStatusPoll<T>(options: StatusPollOptions<T>): StatusPoll {
   };
 
   document.addEventListener("visibilitychange", onVisibility);
-  if (immediate) void request(); else schedule();
+  // A hidden document waits for the visibility listener to fetch on return.
+  if (immediate && !hidden()) void request(); else schedule();
   return {
     refresh,
     invalidate: () => { latest += 1; },

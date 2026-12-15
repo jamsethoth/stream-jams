@@ -61,6 +61,17 @@ describe("startStatusPoll", () => {
     expect(values).toEqual([1, 2, 3]);
   });
 
+  it("waits for the document to become visible before the first fetch", async () => {
+    visibility = "hidden";
+    const load = counter();
+    const { values } = start(load);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(load).not.toHaveBeenCalled();
+    setVisibility("visible");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(values).toEqual([1]);
+  });
+
   it("does not fetch on a tick that fires while hidden without a visibility event", async () => {
     const load = counter();
     start(load);

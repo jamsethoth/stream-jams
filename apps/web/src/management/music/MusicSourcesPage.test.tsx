@@ -218,6 +218,46 @@ describe("MusicSourcesPage", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("clears stale status and backoff after a successful command refresh", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const enabled = { ...status, enabled: true, selectedProviderId: provider.id, status: { state: "connected" as const, stale: false, diagnosticReference: null } };
+      const getMusicStatus = vi.fn().mockResolvedValueOnce(enabled).mockRejectedValueOnce(new Error("service offline")).mockResolvedValue(enabled);
+      const api = createApi({ listRegisteredProviders: vi.fn(async () => [provider]), getMusicStatus });
+      render(<MusicSourcesPage api={api} />);
+      await screen.findByRole("button", { name: "Reconnect source" });
+      await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
+      expect(screen.getByText(/connected — status stale/u)).toBeInTheDocument();
+      await act(async () => { screen.getByRole("button", { name: "Reconnect source" }).click(); await vi.advanceTimersByTimeAsync(0); });
+      await waitFor(() => expect(screen.queryByText(/status stale/u)).not.toBeInTheDocument());
+      expect(screen.queryByRole("alert", { name: /Music status is stale/u })).not.toBeInTheDocument();
+      const callsAfterCommand = getMusicStatus.mock.calls.length;
+      await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
+      expect(getMusicStatus).toHaveBeenCalledTimes(callsAfterCommand + 1);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("keeps newer polled status when an older command refresh settles later", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const reconnecting = { ...status, enabled: true, selectedProviderId: provider.id, status: { state: "reconnecting" as const, stale: false, diagnosticReference: null } };
+      const connected = { ...reconnecting, status: { ...reconnecting.status, state: "connected" as const } };
+      let releaseProviders: ((value: (typeof provider)[]) => void) | undefined;
+      const listRegisteredProviders = vi.fn(async () => [provider])
+        .mockResolvedValueOnce([provider])
+        .mockImplementationOnce(() => new Promise((resolve) => { releaseProviders = resolve; }));
+      const getMusicStatus = vi.fn().mockResolvedValueOnce(reconnecting).mockResolvedValueOnce(reconnecting).mockResolvedValue(connected);
+      const api = createApi({ listRegisteredProviders, getMusicStatus });
+      render(<MusicSourcesPage api={api} />);
+      await screen.findByRole("button", { name: "Reconnect source" });
+      await act(async () => { screen.getByRole("button", { name: "Reconnect source" }).click(); await vi.advanceTimersByTimeAsync(0); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
+      expect(screen.getByText("connected")).toBeInTheDocument();
+      await act(async () => { releaseProviders?.([provider]); });
+      expect(screen.getByText("connected")).toBeInTheDocument();
+    } finally { vi.useRealTimers(); }
+  });
+
   it("shows auth-required state independently from available source registration", async () => {
     const api = createApi({ listRegisteredProviders: vi.fn(async () => [provider]), getMusicStatus: vi.fn(async () => ({ ...status, enabled: true, selectedProviderId: provider.id, status: { state: "auth-required" as const, stale: false, diagnosticReference: "ref_123" } })) });
     render(<MusicSourcesPage api={api} />);

@@ -38,10 +38,11 @@ export function MusicSourcesPage({ api, initialProviderId }: { readonly api: Mus
   const pairRef = useRef<string | null>(null);
 
   const loadStatus = useCallback(() => api.getMusicStatus(), [api]);
-  const { error: refreshError, invalidate: invalidateStatusPoll } = useStatusPoll(loadStatus, {
+  const { error: refreshError, invalidate: invalidateStatusPoll, markFresh: markStatusFresh } = useStatusPoll(loadStatus, {
     intervalMs: 4_000,
     immediate: false,
-    onValue: setStatus,
+    // A newer polled status supersedes a page refresh still in flight.
+    onValue: (next) => { statusGeneration.current += 1; setStatus(next); },
     toError: (cause) => actionableError(cause, "Music status is stale", "Check the local service, then reconnect the selected source if needed.")
   });
 
@@ -53,9 +54,10 @@ export function MusicSourcesPage({ api, initialProviderId }: { readonly api: Mus
     if (!mounted.current || request !== generation.current || statusRequest !== statusGeneration.current) return;
     setProviders(nextProviders);
     setStatus(nextStatus);
+    markStatusFresh();
     setSelectedId(current => current !== null && nextProviders.some(provider => provider.id === current)
       ? current : nextProviders.find(provider => provider.active)?.id ?? nextProviders[0]?.id ?? null);
-  }, [api, invalidateStatusPoll]);
+  }, [api, invalidateStatusPoll, markStatusFresh]);
 
   useEffect(() => {
     mounted.current = true;
