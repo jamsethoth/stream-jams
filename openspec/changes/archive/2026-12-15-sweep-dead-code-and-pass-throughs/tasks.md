@@ -25,6 +25,6 @@
 
 ## 5. Verification
 
-- [ ] 5.1 Lint, typecheck, the full Vitest suite, and the build with the bundle check.
-- [ ] 5.2 Storybook gates and the relevant Playwright specs.
-- [ ] 5.3 Live check on the dev instance with a throwaway home: Operations pause, mute, skip and replay; a simulated alert; a management login.
+- [x] 5.1 Lint, typecheck, the full Vitest suite, and the build with the bundle check.
+- [x] 5.2 Storybook gates and the relevant Playwright specs.
+- [x] 5.3 Live check on the dev instance with a throwaway home: Operations pause, mute, skip and replay; a simulated alert; a management login.
