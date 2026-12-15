@@ -14,5 +14,5 @@
 
 ## 3. Verify
 
-- [ ] 3.1 Run lint, typecheck, the full Vitest suite, the build with the bundle check, the Storybook gates and Playwright.
-- [ ] 3.2 On a dev instance, send one event that reaches Alerts, a Timer and a Screen Effect, and compare its Diagnostics entries with main.
+- [x] 3.1 Run lint, typecheck, the full Vitest suite, the build with the bundle check, the Storybook gates and Playwright.
+- [x] 3.2 On a dev instance, send one event that reaches Alerts, a Timer and a Screen Effect, and compare its Diagnostics entries with main.
