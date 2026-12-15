@@ -1,6 +1,7 @@
 import type { HomeSetupSummary } from "@stream-jams/core";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, within } from "storybook/test";
+import { allowActionErrorLogs } from "../../stories/expected-action-errors.js";
 import { createStoryManagementApi } from "../../stories/mock-apis.js";
 import { HomePanel } from "./HomePanel.js";
 
@@ -85,6 +86,31 @@ export const EventSourceStarting: Story = {
   },
   play: async ({ canvasElement }) => {
     await expect(await within(canvasElement).findByRole("link", { name: "Starting event source" })).toBeVisible();
+  }
+};
+
+let homeRefreshLoads = 0;
+/** While the event source starts, a failed refresh keeps the last readiness on screen and labels it stale. */
+export const RefreshFailureStale: Story = {
+  beforeEach: () => { homeRefreshLoads = 0; return allowActionErrorLogs("Unable to refresh setup readiness"); },
+  args: {
+    managementApi: createStoryManagementApi({
+      getHomeSetupSummary: async () => {
+        if (++homeRefreshLoads > 1) throw new Error("The local service is unavailable.");
+        return {
+          ...configuredSummary,
+          readiness: configuredSummary.readiness.map((item) => item.id === "event-source"
+            ? { ...item, state: "action-required" as const, actionLabel: "Starting event source" }
+            : item)
+        };
+      }
+    })
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await canvas.findByText(/last known setup readiness; it may be stale/u, {}, { timeout: 7_000 });
+    await expect(canvas.getByRole("alert")).toHaveTextContent("Unable to refresh setup readiness");
+    await expect(canvas.getByRole("link", { name: "Starting event source" })).toBeVisible();
   }
 };
 

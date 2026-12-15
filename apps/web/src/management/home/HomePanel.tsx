@@ -2,11 +2,12 @@ import { actionableError } from "../foundation/actionable-error.js";
 import { Table } from "@mantine/core";
 import { SectionHeading } from "../foundation/ModulePageLayout.js";
 import type { ActionableManagementError, HomeSetupSummary } from "@stream-jams/core";
-import { useEffect, useState } from "react";
+import { useCallback } from "react";
 import { ManagementErrorBanner } from "../foundation/ManagementErrorBanner.js";
 import { StatusBadge, type StatusBadgeTone } from "../foundation/StatusBadge.js";
 import { formatCount } from "../foundation/formatters.js";
 import { formatEventLabel } from "../foundation/presentation-labels.js";
+import { useStatusPoll, type StatusPollState } from "../foundation/use-status-poll.js";
 import type { ManagementApi } from "../management-api.js";
 import "../providers/provider-pages.css";
 
@@ -15,54 +16,20 @@ export interface HomePanelProps {
 }
 
 export function HomePanel({ managementApi }: HomePanelProps) {
-  const [summary, setSummary] = useState<HomeSetupSummary | null>(null);
-  const [loadError, setLoadError] = useState<ActionableManagementError | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    let hasLoadedSummary = false;
-    let refreshInFlight = false;
-    let interval: number | null = null;
-
-    const refresh = async () => {
-      if (refreshInFlight) return;
-      refreshInFlight = true;
-      try {
-        const loaded = await managementApi.getHomeSetupSummary();
-        if (!cancelled) {
-          hasLoadedSummary = true;
-          setSummary(loaded);
-          setLoadError(null);
-          if (hasTransitionalEventSource(loaded)) {
-            interval ??= window.setInterval(() => void refresh(), 5_000);
-          } else if (interval !== null) {
-            window.clearInterval(interval);
-            interval = null;
-          }
-        }
-      } catch (error: unknown) {
-        if (!cancelled) {
-          setLoadError(
-            actionableError(
-              error,
-              hasLoadedSummary ? "Unable to refresh setup readiness" : "Unable to load setup readiness",
-              hasLoadedSummary
-                ? "Stream Jams will keep retrying. Confirm the local service is running if this message remains."
-                : "Refresh this page after confirming the local Stream Jams service is running."
-            )
-          );
-        }
-      } finally {
-        refreshInFlight = false;
-      }
-    };
-
-    void refresh();
-    return () => {
-      cancelled = true;
-      if (interval !== null) window.clearInterval(interval);
-    };
-  }, [managementApi]);
+  const load = useCallback(() => managementApi.getHomeSetupSummary(), [managementApi]);
+  const poll: StatusPollState<HomeSetupSummary, ActionableManagementError> = useStatusPoll(load, {
+    intervalMs: 5_000,
+    // Readiness is derived from configuration; only a starting or reconnecting event source needs live refresh.
+    canPoll: () => poll.value !== null && hasTransitionalEventSource(poll.value),
+    toError: (error, hasValue) => actionableError(
+      error,
+      hasValue ? "Unable to refresh setup readiness" : "Unable to load setup readiness",
+      hasValue
+        ? "Stream Jams will keep retrying. Confirm the local service is running if this message remains."
+        : "Refresh this page after confirming the local Stream Jams service is running."
+    )
+  });
+  const { value: summary, error: loadError, stale } = poll;
 
   if (loadError !== null && summary === null) {
     return <ManagementErrorBanner error={loadError} />;
@@ -83,6 +50,7 @@ export function HomePanel({ managementApi }: HomePanelProps) {
       {loadError === null ? null : (
         <div className="provider-page__errors">
           <ManagementErrorBanner error={loadError} />
+          {stale ? <p role="status">Showing the last known setup readiness; it may be stale.</p> : null}
         </div>
       )}
       {summary.actionableProblems.length === 0 ? null : (

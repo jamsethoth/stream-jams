@@ -32,7 +32,7 @@ describe("useAudioStatus", () => {
     expect(result.current.loading).toBe(false);
   });
 
-  it("waits for an older poll and then performs an explicit fresh refresh", async () => {
+  it("performs an explicit fresh refresh without waiting for an older poll, whose late response is discarded", async () => {
     vi.useFakeTimers();
     let finishPoll: ((value: ReturnType<typeof status>) => void) | undefined;
     const getStatus = vi.fn()
@@ -44,12 +44,11 @@ describe("useAudioStatus", () => {
     await act(async () => { await Promise.resolve(); });
 
     act(() => { vi.advanceTimersByTime(4_000); });
-    let refreshed: Promise<void> | undefined;
-    act(() => { refreshed = result.current.refresh(); });
-    expect(getStatus).toHaveBeenCalledTimes(2);
-
-    await act(async () => { finishPoll?.(status("ready")); await refreshed; });
+    await act(async () => { await result.current.refresh(); });
     expect(getStatus).toHaveBeenCalledTimes(3);
+    expect(result.current.status?.routes[0]?.state).toBe("missing-device");
+
+    await act(async () => { finishPoll?.(status("ready")); });
     expect(result.current.status?.routes[0]?.state).toBe("missing-device");
   });
 });

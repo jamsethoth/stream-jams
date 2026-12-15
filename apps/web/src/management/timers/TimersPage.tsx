@@ -4,6 +4,7 @@ import { ModulePageLayout, ModuleControls, ModuleSection } from "../foundation/M
 import { DestructiveConfirmationDialog } from "../foundation/DestructiveConfirmationDialog.js";
 import { actionableError } from "../foundation/actionable-error.js";
 import { ManagementErrorBanner } from "../foundation/ManagementErrorBanner.js";
+import { useStatusPoll } from "../foundation/use-status-poll.js";
 import { ManagementErrorToast, ManagementToast, type ManagementToastNotice } from "../foundation/ManagementToast.js";
 import type { ActionableManagementError } from "@stream-jams/core";
 import { BrowserSourceSetupNotice, BrowserSourcesPanel, browserSourceSizesShown } from "../foundation/BrowserSourcesPanel.js";
@@ -43,13 +44,12 @@ export function TimersPage({ assetApi, audioApi, managementApi, api = defaultTim
   const [confirmationError, setConfirmationError] = useState<ActionableManagementError | null>(null);
   const mutationRef = useRef(false);
   const fallbackRef = useRef<HTMLButtonElement>(null);
-  const [refreshError, setRefreshError] = useState<ActionableManagementError | null>(null);
+  const [sourceRefreshError, setSourceRefreshError] = useState<ActionableManagementError | null>(null);
   const [actionError, setActionError] = useState<ActionableManagementError | null>(null);
   const [definitionError, setDefinitionError] = useState<string | null>(null);
   const [layoutError, setLayoutError] = useState<string | null>(null);
   const [layoutErrorPath, setLayoutErrorPath] = useState<string | null>(null);
   const openedOwnerRef = useRef<string | undefined>(undefined);
-  const stateRevisionRef = useRef(0);
   const [loading, setLoading] = useState(true); const [busy, setBusy] = useState(false); const [notice, setNotice] = useState<ManagementToastNotice | null>(null); const [error, setError] = useState<ActionableManagementError | null>(null);
   const selected = definitions.find(item => item.id === selectedId) ?? null; const active = states.find(state => state.definitionId === selectedId) ?? null;
   const load = useCallback(async () => {
@@ -63,21 +63,14 @@ export function TimersPage({ assetApi, audioApi, managementApi, api = defaultTim
     } catch (reason) { setError(actionableError(reason, "Timers could not be loaded", "Reopen Timers to retry. Last loaded configuration is retained.")); } finally { setLoading(false); }
   }, [api, audioApi]);
   useEffect(() => { void load(); return () => setIssuedToken(null); }, [load]);
-  useEffect(() => {
-    let disposed = false;
-    let pending = false;
-    const interval = setInterval(() => {
-      if (pending || document.hidden) return;
-      pending = true;
-      const revision = stateRevisionRef.current;
-      void Promise.all([api.listStates(), api.listBrowserSources()]).then(([nextStates, nextSources]) => {
-        if (!disposed && revision === stateRevisionRef.current) { setStates(nextStates); setBrowserSources(nextSources); setRefreshError(null); }
-      }).catch((reason: unknown) => {
-        if (!disposed && revision === stateRevisionRef.current) setRefreshError(actionableError(reason, "Timer status is stale", "Showing the last known timer and browser-source state. Check the local service; refresh retries every five seconds."));
-      }).finally(() => { pending = false; });
-    }, 5_000);
-    return () => { disposed = true; clearInterval(interval); };
-  }, [api]);
+  const loadStatus = useCallback(() => Promise.all([api.listStates(), api.listBrowserSources()]), [api]);
+  const { error: pollError, invalidate, markFresh } = useStatusPoll(loadStatus, {
+    intervalMs: 5_000,
+    immediate: false,
+    onValue: ([nextStates, nextSources]) => { setStates(nextStates); setBrowserSources(nextSources); setSourceRefreshError(null); },
+    toError: (reason) => actionableError(reason, "Timer status is stale", "Showing the last known timer and browser-source state. Check the local service; refresh retries automatically.")
+  });
+  const refreshError = pollError ?? sourceRefreshError;
   useEffect(() => {
     if (ownerId !== openedOwnerRef.current && ownerId !== undefined && definitions.some(item => item.id === ownerId)) {
       openedOwnerRef.current = ownerId;
@@ -122,14 +115,14 @@ export function TimersPage({ assetApi, audioApi, managementApi, api = defaultTim
   }
   async function command(commandName: TimerCommand, id = selectedId) {
     if (id === null || mutationRef.current) return; mutationRef.current = true; setBusy(true); clearFeedback();
-    stateRevisionRef.current += 1;
-    try { const result = await api.command(id, commandName); const nextStates = await api.listStates(); stateRevisionRef.current += 1; setStates(nextStates); setRefreshError(null); showNotice(result.changed ? `Timer ${commandName}ed.` : "Timer state did not change."); }
+    invalidate();
+    try { const result = await api.command(id, commandName); const nextStates = await api.listStates(); setStates(nextStates); markFresh(); setSourceRefreshError(null); showNotice(result.changed ? `Timer ${commandName}ed.` : "Timer state did not change."); }
     catch (reason) { showError(reason); } finally { mutationRef.current = false; setBusy(false); }
   }
   async function adjust(input: import("@stream-jams/core").TimerAdjustment) {
     if (selectedId === null || mutationRef.current) return;
-    mutationRef.current = true; setBusy(true); clearFeedback(); stateRevisionRef.current += 1;
-    try { await api.adjust(selectedId, input); const next = await api.listStates(); stateRevisionRef.current += 1; setStates(next); setRefreshError(null); showNotice("Timer adjusted."); }
+    mutationRef.current = true; setBusy(true); clearFeedback(); invalidate();
+    try { await api.adjust(selectedId, input); const next = await api.listStates(); setStates(next); markFresh(); setSourceRefreshError(null); showNotice("Timer adjusted."); }
     catch (reason) { showError(reason); } finally { mutationRef.current = false; setBusy(false); }
   }
   async function remove() {
@@ -149,9 +142,9 @@ export function TimersPage({ assetApi, audioApi, managementApi, api = defaultTim
     setLayoutError(null); setLayoutErrorPath(null);
     mutationRef.current = true; setBusy(true); clearFeedback();
     try { const saved = await api.saveModuleConfig(enabled, parsed.data); setLayout(saved.config);
-      stateRevisionRef.current += 1;
-      try { setBrowserSources(await api.listBrowserSources()); setRefreshError(null); }
-      catch (reason) { setRefreshError(actionableError(reason, "Timer layout saved; source dimensions could not be refreshed", "Reopen Timers to load the saved OBS dimensions.")); }
+      invalidate();
+      try { setBrowserSources(await api.listBrowserSources()); markFresh(); setSourceRefreshError(null); }
+      catch (reason) { setSourceRefreshError(actionableError(reason, "Timer layout saved; source dimensions could not be refreshed", "Reopen Timers to load the saved OBS dimensions.")); }
       showNotice("Timer overlay layout saved."); }
     catch (reason) { showError(reason); } finally { mutationRef.current = false; setBusy(false); }
   }

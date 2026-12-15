@@ -575,6 +575,7 @@ describe("provider pages", () => {
 
     expect(screen.getByRole("row", { name: /Main Twitch/ })).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("Unable to refresh live status");
+    expect(screen.getByText("Showing the last known provider status; it may be stale.")).toBeInTheDocument();
   });
 
   it("registers only after successful validation", async () => {
