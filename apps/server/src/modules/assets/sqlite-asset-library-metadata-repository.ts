@@ -46,7 +46,7 @@ export class SqliteAssetLibraryMetadataRepository implements AssetLibraryMetadat
   }
 }
 
-function mapMetadata(row: AssetLibraryMetadataRow): AssetLibraryMetadata {
+export function mapMetadata(row: AssetLibraryMetadataRow): AssetLibraryMetadata {
   const tags = JSON.parse(String(row.tags_json)) as unknown;
   if (!Array.isArray(tags) || !tags.every((tag) => typeof tag === "string")) {
     throw new TypeError("Asset tags must be a string array");

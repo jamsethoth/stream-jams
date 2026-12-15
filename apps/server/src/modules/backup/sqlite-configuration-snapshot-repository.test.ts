@@ -11,6 +11,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createInMemoryStreamJamsDatabase, type StreamJamsDatabase } from "../db/database.js";
 import { SqliteEffectRepository } from "../screen-effects/sqlite-effect-repository.js";
 import { SqliteEffectSetRepository } from "../screen-effects/sqlite-effect-set-repository.js";
+import { backupParts } from "./backup-parts.js";
+import { validateBackupTables } from "./backup-scratch.js";
 import { SqliteConfigurationSnapshotRepository } from "./sqlite-configuration-snapshot-repository.js";
 import { SqliteDataOverlayRepository } from "../data-overlays/sqlite-data-overlay-repository.js";
 
@@ -574,38 +576,7 @@ describe("SqliteConfigurationSnapshotRepository", () => {
   });
 
   it("keeps portable table mappings aligned with migrated columns", async () => {
-    seedData(database);
-    const template = { ...bundledDataTemplates[0]!, id: "saved-template", name: "Saved", origin: "user" };
-    database.connection.prepare("INSERT INTO data_templates VALUES (?,?,?)").run(template.id,"saved",JSON.stringify(template));
-    database.connection.prepare("INSERT INTO audio_output_routes (id, name, device_id, device_label) VALUES (?, ?, ?, ?)")
-      .run("route-a", "Private", "local-endpoint", "Local headset");
-    database.connection.prepare(`INSERT INTO timer_definitions
-      (id, label, duration_ms, icon_asset_id, start_audio_asset_id, end_audio_asset_id, browser_source, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run("timer-mapping", "Mapping timer", 60_000, "asset-follow", null, null, 1, "2026-07-15T04:00:00.000Z", "2026-07-15T04:00:00.000Z");
-    database.connection.prepare("INSERT INTO timer_audio_routes (timer_id, route_id, position) VALUES (?, ?, ?)")
-      .run("timer-mapping", "route-a", 0);
-    const effectDraft = createScreenEffectDocument({
-      id: "effect-mapping",
-      name: "Mapping effect",
-      defaultVariantId: "variant-mapping"
-    });
-    await new SqliteEffectRepository(database.connection).save({
-      ...effectDraft,
-      bindings: [{
-        id: "binding-mapping",
-        selector: { match: { kind: "twitch-reward", broadcasterId: "broadcaster-mapping", rewardId: "reward-mapping" }, sources: "any", conditions: [] }
-      }],
-      variants: [{
-        ...effectDraft.variants[0]!,
-        visual: {
-          mediaType: "image",
-          assetId: "asset-follow",
-          layout: { x: 0, y: 0, width: 1920, height: 1080, zIndex: 0 }
-        },
-        outputs: { browserSource: false, deviceRouteIds: ["route-a"] }
-      }]
-    });
+    await seedEveryTable(database);
     const snapshot = new SqliteConfigurationSnapshotRepository(database.connection).snapshot();
     const intentionallyExcludedColumns = new Map([
       ["asset_metadata", new Set(["storage_path"])],
@@ -1006,6 +977,159 @@ describe("SqliteConfigurationSnapshotRepository", () => {
   });
 });
 
+describe("backup parts", () => {
+  type Tables = ConfigurationBackupArchive["configuration"]["tables"];
+  let database: StreamJamsDatabase;
+  let tables: Tables;
+
+  beforeEach(async () => {
+    database = createInMemoryStreamJamsDatabase();
+    seed(database);
+    await seedEveryTable(database);
+    tables = new SqliteConfigurationSnapshotRepository(database.connection).snapshot().tables;
+  });
+
+  afterEach(() => database.close());
+
+  it("lists every table and column of the migrated database, or says why it stays on this PC", () => {
+    const excluded = [
+      // Migrations and SQLite's own bookkeeping.
+      "schema_migrations", "sqlite_sequence",
+      // Accounts and keys. Restore clears them.
+      "automation_grants", "overlay_keys", "timer_automation_credential", "twitch_accounts",
+      // History, queues and live state.
+      "alert_match_logs", "asset_retirements", "event_bus_consumer_cursors", "event_bus_consumer_outcomes", "event_bus_correlation_merges",
+      "event_bus_delivery_failures", "event_bus_intake_log", "event_bus_journal", "event_logs", "playback_logs", "timer_run_recovery",
+      "video_bus_admissions", "video_queue_state", "video_requests"
+    ];
+    const listed = backupParts.flatMap(part => part.tables);
+    const migrated = database.connection.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(row => String(row.name));
+
+    expect([...listed.map(table => table.name), ...excluded].sort()).toEqual(migrated.sort());
+    for (const table of listed) {
+      const columns = database.connection.prepare(`PRAGMA table_xinfo(${table.name})`).all().map(row => String(row.name));
+      expect([...table.columns, ...Object.keys(table.localColumns ?? {})].sort(), table.name).toEqual(columns.sort());
+    }
+  });
+
+  it("accepts an exported snapshot without changing the installed database", () => {
+    const before = JSON.stringify(new SqliteConfigurationSnapshotRepository(database.connection).captureRestorePoint());
+
+    expect(validateBackupTables(backupParts, tables)).toEqual([]);
+
+    expect(JSON.stringify(new SqliteConfigurationSnapshotRepository(database.connection).captureRestorePoint())).toBe(before);
+  });
+
+  it("lists every fault of one row", () => {
+    const timer = tables.timer_definitions![0]!;
+    tables.timer_definitions!.push({ ...timer, label: "", start_audio_asset_id: "missing-sound", browser_source: 2 });
+
+    expect(validateBackupTables(backupParts, tables)).toEqual(expect.arrayContaining([
+      "timer_definitions[1] duplicates the unique key (id).",
+      "timer_definitions[1].browser_source must be one of: 0, 1.",
+      'timer_definitions[1].start_audio_asset_id references missing asset_metadata "missing-sound".'
+    ]));
+  });
+
+  it("still checks the rest of a row that has an empty or unreadable value", () => {
+    Object.assign(tables.alert_variants![0]!, { name: null, layout_json: "{", audio_asset_id: "missing-sound", enabled: 2 });
+
+    expect(validateBackupTables(backupParts, tables)).toEqual(expect.arrayContaining([
+      "alert_variants[0].name must not be empty.",
+      "alert_variants[0].layout_json must contain valid JSON.",
+      "alert_variants[0].enabled must be one of: 0, 1.",
+      'alert_variants[0].audio_asset_id references missing asset_metadata "missing-sound".'
+    ]));
+  });
+
+  it("lists every complaint of a module about one document", () => {
+    const variant = tables.screen_effect_variants![0]!;
+    variant.document_json = JSON.stringify({ ...JSON.parse(String(variant.document_json)), name: 5, outputs: null });
+
+    const errors = validateBackupTables(backupParts, tables);
+
+    expect(errors.filter(error => error.startsWith("screen_effect_variants[0].document_json failed domain validation: "))).toEqual([expect.stringMatching(/name: .*; outputs: /u)]);
+  });
+
+  it("never repeats text from unreadable JSON or provider settings", () => {
+    tables.provider_registrations![0]!.non_secret_config_json = '{"host": planted-secret';
+    tables.alert_rules![0]!.external_identity_json = "planted-secret";
+    expect(validateBackupTables(backupParts, tables).join("\n")).not.toContain("planted-secret");
+
+    tables.provider_registrations![0]!.non_secret_config_json = JSON.stringify({ host: "planted-secret", accessToken: "planted-secret" });
+    const errors = validateBackupTables(backupParts, tables);
+    expect(errors).toContain("provider_registrations[0].non_secret_config_json contains a forbidden secret field.");
+    expect(errors.join("\n")).not.toContain("planted-secret");
+  });
+
+  it("keeps the rules that the schema does not hold", () => {
+    const faults: readonly [(tables: Tables) => void, string][] = [
+      [candidate => { candidate.alert_collections!.push({ id: "a", name: "\u00c9T\u00c9", enabled: 0 }, { id: "b", name: "\u00e9t\u00e9", enabled: 0 }); }, "alert_collections[2] duplicates another set name case-insensitively."],
+      [candidate => { candidate.alert_collections![0]!.enabled = 0; }, "alert_collections must contain exactly one active alert set."],
+      [candidate => { candidate.alert_variants!.push({ ...candidate.alert_variants![0]!, id: "other" }); }, "alert_variants[1] duplicates the unique key (rule_id, variant_order)."],
+      [candidate => { candidate.alert_variants![0]!.conditions_json = "{}"; }, "alert_variants[0].conditions_json must be a list of conditions."],
+      [candidate => { candidate.audio_output_routes![0]!.device_id = "device"; }, "audio_output_routes[0] must be unbound in a portable backup."],
+      [candidate => { candidate.screen_effects![0]!.enabled = 1; }, "screen_effects[0] must be disabled in a portable backup."],
+      [candidate => { candidate.screen_effect_set_memberships = []; }, "Every Screen Effect must belong to exactly one set."],
+      [candidate => { candidate.screen_effect_audio_routes = []; }, "screen_effect_variants[0] audio route list does not match its document JSON."],
+      [candidate => { candidate.event_bus_settings![0]!.id = null; }, "event_bus_settings[0].id must not be empty."],
+      [candidate => { candidate.alert_set_metadata![0]!.landscape_enabled = { x: 1 }; }, "alert_set_metadata[0].landscape_enabled must be a string, number, or null."],
+      [candidate => { candidate.surprise = []; }, 'Unknown backup table "surprise".'],
+      [candidate => { delete candidate.alert_rules; }, 'Required backup table "alert_rules" is missing.'],
+      [candidate => { delete candidate.data_pins; }, "Data Overlays backup tables are incomplete."]
+    ];
+    for (const [damage, blocker] of faults) {
+      const candidate = structuredClone(tables);
+      damage(candidate);
+      expect(validateBackupTables(backupParts, candidate), blocker).toContain(blocker);
+    }
+  });
+
+  it("exports a Screen Effect whose image was replaced by a GIF", () => {
+    tables.timer_definitions![0]!.icon_asset_id = null;
+    tables.data_canvases = [];
+    tables.data_element_refs = [];
+    Object.assign(tables.asset_metadata![0]!, { media_type: "gif", mime_type: "image/gif" });
+
+    expect(validateBackupTables(backupParts, tables)).toEqual([]);
+  });
+
+  it("exports Screen Effect sets whose names differ only by the case of an accented letter", async () => {
+    const sets = new SqliteEffectSetRepository(database.connection, new SqliteEffectRepository(database.connection));
+    await sets.create({ id: "set-upper", name: "\u00c9T\u00c9" });
+    await sets.create({ id: "set-lower", name: "\u00e9t\u00e9" });
+
+    expect(validateBackupTables(backupParts, new SqliteConfigurationSnapshotRepository(database.connection).snapshot().tables)).toEqual([]);
+  });
+
+  it("refuses every damaged archive that the hand-written checks refuse", { timeout: 120_000 }, () => {
+    const current = new SqliteConfigurationSnapshotRepository(database.connection);
+    const missed: string[] = [];
+    let refused = 0;
+    const compare = (name: string, damage: (candidate: Tables) => void) => {
+      const candidate = structuredClone(tables);
+      damage(candidate);
+      if (current.validate({ appConfig: {}, tables: candidate, providerReconnectMetadata: [], overlayOutputs: [] }).length === 0) return;
+      refused += 1;
+      if (validateBackupTables(backupParts, candidate).length === 0) missed.push(name);
+    };
+    for (const [table, rows] of Object.entries(tables)) {
+      compare(`${table} removed`, candidate => { delete candidate[table]; });
+      compare(`${table} emptied`, candidate => { candidate[table] = []; });
+      compare(`${table} first row repeated`, candidate => { candidate[table]!.push({ ...candidate[table]![0]! }); });
+      for (const [column, value] of Object.entries(rows[0]!)) {
+        compare(`${table}.${column} removed`, candidate => { delete candidate[table]![0]![column]; });
+        for (const broken of [null, "missing-id", -1, String(value)]) {
+          if (broken !== value) compare(`${table}.${column} = ${JSON.stringify(broken)}`, candidate => { candidate[table]![0]![column] = broken; });
+        }
+      }
+    }
+
+    expect(refused).toBeGreaterThan(400);
+    expect(missed).toEqual([]);
+  });
+});
+
 function seed(database: StreamJamsDatabase): void {
   const db = database.connection;
   db.prepare("INSERT INTO overlay_module_config VALUES (?, ?, ?, ?)").run("alerts", 1, "{}", "2026-07-15T04:00:00.000Z");
@@ -1021,6 +1145,42 @@ function seed(database: StreamJamsDatabase): void {
   db.prepare("INSERT INTO alert_editor_documents VALUES (?, ?, ?)").run("alert-follow", JSON.stringify(editorDocument()), "2026-07-15T04:00:00.000Z");
   db.prepare("INSERT INTO provider_registrations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run("provider-twitch", "Twitch", "twitch", "event-source", "{}", '{"namespace":"provider","name":"token"}', 1, "connected", "active", "2026-07-15T04:00:00.000Z", '{"cause":"oauth"}', "[]", null, "2026-07-15T04:00:00.000Z", "2026-07-15T04:00:00.000Z");
   db.prepare("INSERT INTO overlay_keys (id, overlay_id, module_id, purpose, scope, key_hash, created_at, revoked_at, route_key_secret_ref_json, target_profile_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run("key-live", "default", "alerts", "live", "module", "route-hash", "2026-07-15T04:00:00.000Z", null, '{"namespace":"overlay-route-key","name":"key-live"}', "landscape");
+}
+
+/** At least one row in every portable table. */
+async function seedEveryTable(database: StreamJamsDatabase): Promise<void> {
+  seedData(database);
+  const template = { ...bundledDataTemplates[0]!, id: "saved-template", name: "Saved", origin: "user" };
+  database.connection.prepare("INSERT INTO data_templates VALUES (?,?,?)").run(template.id,"saved",JSON.stringify(template));
+  database.connection.prepare("INSERT INTO audio_output_routes (id, name, device_id, device_label) VALUES (?, ?, ?, ?)")
+    .run("route-a", "Private", "local-endpoint", "Local headset");
+  database.connection.prepare(`INSERT INTO timer_definitions
+    (id, label, duration_ms, icon_asset_id, start_audio_asset_id, end_audio_asset_id, browser_source, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run("timer-mapping", "Mapping timer", 60_000, "asset-follow", null, null, 1, "2026-07-15T04:00:00.000Z", "2026-07-15T04:00:00.000Z");
+  database.connection.prepare("INSERT INTO timer_audio_routes (timer_id, route_id, position) VALUES (?, ?, ?)")
+    .run("timer-mapping", "route-a", 0);
+  const effectDraft = createScreenEffectDocument({
+    id: "effect-mapping",
+    name: "Mapping effect",
+    defaultVariantId: "variant-mapping"
+  });
+  await new SqliteEffectRepository(database.connection).save({
+    ...effectDraft,
+    bindings: [{
+      id: "binding-mapping",
+      selector: { match: { kind: "twitch-reward", broadcasterId: "broadcaster-mapping", rewardId: "reward-mapping" }, sources: "any", conditions: [] }
+    }],
+    variants: [{
+      ...effectDraft.variants[0]!,
+      visual: {
+        mediaType: "image",
+        assetId: "asset-follow",
+        layout: { x: 0, y: 0, width: 1920, height: 1080, zIndex: 0 }
+      },
+      outputs: { browserSource: false, deviceRouteIds: ["route-a"] }
+    }]
+  });
 }
 
 function editorDocument() {

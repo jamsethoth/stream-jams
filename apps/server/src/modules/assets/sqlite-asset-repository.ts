@@ -103,7 +103,7 @@ export class SqliteAssetRepository implements AssetRepository {
   }
 }
 
-function mapAssetRecordRow(row: AssetRecordRow): AssetRecord {
+export function mapAssetRecordRow(row: AssetRecordRow): AssetRecord {
   return assetRecordSchema.parse({
     id: String(row.id),
     originalFileName: String(row.original_file_name),

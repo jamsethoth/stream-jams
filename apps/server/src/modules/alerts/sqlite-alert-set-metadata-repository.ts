@@ -165,7 +165,7 @@ function mapSetMetadata(row: AlertSetMetadataRow): AlertSetMetadata {
   };
 }
 
-function mapRuleMetadata(row: AlertRuleManagementMetadataRow): AlertRuleManagementMetadata {
+export function mapRuleMetadata(row: AlertRuleManagementMetadataRow): AlertRuleManagementMetadata {
   const parsedProfiles = JSON.parse(String(row.target_profile_ids_json)) as unknown;
   if (!Array.isArray(parsedProfiles)) {
     throw new TypeError("Alert rule target profiles must be an array");

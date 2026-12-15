@@ -220,7 +220,7 @@ function parseProviderRegistrationRecord(record: ProviderRegistrationRecord): Pr
   };
 }
 
-function mapProviderRegistrationRow(row: ProviderRegistrationRow): ProviderRegistrationRecord {
+export function mapProviderRegistrationRow(row: ProviderRegistrationRow): ProviderRegistrationRecord {
   const provider = registeredProviderViewSchema.parse({
     id: String(row.id),
     name: String(row.name),
