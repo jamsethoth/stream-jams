@@ -1,5 +1,6 @@
 import { sceneOutputCanvas } from "@stream-jams/core";
-import type { OverlayClientMessage } from "./overlay-client.js";
+import { StrictMode } from "react";
+import { connectOverlayClient, type OverlayClientMessage } from "./overlay-client.js";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OverlayApp } from "./OverlayApp.js";
@@ -80,6 +81,26 @@ describe("OverlayApp playback lifecycle", () => {
     vi.clearAllMocks();
     vi.useRealTimers();
     window.history.replaceState(null, "", "/");
+  });
+
+  it("keeps one open connection and receives its messages through a StrictMode remount", () => {
+    const { unmount } = render(<StrictMode><OverlayApp /></StrictMode>);
+    const connect = vi.mocked(connectOverlayClient);
+
+    expect(connect).toHaveBeenCalledTimes(2);
+    expect(clientHarness.close).toHaveBeenCalledOnce();
+    expect(clientHarness.close.mock.invocationCallOrder[0]!).toBeLessThan(connect.mock.invocationCallOrder[1]!);
+    act(() => {
+      clientHarness.onMessage?.({ type: "audio-state", muted: false });
+      clientHarness.onMessage?.({ type: "playback", instruction: createTextInstruction("early", "Early alert") });
+      clientHarness.onMessage?.({ type: "composition", composition: { runtimeId: "fixture-runtime", canvas: sceneOutputCanvas(),
+        overlayId: "default", purpose: "live", scope: "module", targetProfileId: "landscape", modules: [] } });
+    });
+    expect(screen.getByText("Early alert")).toBeInTheDocument();
+
+    unmount();
+    expect(connect).toHaveBeenCalledTimes(2);
+    expect(clientHarness.close).toHaveBeenCalledTimes(2);
   });
 
   it("removes an instruction after reporting its configured playback duration", () => {
