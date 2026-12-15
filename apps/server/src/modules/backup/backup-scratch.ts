@@ -111,6 +111,9 @@ export class BackupScratch {
     const extra = Object.keys(row).filter(column => !table.columns.includes(column) && table.ignoredColumns?.includes(column) !== true).sort();
     if (missing.length > 0) this.errors.push(`${at} is missing columns: ${missing.join(", ")}.`);
     if (extra.length > 0) this.errors.push(`${at} contains unsupported columns: ${extra.join(", ")}.`);
+    for (const [column, value] of Object.entries(row)) {
+      if (!table.columns.includes(column) && !isBindable(value)) this.errors.push(`${at}.${column} must be a string, number, or null.`);
+    }
     const columns = new Set(missing);
     let loadable = missing.length === 0;
     for (const column of table.columns) {

@@ -10,6 +10,7 @@ Architecture candidate 8 (audit of 2026-12-14). The maintainer chose option A af
 - Validation loads the archive into a temporary in-memory database with the current migrations, then reads it back through the modules. The installed database isn't touched.
 - Validation lists every fault it finds in a row, including rows with an empty or unreadable value, and every complaint a module has about one document.
 - A test fails when a migration adds a table or column that no part lists and the test doesn't name as local.
+- Screen Effect sets named "ÉTÉ" and "été" can be exported. The app accepts both names, but today's check refuses them, so export fails.
 - Some blocker messages change their wording. References name the row and column: `alert_variants[0].audio_asset_id references missing asset_metadata "x".`
 
 Two pull requests:

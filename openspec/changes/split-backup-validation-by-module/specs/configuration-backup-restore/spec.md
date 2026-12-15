@@ -30,6 +30,11 @@ The system SHALL inspect archive structure, versions, checksums, schemas, assets
 - **WHEN** one record breaks several value, uniqueness, or reference rules
 - **THEN** the system reports every one of them, including when another value of that record is empty or unreadable
 
+#### Scenario: Screen Effect set names differ only by an accented letter's case
+
+- **WHEN** the app has saved Screen Effect sets named "ÉTÉ" and "été"
+- **THEN** the configuration can be exported and restored
+
 #### Scenario: Unreadable value may be private
 
 - **WHEN** a record holds unreadable JSON or a provider setting that is not allowed in a backup

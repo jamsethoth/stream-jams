@@ -1073,6 +1073,7 @@ describe("backup parts", () => {
       [candidate => { candidate.screen_effect_set_memberships = []; }, "Every Screen Effect must belong to exactly one set."],
       [candidate => { candidate.screen_effect_audio_routes = []; }, "screen_effect_variants[0] audio route list does not match its document JSON."],
       [candidate => { candidate.event_bus_settings![0]!.id = null; }, "event_bus_settings[0].id must not be empty."],
+      [candidate => { candidate.alert_set_metadata![0]!.landscape_enabled = { x: 1 }; }, "alert_set_metadata[0].landscape_enabled must be a string, number, or null."],
       [candidate => { candidate.surprise = []; }, 'Unknown backup table "surprise".'],
       [candidate => { delete candidate.alert_rules; }, 'Required backup table "alert_rules" is missing.'],
       [candidate => { delete candidate.data_pins; }, "Data Overlays backup tables are incomplete."]
@@ -1091,6 +1092,14 @@ describe("backup parts", () => {
     Object.assign(tables.asset_metadata![0]!, { media_type: "gif", mime_type: "image/gif" });
 
     expect(validateBackupTables(backupParts, tables)).toEqual([]);
+  });
+
+  it("exports Screen Effect sets whose names differ only by the case of an accented letter", async () => {
+    const sets = new SqliteEffectSetRepository(database.connection, new SqliteEffectRepository(database.connection));
+    await sets.create({ id: "set-upper", name: "\u00c9T\u00c9" });
+    await sets.create({ id: "set-lower", name: "\u00e9t\u00e9" });
+
+    expect(validateBackupTables(backupParts, new SqliteConfigurationSnapshotRepository(database.connection).snapshot().tables)).toEqual([]);
   });
 
   it("refuses every damaged archive that the hand-written checks refuse", { timeout: 120_000 }, () => {

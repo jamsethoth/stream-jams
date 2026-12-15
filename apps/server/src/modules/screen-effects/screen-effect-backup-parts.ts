@@ -67,6 +67,7 @@ export const screenEffectSetBackupPart: BackupPart = {
     }
   ],
   check(scratch) {
+    // Names need no check here. The app and the schema both ignore case for ASCII only, so "ÉTÉ" and "été" may coexist.
     const { screen_effect_sets: sets, screen_effect_set_memberships: memberships, screen_effects: effects } = scratch.tables;
     if (sets === undefined || memberships === undefined) return;
     for (const { at, row } of scratch.rows("screen_effect_sets")) scratch.attempt(at, () => screenEffectSetSchema.parse({ id: row.id, name: row.name, active: row.active === 1, effectIds: [] }));
