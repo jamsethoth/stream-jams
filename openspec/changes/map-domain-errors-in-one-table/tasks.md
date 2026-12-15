@@ -14,5 +14,5 @@
 
 ## 3. Verification
 
-- [ ] 3.1 Lint with the error-provenance check, typecheck, full Vitest suite, build and the management-error Playwright specs.
-- [ ] 3.2 Live check on the dev instance: two domain errors through the management UI, same status and copy as on main.
+- [x] 3.1 Lint with the error-provenance check, typecheck, full Vitest suite, build and the management-error Playwright specs.
+- [x] 3.2 Live check on the dev instance: two domain errors through the management UI, same status and copy as on main.
