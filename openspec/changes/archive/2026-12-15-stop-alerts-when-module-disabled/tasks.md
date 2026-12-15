@@ -9,5 +9,5 @@
 
 ## 2. Verification
 
-- [ ] 2.1 Lint, typecheck, unit tests and build.
-- [ ] 2.2 Live check on the dev instance in a browser and in the dev OBS: switch Alerts off during an alert with another waiting, then on again.
+- [x] 2.1 Lint, typecheck, unit tests and build.
+- [x] 2.2 Live check on the dev instance in a browser and in the dev OBS: switch Alerts off during an alert with another waiting, then on again.
