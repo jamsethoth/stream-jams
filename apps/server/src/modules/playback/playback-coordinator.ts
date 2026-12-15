@@ -88,6 +88,7 @@ export interface PlaybackCoordinatorDependencies {
   readonly audioOutputService?: PlaybackAudioOutputService;
   readonly findEditorDocuments?: (alertIds: readonly string[]) => Promise<ReadonlyMap<string, AlertEditorDocument>>;
   readonly ttsService?: Pick<TtsService, "createPlaybackInstructionFromModeratedText">;
+  readonly isModuleEnabled?: () => Promise<boolean>;
   readonly logger?: Pick<Logger, "error">;
   readonly generateReferenceId?: () => string;
 }
@@ -133,6 +134,7 @@ export class PlaybackCoordinator {
   readonly #findEditorDocuments:
     ((alertIds: readonly string[]) => Promise<ReadonlyMap<string, AlertEditorDocument>>) | null;
   readonly #ttsService: Pick<TtsService, "createPlaybackInstructionFromModeratedText"> | null;
+  readonly #isModuleEnabled: () => Promise<boolean>;
   readonly #logger: Pick<Logger, "error"> | null;
   readonly #generateReferenceId: (() => string) | null;
   #lastDeliveredCurrentItemId: string | null = null;
@@ -162,6 +164,7 @@ export class PlaybackCoordinator {
     this.#audioOutputService = dependencies.audioOutputService ?? null;
     this.#findEditorDocuments = dependencies.findEditorDocuments ?? null;
     this.#ttsService = dependencies.ttsService ?? null;
+    this.#isModuleEnabled = dependencies.isModuleEnabled ?? (async () => true);
     this.#logger = dependencies.logger ?? null;
     this.#generateReferenceId = dependencies.generateReferenceId ?? null;
   }
@@ -250,6 +253,8 @@ export class PlaybackCoordinator {
       const resolved = resolveAlertAudio(document, visualAssetMediaTypes, assetDurations);
       return resolved === null || resolved.outputs.deviceRouteIds.length === 0 ? [] : [resolved];
     });
+    // The module can be disabled while this event is still loading its documents and media.
+    if (!await this.#isModuleEnabled()) return this.#result("no-matches", [], []);
     if (this.#closed) throw new Error("Playback has stopped.");
     const resolvedAlerts = this.#targets.flatMap((target) =>
       this.#resolver.resolveMatches({
@@ -452,6 +457,13 @@ export class PlaybackCoordinator {
     return true;
   }
 
+  /** Call after the module's disabled state is saved, so nothing new is admitted behind it. */
+  async disable(): Promise<void> {
+    this.#queue.clearPending();
+    const current = this.#queue.getSnapshot().current;
+    if (current !== null) await this.skip(current.id);
+  }
+
   remove(occurrenceId: string): boolean {
     return this.#queue.remove(occurrenceId);
   }
@@ -519,6 +531,7 @@ export class PlaybackCoordinator {
         const durationMs = durations.get(value.documentId) ?? value.durationMs;
         return { ...value, durationMs, layers: value.layers.map(layer => ({ ...layer, playbackDurationMs: Math.min(records.get(layer.assetId)?.durationMs ?? durationMs, durationMs) })) };
       });
+      if (!await this.#isModuleEnabled()) throw new PlaybackQueueItemNotFoundError(itemId);
       return this.enqueueResolvedTest({ sourceEvent: item.sourceEvent, alerts, audio, priority: item.priority, deliveredBy: item.deliveredBy, replayDocuments: authored });
     });
   }

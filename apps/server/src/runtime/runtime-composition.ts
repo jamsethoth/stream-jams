@@ -43,6 +43,7 @@ import {
   type DesktopConfig,
   type DesktopAudioTransport,
   type DesktopOverlayTransport,
+  type OverlayModuleConfig,
   type OverlayModuleConfigService,
   type OverlayModuleRuntime,
   type PlaybackSafetyState,
@@ -852,6 +853,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     ...(audioPlaybackSink === undefined ? {} : { audioPlaybackSink }),
     ...(desktopVisualSink === undefined ? {} : { desktopVisualSink }),
     ttsService,
+    isModuleEnabled: async () => (await overlayModuleConfigService.getModuleConfig("alerts")).enabled,
     logger: runtimeLogger,
     generateReferenceId: generateRuntimeReferenceId
   });
@@ -1821,6 +1823,11 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     },
     isStreamerBotSelectionConfigured
   });
+  const stopPlaybackWhenDisabled = async (config: OverlayModuleConfig) => {
+    if (config.enabled) return;
+    if (config.moduleId === "alerts") await playbackCoordinator.disable();
+    if (config.moduleId === "screen-effects") await effectPlaybackCoordinator.disable();
+  };
   const runtimeOverlayModuleConfigService: OverlayModuleConfigService = {
     getModuleConfig: (moduleId) => overlayModuleConfigService.getModuleConfig(moduleId),
     async saveModuleConfig(input) {
@@ -1832,9 +1839,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
         return saveValidatedMusicConfig(overlayModuleConfigService, input);
       });
       const config = input.moduleId === "music" ? await localMediaService.mutate(save) : await save();
-      if (config.moduleId === "screen-effects" && !config.enabled) {
-        await effectPlaybackCoordinator.disable();
-      }
+      await stopPlaybackWhenDisabled(config);
       if (config.moduleId === "alerts" || config.moduleId === "screen-effects") await refreshBrowserConfigurations();
       await moduleOutputSync.afterCommit(config);
       return config;
@@ -1843,9 +1848,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
       const config = await maintenanceGate.runConfigurationMutation(
         () => overlayModuleConfigService.setModuleEnabled(moduleId, enabled)
       );
-      if (config.moduleId === "screen-effects" && !config.enabled) {
-        await effectPlaybackCoordinator.disable();
-      }
+      await stopPlaybackWhenDisabled(config);
       if (config.moduleId === "alerts" || config.moduleId === "screen-effects") await refreshBrowserConfigurations();
       await moduleOutputSync.afterCommit(config);
       return config;

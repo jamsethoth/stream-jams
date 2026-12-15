@@ -17,7 +17,8 @@ import {
   type AudioPlaybackSink,
   type ConfigStore,
   type PlaybackSafetyState,
-  type OverlayInstruction
+  type OverlayInstruction,
+  type PlaybackQueueSnapshot
 } from "@stream-jams/core";
 import { createSequence, InMemorySecretStore } from "@stream-jams/test-support";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -1864,6 +1865,71 @@ describe("runtime app composition smoke", () => {
     secondSocket.terminate();
     await waitFor(async () => (await composition.app.inject({ method: "GET", url: "/playback", headers: authHeaders })).json().current === null);
     firstSocket.close();
+  });
+
+  it("stops alerts and keeps them stopped while the Alerts module is disabled", async () => {
+    const testRoot = await createTemporaryDirectory();
+    const composition = await createRuntimeAppComposition({
+      homeDirectory: testRoot,
+      webBuildDirectory: await createWebBuildFixture(testRoot),
+      configStore: new StaticConfigStore(createConfig(testRoot)),
+      environment: { TWITCH_CLIENT_ID: "test-client" },
+      secretStore: new InMemorySecretStore(),
+      twitchApiClient: new ThrowingTwitchApiClient(),
+      twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
+      twitchEventSubSocketFactory: createForbiddenTwitchSocket,
+      now: () => new Date("2026-07-16T12:00:00.000Z")
+    });
+    runtimeCompositions.push(composition);
+    const { app } = composition;
+    const headers = managementAuthHeaders(await app.inject({ method: "POST", url: "/auth/management/sessions" }));
+    await app.inject({ method: "GET", url: "/management/home", headers });
+    const { id } = await starterFollowAlert(composition, headers);
+    const document = (await app.inject({ method: "GET", url: `/management/alerts/${id}/editor`, headers })).json() as AlertEditorDocument;
+    const layer = testTextLayer(`${id}-text`, "Follow");
+    const save = await app.inject({ method: "PUT", url: `/management/alerts/${id}/editor`, headers, payload: { confirmLiveImpact: true, document: {
+      ...document, enabled: true, layers: [layer], targetProfiles: document.targetProfiles.map(profile => profile.id === "landscape"
+        ? { ...profile, enabled: true, reviewState: "ready", layerLayouts: [{ layerId: layer.id, x: 0, y: 0, width: 500, height: 100, zIndex: 1 }] }
+        : { ...profile, enabled: false, reviewState: "needs-review" })
+    } } });
+    expect(save.statusCode, save.body).toBe(200);
+    const key = await composition.overlayAccessService.createKey({ overlayId: "default", moduleId: "alerts", purpose: "live", scope: "module", targetProfileId: "landscape" });
+    await app.ready();
+    const messages: { readonly type: string; readonly instruction?: OverlayInstruction; readonly instructionIds?: readonly string[] }[] = [];
+    const ofType = (type: string) => messages.filter(message => message.type === type);
+    const socket = await app.injectWS(
+      moduleOverlayWebSocketPath({ moduleId: "alerts", purpose: "live", overlayKey: key.rawKey, targetProfileId: "landscape" }),
+      {},
+      { onInit(webSocket) { webSocket.on("message", data => messages.push(JSON.parse(data.toString()) as typeof messages[number])); } }
+    );
+    const queue = async () => (await app.inject({ method: "GET", url: "/playback", headers })).json() as PlaybackQueueSnapshot;
+    const setEnabled = (enabled: boolean) => app.inject({ method: "PATCH", url: "/overlay-modules/alerts/enabled", headers, payload: { enabled } });
+    const follow = (messageId: string) => ingestTwitchEventSubNotification(composition.eventIntakeService, followNotification(messageId));
+    await waitFor(() => ofType("overlay.connected").length === 1);
+    await follow("playing");
+    await waitFor(() => ofType("overlay.playback.prepare").length === 1);
+    await follow("waiting");
+    await waitFor(async () => (await queue()).queued.length === 1);
+
+    const disabled = await setEnabled(false);
+
+    expect(disabled.statusCode, disabled.body).toBe(200);
+    expect(await queue()).toMatchObject({ current: null, queued: [], recent: [{ status: "skipped" }] });
+    await waitFor(() => ofType("overlay.playback.stop").length === 1);
+
+    const replay = await app.inject({ method: "POST", url: "/playback/replay", headers, payload: { itemId: (await queue()).recent[0]!.id } });
+    expect(replay.statusCode, replay.body).toBe(404);
+    expect(await queue()).toMatchObject({ current: null, queued: [] });
+    expect(ofType("overlay.playback.prepare")).toHaveLength(1);
+
+    expect((await setEnabled(true)).statusCode).toBe(200);
+    await follow("after");
+    await waitFor(() => ofType("overlay.playback.prepare").length === 2);
+    const config = await app.inject({ method: "GET", url: "/overlay-modules/alerts/config", headers });
+    const saved = await app.inject({ method: "PUT", url: "/overlay-modules/alerts/config", headers, payload: { enabled: false, config: config.json().config } });
+    expect(saved.statusCode, saved.body).toBe(200);
+    expect(await queue()).toMatchObject({ current: null, queued: [] });
+    socket.close();
   });
 
   it("sends one Speaker.bot request for an alert enabled on both target profiles", async () => {
