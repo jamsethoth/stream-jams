@@ -88,3 +88,37 @@ The server SHALL map domain errors thrown by converted route handlers to HTTP re
 - **WHEN** a converted route throws an error its scope does not map
 - **THEN** the app's error handler answers it as before: a mapped global response, or a logged 500 `INTERNAL_SERVER_ERROR` with an error ID
 
+### Requirement: Remaining Route Catches Do More Than Map A Response
+A route handler SHALL map domain errors through the domain error table unless its catch also records, logs, cleans up, continues after the failure, answers every failure with one bounded response, needs request data for the response, or translates to an error that the app's handler logs with an error ID.
+
+#### Scenario: Catch only maps a response
+- **WHEN** a route handler's failure needs only a status and a body taken from the error
+- **THEN** the route wraps its handler with its table scope and has no catch of its own
+
+#### Scenario: Subclass and base class in one scope
+- **WHEN** a scope maps both a media capacity error and the media unavailable error it extends
+- **THEN** the capacity error is answered with its own 503 response and not the base class's 404
+
+#### Scenario: Surface settings error
+- **WHEN** an overlay surface change is rejected
+- **THEN** the app's error handler still logs it and the response still carries an error ID
+
+### Requirement: Management Routes Have One Table
+The management UI SHALL declare each route in one table entry that owns its path, query params, label, title, description, breadcrumbs, child links and page. Parsing a URL, building a URL, navigation and page rendering SHALL read that table and SHALL NOT branch on individual route ids. Each route's type SHALL carry only its own params and the shared diagnostic reference and fragment. The table SHALL load every page lazily, so each page stays out of the shell's bundle.
+
+#### Scenario: URL round trip
+- **WHEN** a management URL is parsed and the route is built back into a URL
+- **THEN** a canonical URL is unchanged, including its query and fragment
+
+#### Scenario: Unknown or malformed path
+- **WHEN** a path matches no route, or an editor path segment cannot be decoded
+- **THEN** Home opens
+
+#### Scenario: Invalid route state
+- **WHEN** code builds an editor route without its alert or effect, or gives a route another route's param
+- **THEN** typechecking fails
+
+#### Scenario: Page isolation
+- **WHEN** the web app is built
+- **THEN** no management page module is in the static import graph of the management shell
+
