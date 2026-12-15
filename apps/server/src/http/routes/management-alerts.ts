@@ -22,6 +22,7 @@ import {
   type AlertEditorErrorReportResult
 } from "@stream-jams/core";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
+import { domainErrorHandler } from "../domain-error-table.js";
 import { sendHttpError } from "../errors.js";
 import type { AlertEditorService } from "../../modules/alerts/alert-editor-service.js";
 import type { AlertSetManagementService } from "../../modules/alerts/alert-set-management-service.js";
@@ -31,8 +32,7 @@ import {
   readParam,
   readValue,
   recordAlertEditorError,
-  sendAlertEditorCommandError,
-  sendAlertSetCommandError
+  sendAlertEditorCommandError
 } from "./management-route-errors.js";
 
 type AlertSetCommands = Pick<
@@ -77,6 +77,7 @@ export function registerManagementAlertRoutes(
 ): void {
   const { alertSets, alertEditor, reportClientError } = dependencies;
   const preHandler = dependencies.preHandlers;
+  const alertSetRoute = { preHandler, errorHandler: domainErrorHandler("alert-sets") };
   const generateErrorId = dependencies.generateServerErrorId ?? (() => `err_${randomUUID()}`);
   const errorContext = (
     alertId: string,
@@ -89,35 +90,23 @@ export function registerManagementAlertRoutes(
     parseList(await alertSets.listSets(), alertSetOverviewSchema)
   );
 
-  app.get("/management/alert-sets/:setId", { preHandler }, async (request, reply) => {
-    try {
-      return alertSetDetailSchema.parse(await alertSets.getSet(readParam(request.params, "setId")));
-    } catch (error) {
-      return sendAlertSetCommandError(reply, error);
-    }
+  app.get("/management/alert-sets/:setId", alertSetRoute, async (request) => {
+    return alertSetDetailSchema.parse(await alertSets.getSet(readParam(request.params, "setId")));
   });
 
-  app.post("/management/alert-sets", { preHandler }, async (request, reply) => {
+  app.post("/management/alert-sets", alertSetRoute, async (request, reply) => {
     const input = readAlertSetMutationInput(request.body, reply);
     if (input === null) return;
-    try {
-      return reply.status(201).send(alertSetOverviewSchema.parse(await alertSets.createSet(input)));
-    } catch (error) {
-      return sendAlertSetCommandError(reply, error);
-    }
+    return reply.status(201).send(alertSetOverviewSchema.parse(await alertSets.createSet(input)));
   });
 
-  app.patch("/management/alert-sets/:setId", { preHandler }, async (request, reply) => {
+  app.patch("/management/alert-sets/:setId", alertSetRoute, async (request, reply) => {
     const input = readAlertSetMutationInput(request.body, reply);
     if (input === null) return;
-    try {
-      return alertSetOverviewSchema.parse(await alertSets.renameSet(readParam(request.params, "setId"), input));
-    } catch (error) {
-      return sendAlertSetCommandError(reply, error);
-    }
+    return alertSetOverviewSchema.parse(await alertSets.renameSet(readParam(request.params, "setId"), input));
   });
 
-  app.post("/management/alert-sets/:setId/alerts", { preHandler }, async (request, reply) => {
+  app.post("/management/alert-sets/:setId/alerts", alertSetRoute, async (request, reply) => {
     const input = alertCreateInputSchema.safeParse(request.body);
     if (!input.success) {
       return sendHttpError(reply, 400, {
@@ -125,38 +114,26 @@ export function registerManagementAlertRoutes(
         message: "Choose a supported event type and reward selection, and enter an alert name between 1 and 120 characters."
       });
     }
-    try {
-      return reply.status(201).send(alertInventoryRowSchema.parse(
-        await alertSets.createAlert(readParam(request.params, "setId"), input.data)
-      ));
-    } catch (error) {
-      return sendAlertSetCommandError(reply, error);
-    }
+    return reply.status(201).send(alertInventoryRowSchema.parse(
+      await alertSets.createAlert(readParam(request.params, "setId"), input.data)
+    ));
   });
 
-  app.post("/management/alert-sets/:setId/duplicate", { preHandler }, async (request, reply) => {
+  app.post("/management/alert-sets/:setId/duplicate", alertSetRoute, async (request, reply) => {
     const input = readAlertSetMutationInput(request.body, reply);
     if (input === null) return;
-    try {
-      return reply.status(201).send(
-        alertSetOverviewSchema.parse(await alertSets.duplicateSet(readParam(request.params, "setId"), input))
-      );
-    } catch (error) {
-      return sendAlertSetCommandError(reply, error);
-    }
+    return reply.status(201).send(
+      alertSetOverviewSchema.parse(await alertSets.duplicateSet(readParam(request.params, "setId"), input))
+    );
   });
 
-  app.get("/management/alert-sets/:setId/activation-impact", { preHandler }, async (request, reply) => {
-    try {
-      return alertSetActivationImpactSchema.parse(
-        await alertSets.getActivationImpact(readParam(request.params, "setId"))
-      );
-    } catch (error) {
-      return sendAlertSetCommandError(reply, error);
-    }
+  app.get("/management/alert-sets/:setId/activation-impact", alertSetRoute, async (request) => {
+    return alertSetActivationImpactSchema.parse(
+      await alertSets.getActivationImpact(readParam(request.params, "setId"))
+    );
   });
 
-  app.post("/management/alert-sets/:setId/activate", { preHandler }, async (request, reply) => {
+  app.post("/management/alert-sets/:setId/activate", alertSetRoute, async (request, reply) => {
     const confirmation = readValue(request.body, "confirmWarnings");
     if (confirmation !== undefined && typeof confirmation !== "boolean") {
       return sendHttpError(reply, 400, {
@@ -164,40 +141,28 @@ export function registerManagementAlertRoutes(
         message: "confirmWarnings must be true or false"
       });
     }
-    try {
-      return alertSetActivationResultSchema.parse(
-        await alertSets.activateSet(readParam(request.params, "setId"), confirmation ?? false)
-      );
-    } catch (error) {
-      return sendAlertSetCommandError(reply, error);
-    }
+    return alertSetActivationResultSchema.parse(
+      await alertSets.activateSet(readParam(request.params, "setId"), confirmation ?? false)
+    );
   });
 
-  app.post("/management/alert-sets/:setId/starter-review", { preHandler }, async (request, reply) => {
-    try {
-      return alertSetOverviewSchema.parse(
-        await alertSets.markStarterReviewComplete(readParam(request.params, "setId"))
-      );
-    } catch (error) {
-      return sendAlertSetCommandError(reply, error);
-    }
+  app.post("/management/alert-sets/:setId/starter-review", alertSetRoute, async (request) => {
+    return alertSetOverviewSchema.parse(
+      await alertSets.markStarterReviewComplete(readParam(request.params, "setId"))
+    );
   });
 
-  app.patch("/management/alerts/:alertId/enabled", { preHandler }, async (request, reply) => {
+  app.patch("/management/alerts/:alertId/enabled", alertSetRoute, async (request, reply) => {
     const enabled = readValue(request.body, "enabled");
     if (typeof enabled !== "boolean") {
       return sendHttpError(reply, 400, { code: "INVALID_ALERT_ENABLED_STATE", message: "enabled must be true or false" });
     }
-    try {
-      return alertSetDetailSchema.parse(
-        await alertSets.setAlertEnabled(readParam(request.params, "alertId"), enabled)
-      );
-    } catch (error) {
-      return sendAlertSetCommandError(reply, error);
-    }
+    return alertSetDetailSchema.parse(
+      await alertSets.setAlertEnabled(readParam(request.params, "alertId"), enabled)
+    );
   });
 
-  app.post("/management/alerts/:alertId/variations", { preHandler }, async (request, reply) => {
+  app.post("/management/alerts/:alertId/variations", alertSetRoute, async (request, reply) => {
     const input = alertVariationCreateInputSchema.safeParse(request.body);
     if (!input.success) {
       return sendHttpError(reply, 400, {
@@ -205,26 +170,18 @@ export function registerManagementAlertRoutes(
         message: "Enter a variation name between 1 and 120 characters."
       });
     }
-    try {
-      return reply.status(201).send(alertInventoryRowSchema.parse(
-        await alertSets.createAlertVariation(readParam(request.params, "alertId"), input.data)
-      ));
-    } catch (error) {
-      return sendAlertSetCommandError(reply, error);
-    }
+    return reply.status(201).send(alertInventoryRowSchema.parse(
+      await alertSets.createAlertVariation(readParam(request.params, "alertId"), input.data)
+    ));
   });
 
-  app.post("/management/alerts/:alertId/duplicate", { preHandler }, async (request, reply) => {
-    try {
-      return reply.status(201).send(alertInventoryRowSchema.parse(
-        await alertSets.duplicateManagedAlert(readParam(request.params, "alertId"))
-      ));
-    } catch (error) {
-      return sendAlertSetCommandError(reply, error);
-    }
+  app.post("/management/alerts/:alertId/duplicate", alertSetRoute, async (request, reply) => {
+    return reply.status(201).send(alertInventoryRowSchema.parse(
+      await alertSets.duplicateManagedAlert(readParam(request.params, "alertId"))
+    ));
   });
 
-  app.post("/management/alerts/:alertId/reset", { preHandler }, async (request, reply) => {
+  app.post("/management/alerts/:alertId/reset", alertSetRoute, async (request, reply) => {
     const input = managedAlertMutationInputSchema.safeParse(request.body ?? {});
     if (!input.success) {
       return sendHttpError(reply, 400, {
@@ -232,17 +189,13 @@ export function registerManagementAlertRoutes(
         message: "confirmLiveImpact must be true or false."
       });
     }
-    try {
-      return alertInventoryRowSchema.parse(await alertSets.resetManagedAlert(
-        readParam(request.params, "alertId"),
-        input.data.confirmLiveImpact
-      ));
-    } catch (error) {
-      return sendAlertSetCommandError(reply, error);
-    }
+    return alertInventoryRowSchema.parse(await alertSets.resetManagedAlert(
+      readParam(request.params, "alertId"),
+      input.data.confirmLiveImpact
+    ));
   });
 
-  app.delete("/management/alerts/:alertId", { preHandler }, async (request, reply) => {
+  app.delete("/management/alerts/:alertId", alertSetRoute, async (request, reply) => {
     const input = managedAlertMutationInputSchema.safeParse(request.body ?? {});
     if (!input.success) {
       return sendHttpError(reply, 400, {
@@ -250,21 +203,13 @@ export function registerManagementAlertRoutes(
         message: "confirmLiveImpact must be true or false."
       });
     }
-    try {
-      await alertSets.deleteManagedAlert(readParam(request.params, "alertId"), input.data.confirmLiveImpact);
-      return reply.status(204).send();
-    } catch (error) {
-      return sendAlertSetCommandError(reply, error);
-    }
+    await alertSets.deleteManagedAlert(readParam(request.params, "alertId"), input.data.confirmLiveImpact);
+    return reply.status(204).send();
   });
 
-  app.delete("/management/alert-sets/:setId", { preHandler }, async (request, reply) => {
-    try {
-      await alertSets.deleteSet(readParam(request.params, "setId"));
-      return reply.status(204).send();
-    } catch (error) {
-      return sendAlertSetCommandError(reply, error);
-    }
+  app.delete("/management/alert-sets/:setId", alertSetRoute, async (request, reply) => {
+    await alertSets.deleteSet(readParam(request.params, "setId"));
+    return reply.status(204).send();
   });
 
   app.get("/management/alerts/:alertId/editor", { preHandler }, async (request, reply) => {
