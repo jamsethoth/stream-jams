@@ -15,22 +15,26 @@ function deferred() {
 
 function setup(modules: readonly ModuleOutputRegistration[], clients: readonly Client[]) {
   const delivered: string[] = [];
+  const events: string[] = [];
   const tracked: unknown[] = [];
   const compositions = {
-    resolveModuleOutput: vi.fn(async (request: { moduleId: string; overlayId: string }) => ({ kind: "module", ...request })),
-    resolveUnifiedOutput: vi.fn(async (request: { overlayId: string; enabledModuleIds: readonly string[] }) => ({ kind: "unified", ...request }))
+    resolveModuleOutput: vi.fn(async (request: { moduleId: string; overlayId: string }) => { events.push(`resolve:${request.overlayId}`); return { kind: "module", ...request }; }),
+    resolveUnifiedOutput: vi.fn(async (request: { overlayId: string; enabledModuleIds: readonly string[] }) => { events.push(`resolve:${request.overlayId}`); return { kind: "unified", ...request }; })
   };
   const sync = new ModuleOutputSync({
     clients: () => clients,
     compositions: compositions as unknown as OverlayCompositionService,
     unifiedModuleIds: () => ["timers", "music"],
-    deliver: clientId => { delivered.push(clientId); },
+    reserveDelivery: clientId => {
+      events.push(`reserve:${clientId}`);
+      return () => { delivered.push(clientId); };
+    },
     track: async work => {
       try { await work(); } catch (error) { tracked.push(error); throw error; }
     },
     modules
   });
-  return { sync, delivered, tracked, compositions };
+  return { sync, delivered, events, tracked, compositions };
 }
 
 const registration = (moduleId: string, overrides: Partial<ModuleOutputRegistration> = {}): ModuleOutputRegistration => ({
@@ -58,7 +62,7 @@ describe("selectModuleOutputClients", () => {
 describe("ModuleOutputSync", () => {
   it("resolves module sources with their target profile and unified sources with the enabled modules, then syncs the desktop", async () => {
     const syncDesktop = vi.fn(async () => {});
-    const { sync, delivered, compositions } = setup([registration("timers", { syncDesktop })], [
+    const { sync, delivered, events, compositions } = setup([registration("timers", { syncDesktop })], [
       client("unified"),
       client("module", { scope: "module", moduleId: "timers", targetProfileId: "vertical" }),
       client("other", { scope: "module", moduleId: "music" })
@@ -68,6 +72,8 @@ describe("ModuleOutputSync", () => {
     expect(compositions.resolveUnifiedOutput).toHaveBeenCalledWith({ overlayId: "overlay-unified", purpose: "live", enabledModuleIds: ["timers", "music"] });
     expect(delivered.sort()).toEqual(["module", "unified"]);
     expect(syncDesktop).toHaveBeenCalledOnce();
+    // Each delivery slot is reserved before its resolve starts, so a slower older resolve cannot overwrite a newer one.
+    for (const id of ["unified", "module"]) expect(events.indexOf(`reserve:${id}`)).toBeLessThan(events.indexOf(`resolve:overlay-${id}`));
   });
 
   it("serializes: a second sync waits for the first, and every request runs", async () => {
@@ -115,7 +121,7 @@ describe("ModuleOutputSync", () => {
     } })], clients);
     const first = sync.sync("music");
     await vi.waitFor(() => expect(includeTest).toHaveLength(1));
-    const burst = Array.from({ length: 20 }, (_, index) => sync.sync("music", { includeTest: index === 7 }));
+    const burst = Array.from({ length: 10_000 }, (_, index) => sync.sync("music", { includeTest: index === 7 }));
     expect(new Set(burst).size).toBe(1);
     gate.resolve();
     await Promise.all([first, ...burst]);

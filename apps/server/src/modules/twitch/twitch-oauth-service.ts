@@ -25,6 +25,8 @@ export const defaultTwitchOAuthScopes = [
   "channel:read:subscriptions",
   "moderator:read:followers"
 ] as const;
+export const optionalTwitchOAuthScopes = ["channel:read:goals"] as const;
+export const requestedTwitchOAuthScopes = [...defaultTwitchOAuthScopes, ...optionalTwitchOAuthScopes] as const;
 
 export type TwitchTokenSecretName = "access_token" | "refresh_token";
 
@@ -81,6 +83,15 @@ export class TwitchOAuthAuthorizationError extends Error {
   }
 }
 
+export class TwitchProtectedAccountError extends Error {
+  readonly code = "TWITCH_ACCOUNT_PROTECTED";
+
+  constructor() {
+    super("This Twitch account is protected from dev and test runs. Connect the Twitch test account instead.");
+    this.name = "TwitchProtectedAccountError";
+  }
+}
+
 export class TwitchOAuthProviderError extends Error {
   readonly code = "TWITCH_OAUTH_PROVIDER_ERROR";
 
@@ -112,7 +123,7 @@ export class TwitchOAuthService {
     this.#onConnectionChanged = options.onConnectionChanged;
     this.#protectedAccountIds = options.protectedAccountIds ?? new Set();
     this.#repository = options.repository;
-    this.#scopes = [...(options.scopes ?? defaultTwitchOAuthScopes)].sort();
+    this.#scopes = [...(options.scopes ?? requestedTwitchOAuthScopes)].sort();
     this.#secretStore = options.secretStore;
   }
 
@@ -304,7 +315,7 @@ export class TwitchOAuthService {
     });
     assertValidatedTokenMatchesClient(validatedToken, this.#clientId);
     if (this.#protectedAccountIds.has(validatedToken.userId)) {
-      throw new TwitchOAuthProviderError("This Twitch account is protected from dev and test runs. Connect the Twitch test account instead.");
+      throw new TwitchProtectedAccountError();
     }
     const user = await this.#apiClient.getCurrentUser({
       accessToken: tokenGrant.accessToken,
@@ -364,7 +375,7 @@ export class TwitchOAuthService {
   #connectionStatus(account: TwitchAccount | null): TwitchConnectionStatus {
     return toTwitchConnectionStatus(
       account,
-      account === null ? [] : missingTwitchScopes(account.scopes, this.#scopes)
+      account === null ? [] : missingTwitchScopes(account.scopes, this.#scopes.filter(scope => !optionalTwitchOAuthScopes.some(optional => optional === scope)))
     );
   }
 

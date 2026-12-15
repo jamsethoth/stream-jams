@@ -186,6 +186,21 @@ export const TwitchAuthorizationUpdateRequired: Story = {
   }
 };
 
+export const TwitchCreatorGoalsPermissionMissing: Story = {
+  args: {
+    managementApi: providerApi(
+      [{ ...activeTwitch, twitchAuthorization: { authorizationState: "ready", missingScopes: [], account: { ...connectedTwitchStatus.account, scopes: [...connectedTwitchStatus.account.scopes] } } }],
+      { getTwitchStatus: async () => connectedTwitchStatus }
+    )
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement.ownerDocument.body); // Includes the real setup/activation portals.
+    await canvas.findByRole("heading", { name: "Creator Goals permission missing" });
+    await userEvent.click(await canvas.findByRole("button", { name: "Reconnect Twitch" }));
+    await canvas.findByRole("dialog", { name: "Reconnect Main Twitch" });
+  }
+};
+
 export const TwitchReconnecting: Story = {
   args: {
     managementApi: providerApi([{ ...activeTwitch, liveStatus: "reconnecting" }], { getTwitchStatus: async () => connectedTwitchStatus })

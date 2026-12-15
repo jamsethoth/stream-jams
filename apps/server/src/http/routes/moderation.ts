@@ -6,8 +6,7 @@ import {
   type ModerationSettingsUpdate
 } from "@stream-jams/core";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
-import { RuntimeMaintenanceUnavailableError } from "../../modules/backup/runtime-maintenance-gate.js";
-import { sendHttpError } from "../errors.js";
+import { mapDomainErrors } from "../domain-error-table.js";
 
 export interface ModerationRouteDependencies {
   readonly moderationService: Pick<ModerationService, "getSettings" | "updateSettings" | "preview">;
@@ -21,41 +20,13 @@ export function registerModerationRoutes(app: FastifyInstance, dependencies: Mod
 
   app.get("/moderation/settings", { preHandler }, async () => dependencies.moderationService.getSettings());
 
-  app.patch("/moderation/settings", { preHandler }, async (request, reply) => {
-    try {
-      return dependencies.runConfigurationMutation(
-        () => dependencies.moderationService.updateSettings(parseSettingsUpdate(request.body))
-      );
-    } catch (error) {
-      return sendModerationError(reply, error);
-    }
-  });
+  app.patch("/moderation/settings", { preHandler }, mapDomainErrors("moderation", async (request) =>
+    dependencies.runConfigurationMutation(
+      () => dependencies.moderationService.updateSettings(parseSettingsUpdate(request.body))
+    )));
 
-  app.post("/moderation/preview", { preHandler }, async (request, reply) => {
-    try {
-      return dependencies.moderationService.preview(parsePreviewInput(request.body));
-    } catch (error) {
-      return sendModerationError(reply, error);
-    }
-  });
-}
-
-function sendModerationError(reply: Parameters<typeof sendHttpError>[0], error: unknown) {
-  if (error instanceof InvalidModerationSettingsError) {
-    return sendHttpError(reply, 400, {
-      code: error.code,
-      message: error.message
-    });
-  }
-
-  if (error instanceof RuntimeMaintenanceUnavailableError) {
-    return sendHttpError(reply, 409, {
-      code: "CONFIGURATION_MAINTENANCE_ACTIVE",
-      message: "Configuration restore is active. Wait for it to finish, then save again."
-    });
-  }
-
-  throw error;
+  app.post("/moderation/preview", { preHandler }, mapDomainErrors("moderation", async (request) =>
+    dependencies.moderationService.preview(parsePreviewInput(request.body))));
 }
 
 function parseSettingsUpdate(body: unknown): ModerationSettingsUpdate {

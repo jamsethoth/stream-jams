@@ -1,9 +1,10 @@
+import { registerDataOverlayRoutes, type DataOverlayRouteDependencies } from "./http/routes/data-overlays.js";
 import { registerAutomationPairingRoutes, type AutomationPairingRouteDependencies } from "./http/routes/automation-pairing.js";
 import { registerAutomationControlRoutes, type AutomationControlRouteDependencies } from "./http/routes/automation-controls.js";
 import { randomUUID } from "node:crypto";
 import Fastify, { type FastifyInstance } from "fastify";
 import { HttpResponseError } from "./http/errors.js";
-import { AudioOutputError } from "./modules/audio/audio-output-error.js";
+import { mapDomainError } from "./http/domain-error-table.js";
 import { registerAudioOutputRoutes, type AudioOutputRouteDependencies } from "./http/routes/audio-outputs.js";
 import { registerSurfaceSettingsRoutes, type SurfaceSettingsRouteDependencies } from "./http/routes/overlay-surfaces.js";
 import { registerAlertRoutes, type AlertRuleRouteDependencies } from "./http/routes/alerts.js";
@@ -73,6 +74,7 @@ export interface BaseServerAppOptions {
 }
 
 export type ProductionServerAppDependencies = BaseServerAppOptions
+  & Partial<Pick<DataOverlayRouteDependencies, "dataOverlayService" | "twitchDataSourceRuntime" | "dataTemplateService">>
   & ServerConfigRouteDependencies
   & DesktopConfigRouteDependencies
   & AudioOutputRouteDependencies
@@ -139,6 +141,7 @@ export function createServerApp(dependencies: ProductionServerAppDependencies): 
   registerPlaybackOperationsRoutes(app, dependencies);
   registerScreenEffectRoutes(app, dependencies);
   registerTimerRoutes(app, dependencies);
+  if (dependencies.dataOverlayService !== undefined) registerDataOverlayRoutes(app, { ...dependencies, dataOverlayService: dependencies.dataOverlayService });
   registerTimerAutomationRoutes(app, dependencies);
   registerAutomationPairingRoutes(app, dependencies);
   registerAutomationControlRoutes(app, dependencies);
@@ -157,19 +160,9 @@ function registerServerErrorHandler(app: FastifyInstance, dependencies: BaseServ
   const logServerError = dependencies.serverErrorLogger ?? defaultServerErrorLogger;
 
   app.setErrorHandler((error, request, reply) => {
-    if (error instanceof AudioOutputError) {
-      return reply.status(error.statusCode).send({ error: {
-        code: error.code, message: error.message, nextStep: error.nextStep,
-        routeIds: error.routeIds, references: error.references, owners: error.owners
-      } });
-    }
+    const mapped = mapDomainError(error, "global");
+    if (mapped !== undefined) return reply.status(mapped.statusCode).send(mapped.body);
     const response = toServerErrorResponse(error);
-    if ((error instanceof HttpResponseError && error.cause === undefined) || isInvalidMediaTypeError(error)) {
-      return reply.status(response.statusCode).send({ error: {
-        code: response.code,
-        message: response.message
-      } });
-    }
     const errorId = generateServerErrorId();
     const requestId = String(request.id);
 
@@ -202,23 +195,11 @@ function toServerErrorResponse(error: unknown): { readonly statusCode: number; r
     };
   }
 
-  if (isInvalidMediaTypeError(error)) {
-    return {
-      statusCode: 415,
-      code: "UNSUPPORTED_MEDIA_TYPE",
-      message: "Use application/json for requests with a body, or omit Content-Type for empty requests."
-    };
-  }
-
   return {
     statusCode: 500,
     code: "INTERNAL_SERVER_ERROR",
     message: "A server error occurred. Use the error ID to find details in backend logs."
   };
-}
-
-function isInvalidMediaTypeError(error: unknown): boolean {
-  return error instanceof Error && "code" in error && error.code === "FST_ERR_CTP_INVALID_MEDIA_TYPE";
 }
 
 function defaultServerErrorLogger(entry: ServerErrorLogEntry): void {
