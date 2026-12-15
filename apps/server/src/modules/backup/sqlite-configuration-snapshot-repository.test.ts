@@ -803,8 +803,28 @@ describe("SqliteConfigurationSnapshotRepository", () => {
     expect(repository.validate(configuration)).toEqual(expect.arrayContaining([
       expect.stringContaining("name case-insensitively"),
       expect.stringContaining("more than one active alert set"),
-      expect.stringContaining("active provider for capability")
+      expect.stringContaining('active event source of kind "twitch"')
     ]));
+  });
+
+  it("accepts one active event source per kind and one active provider for other capabilities", () => {
+    const repository = new SqliteConfigurationSnapshotRepository(database.connection);
+    const insert = database.connection.prepare(`INSERT INTO provider_registrations
+      (id, name, kind, capability, non_secret_config_json, secret_ref_json, active, connection_state, intake_state, validated_at, error_json, available_voices_json, tts_safety_json, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, NULL, ?, 'disconnected', ?, NULL, NULL, '[]', NULL, '2026-12-15T00:00:00.000Z', '2026-12-15T00:00:00.000Z')`);
+    database.connection.prepare("UPDATE provider_registrations SET active = 0").run();
+    const local = (port: number, endpoint: string) => JSON.stringify({ protocol: "ws", host: "127.0.0.1", port, endpoint });
+    insert.run("active-twitch", "Twitch", "twitch", "event-source", "{}", 1, "inactive");
+    insert.run("active-streamerbot", "Streamer.bot", "streamerbot", "event-source", local(8080, "/"), 1, "inactive");
+    insert.run("active-speakerbot", "Speaker.bot", "speakerbot", "tts", local(7580, "/speak"), 1, null);
+    const snapshot = repository.snapshot();
+    const validate = (providers: Record<string, unknown>[]) => repository.validate({ appConfig: {}, ...snapshot, tables: { ...snapshot.tables, provider_registrations: providers } });
+    const providers = snapshot.tables.provider_registrations!;
+    const copyOf = (id: string) => ({ ...providers.find(row => row.id === id)!, id: "copy", name: "Copy" });
+
+    expect(validate(providers)).toEqual([]);
+    expect(validate([...providers, copyOf("active-streamerbot")])).toEqual([expect.stringContaining('active event source of kind "streamerbot"')]);
+    expect(validate([...providers, copyOf("active-speakerbot")])).toEqual([expect.stringContaining('active provider for capability "tts"')]);
   });
 
   it("requires at least one alert set and exactly one active alert set", () => {

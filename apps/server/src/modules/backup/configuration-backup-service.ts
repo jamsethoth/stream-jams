@@ -52,6 +52,8 @@ export interface ConfigurationBackupServiceOptions {
     updateConfig(patch: AppConfigUpdate): Promise<AppConfig>;
   };
   readonly snapshotRepository: ConfigurationSnapshotRepository;
+  /** Archives need an active alert set, but a new install creates its starter set only when the sets are first loaded. */
+  readonly ensureStarterAlertSet?: () => Promise<void>;
   readonly assetRepository: { list(): Promise<readonly AssetRecord[]> };
   readonly assetStore: {
     read(storagePath: string): Promise<Buffer>;
@@ -156,6 +158,7 @@ export class ConfigurationBackupService {
   }
 
   async exportArchive(): Promise<ConfigurationBackupArchive> {
+    await this.#options.ensureStarterAlertSet?.();
     const [appConfig, snapshot, records] = await Promise.all([
       this.#options.configStore.readConfig(),
       Promise.resolve(this.#options.snapshotRepository.snapshot()),

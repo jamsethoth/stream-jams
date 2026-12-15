@@ -151,6 +151,9 @@ export function registerAssetRoutes(app: FastifyInstance, dependencies: AssetRou
         ))) {
           throw new InvalidMediaImportError("Replacement media is incompatible with an existing Music brand or font.");
         }
+        if (mediaType !== "image" && impact.owners.some(owner => owner.moduleId === "data-overlays")) {
+          throw new InvalidMediaImportError("Replacement media must be a still image because a Data Overlays canvas uses this asset.");
+        }
         const replacement = await dependencies.mediaImportPipeline.importMedia({ ...importRequest, assetId });
         await assetLibraryService.completeReplacement(existing, replacement);
         replacedAssetId = assetId;

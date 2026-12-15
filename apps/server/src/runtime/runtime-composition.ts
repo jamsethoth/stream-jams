@@ -1492,6 +1492,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     generateReferenceId: () => `ref_${randomBytes(12).toString("base64url")}`,
     configStore,
     snapshotRepository: new SqliteConfigurationSnapshotRepository(database.connection),
+    ensureStarterAlertSet: () => alertSetManagementService.ensureStarterSet(),
     assetRepository,
     assetStore,
     assetValidator,

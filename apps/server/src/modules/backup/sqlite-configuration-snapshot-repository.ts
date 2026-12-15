@@ -546,8 +546,8 @@ function validateDataOverlayTables(tables: BackupConfiguration["tables"]): strin
     errors.push("Data Overlays element reference rows do not match saved elements.");
   }
   const assets = new Map((tables.asset_metadata ?? []).map(row => [row.id, row.media_type]));
-  for (const row of expectedRefs) {
-    if (row.asset_id !== null && assets.get(row.asset_id) !== "image") errors.push("Data Overlays image references a missing or incompatible asset.");
+  for (const canvas of parsed.data.canvases) for (const element of canvas.elements) {
+    if (element.kind === "image" && assets.get(element.assetId) !== "image") errors.push(`Data Overlays canvas "${canvas.name}" uses asset "${element.assetId}", which is missing or is not a still image.`);
   }
   return errors;
 }
@@ -1007,13 +1007,15 @@ function validateUniqueConstraints(tables: BackupConfiguration["tables"]): reado
     errors.push("alert_collections contains more than one active alert set.");
   }
 
-  const activeProviderCapabilities = new Set<unknown>();
+  // Same rule as migration 036: event sources allow one active registration per kind, other capabilities one in total.
+  const activeProviders = new Set<string>();
   for (const [index, row] of (tables.provider_registrations ?? []).entries()) {
     if (row.active !== 1) continue;
-    if (activeProviderCapabilities.has(row.capability)) {
-      errors.push(`provider_registrations[${index}] duplicates the active provider for capability "${String(row.capability)}".`);
-    }
-    activeProviderCapabilities.add(row.capability);
+    const slot = row.capability === "event-source"
+      ? `active event source of kind "${String(row.kind)}"`
+      : `active provider for capability "${String(row.capability)}"`;
+    if (activeProviders.has(slot)) errors.push(`provider_registrations[${index}] duplicates the ${slot}.`);
+    activeProviders.add(slot);
   }
   return errors;
 }
