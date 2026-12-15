@@ -60,6 +60,14 @@ export function registerTwitchAuthRoutes(app: FastifyInstance, dependencies: Twi
         });
       }
 
+      // The message is fixed text with no account data, and tells the operator which account to use.
+      if (isErrorWithCode(error, "TWITCH_ACCOUNT_PROTECTED")) {
+        return sendHttpError(reply, 403, {
+          code: error.code,
+          message: error.message
+        });
+      }
+
       if (isTwitchProviderError(error)) {
         return sendHttpError(reply, 502, {
           code: error.code,

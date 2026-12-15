@@ -307,6 +307,31 @@ describe("overlay routes", () => {
     await app.close();
   });
 
+  it("keeps a registered WebSocket client when its first composition cannot be resolved", async () => {
+    const overlayAccessService = createAccessService(["ovl_moduleLive"]);
+    const created = await overlayAccessService.seedHistoricalKey({ overlayId: "default", moduleId: "alerts", purpose: "live", scope: "module" });
+    const overlayGateway = new OverlayGateway({ overlayAccessService, generateClientId: () => "client-1", clock: () => new Date("2026-06-16T12:00:00.000Z") });
+    const compositionService = new RecordingOverlayCompositionService();
+    compositionService.resolveModuleOutput = async () => { throw new Error("transient surface read failure"); };
+    const app = createServerApp({ metadata: { appName: "stream-jams", version: "1.2.3" }, overlayAccessService, overlayCompositionService: compositionService,
+      overlayModuleRegistry: createRegistry(["alerts"]), webShellRenderer: createTestWebShellRenderer(), overlayGateway });
+    await app.ready();
+    let closeCode: number | null = null;
+    const connected = new Promise(resolve => {
+      void app.injectWS(`/overlay/ws/modules/alerts/live/${created.rawKey}`, {}, { onInit(webSocket) {
+        webSocket.once("message", resolve);
+        webSocket.once("close", code => { closeCode = code; });
+      } }).then(socket => { sockets.push(socket); });
+    });
+    const sockets: { close(): void }[] = [];
+    await connected;
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(closeCode).toBeNull();
+    expect(overlayGateway.clients.map(client => client.id)).toEqual(["client-1"]);
+    for (const socket of sockets) socket.close();
+    await app.close();
+  });
+
   it("rejects missing, wrong-purpose, and wrong-scope route keys", async () => {
     const overlayAccessService = createAccessService(["ovl_moduleLive", "ovl_unifiedLive"]);
     const moduleKey = await overlayAccessService.seedHistoricalKey({
