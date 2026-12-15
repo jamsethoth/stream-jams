@@ -492,6 +492,51 @@ describe("provider pages", () => {
     expect(screen.getByRole("dialog", { name: "Reconnect Main Twitch" })).toBeInTheDocument();
   });
 
+  it("offers Twitch reconnection when only the optional Creator Goals permission is missing", async () => {
+    const user = userEvent.setup();
+    const account = {
+      accountId: "twitch-account",
+      login: "jamsethoth",
+      displayName: "Jamsethoth",
+      scopes: ["bits:read", "moderator:read:followers"],
+      connectedAt: "2026-07-17T12:00:00.000Z",
+      updatedAt: "2026-07-17T12:00:00.000Z"
+    };
+    const withoutGoals = { ...activeTwitch, twitchAuthorization: { authorizationState: "ready" as const, missingScopes: [], account } };
+    const api = providerApi({
+      listRegisteredProviders: vi.fn(async () => [withoutGoals]),
+      getProvider: vi.fn(async () => detail(withoutGoals))
+    });
+
+    render(<EventSourcesPage managementApi={api} />);
+
+    expect(await screen.findByText("Reconnect Twitch to enable Creator Goals.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Reconnect Twitch" }));
+    expect(screen.getByRole("dialog", { name: "Reconnect Main Twitch" })).toBeInTheDocument();
+  });
+
+  it("does not offer Twitch reconnection when the Creator Goals permission is granted", async () => {
+    const account = {
+      accountId: "twitch-account",
+      login: "jamsethoth",
+      displayName: "Jamsethoth",
+      scopes: ["bits:read", "channel:read:goals"],
+      connectedAt: "2026-07-17T12:00:00.000Z",
+      updatedAt: "2026-07-17T12:00:00.000Z"
+    };
+    const withGoals = { ...activeTwitch, twitchAuthorization: { authorizationState: "ready" as const, missingScopes: [], account } };
+    const api = providerApi({
+      listRegisteredProviders: vi.fn(async () => [withGoals]),
+      getProvider: vi.fn(async () => detail(withGoals))
+    });
+
+    render(<EventSourcesPage managementApi={api} />);
+
+    expect(await screen.findByText("Jamsethoth (@jamsethoth)")).toBeInTheDocument();
+    expect(screen.queryByText("Reconnect Twitch to enable Creator Goals.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reconnect Twitch" })).not.toBeInTheDocument();
+  });
+
   it("refreshes event-source live status every five seconds while preserving selection", async () => {
     vi.useFakeTimers();
     const initialProviders = [
@@ -575,6 +620,40 @@ describe("provider pages", () => {
 
     expect(screen.getByRole("row", { name: /Main Twitch/ })).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("Unable to refresh live status");
+    expect(screen.getByText("Showing the last known provider status; it may be stale.")).toBeInTheDocument();
+  });
+
+  it("discards a live-status poll that resolves after an activation reload", async () => {
+    vi.useFakeTimers();
+    const active = { ...inactiveStreamerBot, active: true, intakeState: "active" as const };
+    let finishPoll!: (providers: (typeof activeTwitch)[]) => void;
+    const listRegisteredProviders = vi
+      .fn<ProviderPageApi["listRegisteredProviders"]>()
+      .mockResolvedValueOnce([activeTwitch, inactiveStreamerBot])
+      .mockImplementationOnce(() => new Promise((resolve) => { finishPoll = resolve; }))
+      .mockResolvedValue([activeTwitch, active]);
+    const impact: ProviderActivationImpact = { matchedAlertCount: 0, unmatchedAlertCount: 0, blockers: [], warnings: [] };
+    const api = providerApi({
+      listRegisteredProviders,
+      getProvider: vi.fn(async (providerId) => detail(providerId === activeTwitch.id ? activeTwitch : active)),
+      getProviderActivationImpact: vi.fn(async () => impact),
+      activateProvider: vi.fn(async () => ({ provider: active, replacedProviderId: null, impact }))
+    });
+    const row = () => screen.getByRole("row", { name: /Local Streamer.bot/ });
+
+    render(<EventSourcesPage managementApi={api} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(listRegisteredProviders).toHaveBeenCalledTimes(2);
+    fireEvent.click(within(row()).getByRole("button", { name: "Activate Local Streamer.bot" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    fireEvent.click(screen.getByRole("button", { name: "Activate event source" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(within(row()).queryByText("Not in use")).not.toBeInTheDocument();
+
+    await act(async () => { finishPoll([activeTwitch, inactiveStreamerBot]); });
+
+    expect(within(row()).queryByText("Not in use")).not.toBeInTheDocument();
   });
 
   it("registers only after successful validation", async () => {

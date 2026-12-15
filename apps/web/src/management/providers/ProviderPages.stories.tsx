@@ -6,6 +6,7 @@ import type {
 } from "@stream-jams/core";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, userEvent, within } from "storybook/test";
+import { allowActionErrorLogs } from "../../stories/expected-action-errors.js";
 import { createStoryManagementApi } from "../../stories/mock-apis.js";
 import type { ManagementApi, TwitchConnectionStatusView } from "../management-api.js";
 import { EventSourcesPage } from "./EventSourcesPage.js";
@@ -185,6 +186,21 @@ export const TwitchAuthorizationUpdateRequired: Story = {
   }
 };
 
+export const TwitchCreatorGoalsPermissionMissing: Story = {
+  args: {
+    managementApi: providerApi(
+      [{ ...activeTwitch, twitchAuthorization: { authorizationState: "ready", missingScopes: [], account: { ...connectedTwitchStatus.account, scopes: [...connectedTwitchStatus.account.scopes] } } }],
+      { getTwitchStatus: async () => connectedTwitchStatus }
+    )
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement.ownerDocument.body); // Includes the real setup/activation portals.
+    await canvas.findByRole("heading", { name: "Creator Goals permission missing" });
+    await userEvent.click(await canvas.findByRole("button", { name: "Reconnect Twitch" }));
+    await canvas.findByRole("dialog", { name: "Reconnect Main Twitch" });
+  }
+};
+
 export const TwitchReconnecting: Story = {
   args: {
     managementApi: providerApi([{ ...activeTwitch, liveStatus: "reconnecting" }], { getTwitchStatus: async () => connectedTwitchStatus })
@@ -203,6 +219,27 @@ export const EventSourceRuntimeFailure: Story = {
       { ...activeTwitch, kind: "streamerbot", name: "Studio Streamer.bot", liveStatus: "error", error: runtimeError },
       inactiveStreamerBot
     ])
+  }
+};
+
+let liveStatusLoads = 0;
+/** A failed background refresh keeps the last event-source state visible and labels it stale. */
+export const LiveStatusRefreshFailure: Story = {
+  beforeEach: () => { liveStatusLoads = 0; return allowActionErrorLogs("Unable to refresh live status"); },
+  args: {
+    managementApi: providerApi([activeTwitch, inactiveStreamerBot], {
+      listRegisteredProviders: async (capability) => {
+        if (capability !== "event-source") return [];
+        if (++liveStatusLoads > 1) throw new Error("The local service is unavailable.");
+        return [activeTwitch, inactiveStreamerBot];
+      }
+    })
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await canvas.findByText(/last known provider status; it may be stale/u, {}, { timeout: 7_000 });
+    await expect(canvas.getAllByRole("alert").some((alert) => alert.textContent?.includes("Unable to refresh live status"))).toBe(true);
+    await expect(canvas.getAllByText("Main Twitch")[0]).toBeVisible();
   }
 };
 

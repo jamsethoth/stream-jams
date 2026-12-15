@@ -24,7 +24,8 @@ export interface ModuleOutputSyncDependencies {
   readonly clients: () => readonly OutputClient[];
   readonly compositions: OverlayCompositionService;
   readonly unifiedModuleIds: () => readonly string[];
-  readonly deliver: (clientId: string, composition: Composition) => void;
+  /** Called before resolving; the returned function delivers, and drops the composition if a newer one was reserved since. */
+  readonly reserveDelivery: (clientId: string) => (composition: Composition) => void;
   /** Records each run's failure for diagnostics and returns the run. */
   readonly track: (work: () => Promise<void>) => Promise<void>;
   readonly modules: readonly ModuleOutputRegistration[];
@@ -123,11 +124,12 @@ export class ModuleOutputSync {
     const current = () => registration.version?.() === version;
     const enabledModuleIds = this.#deps.unifiedModuleIds();
     const deliveries = await Promise.allSettled(selectModuleOutputClients(this.#deps.clients(), moduleId, includeTest).map(async client => {
+      const deliver = this.#deps.reserveDelivery(client.id);
       const composition = client.scope === "module"
         ? await this.#deps.compositions.resolveModuleOutput({ moduleId, overlayId: client.overlayId, purpose: client.purpose,
           ...(client.targetProfileId == null ? {} : { targetProfileId: client.targetProfileId }) })
         : await this.#deps.compositions.resolveUnifiedOutput({ overlayId: client.overlayId, purpose: client.purpose, enabledModuleIds });
-      if (current()) this.#deps.deliver(client.id, composition);
+      if (current()) deliver(composition);
     }));
     const failures = deliveries.flatMap(result => result.status === "rejected" ? [result.reason] : []);
     // A browser source that failed to resolve does not hold back the desktop overlay.

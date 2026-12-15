@@ -3,6 +3,7 @@ import type { VideoQueueResponse, VideoSubmissionPending } from "@stream-jams/co
 import { useCallback, useEffect, useId, useRef, useState, type ComponentType, type FormEvent, type ReactNode, type RefObject } from "react";
 import { ManagementModalSurface, ManagementModalTitle } from "../foundation/ManagementModalSurface.js";
 import { StatusBadge, type StatusBadgeTone } from "../foundation/StatusBadge.js";
+import { useStatusPoll } from "../foundation/use-status-poll.js";
 import { ManagementHttpError } from "../management-http-client.js";
 import type { OperatorItemCardProps } from "../../operator/OperatorItemCard.js";
 import { formatDateTime } from "../foundation/formatters.js";
@@ -10,7 +11,6 @@ import { isVideoQueueConflict, type VideoCurrentAction, type VideoQueueApi, type
 import "./video-queue.css";
 
 const defaultPollIntervalMs = 1_500;
-const maximumPollDelayMs = 15_000;
 
 export interface VideoQueuePanelProps {
   readonly api: VideoQueueApi;
@@ -51,8 +51,6 @@ function QueueWorkspace({ api, headingLevel, headingRef, pollIntervalMs, recentC
   readonly pollIntervalMs: number; readonly recentCard: ComponentType<OperatorItemCardProps> | undefined;
 }) {
   const [snapshot, setSnapshot] = useState<QueueSnapshot | null>(null);
-  const [loadError, setLoadError] = useState<QueueError | null>(null);
-  const [refreshError, setRefreshError] = useState<QueueError | null>(null);
   const [commandError, setCommandError] = useState<QueueError | null>(null);
   const [clearError, setClearError] = useState<QueueError | null>(null);
   const [conflict, setConflict] = useState(false);
@@ -63,8 +61,6 @@ function QueueWorkspace({ api, headingLevel, headingRef, pollIntervalMs, recentC
   const clearTitleId = useId();
   const pendingRef = useRef(false);
   const snapshotRef = useRef<QueueSnapshot | null>(null);
-  const requestRevisionRef = useRef(0);
-  const schedulePollRef = useRef<((delay: number) => void) | null>(null);
 
   const apply = useCallback((queue: VideoQueueResponse) => {
     const next = { queue, clockOffsetMs: queue.serverTimeEpochMs - Date.now() };
@@ -73,54 +69,17 @@ function QueueWorkspace({ api, headingLevel, headingRef, pollIntervalMs, recentC
     setNow(Date.now());
   }, []);
 
-  useEffect(() => {
-    let disposed = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let delay = pollIntervalMs;
-    let failures = 0;
-
-    function schedule(nextDelay: number): void {
-      if (disposed) return;
-      if (timer !== null) clearTimeout(timer);
-      timer = setTimeout(() => void poll(), nextDelay);
-    }
-    schedulePollRef.current = schedule;
-
-    async function poll(): Promise<void> {
-      if (disposed) return;
-      if (document.hidden || pendingRef.current) { schedule(delay); return; }
-      const revision = requestRevisionRef.current;
-      try {
-        const queue = await api.getQueue();
-        if (disposed || revision !== requestRevisionRef.current) return;
-        apply(queue);
-        setLoadError(null); setRefreshError(null);
-        delay = pollIntervalMs; failures = 0;
-      } catch (error) {
-        if (disposed || revision !== requestRevisionRef.current) return;
-        const safe = queueError(error, "The video queue could not be loaded", "Check that Stream Jams is running. Refresh retries automatically.");
-        if (snapshotRef.current === null) setLoadError(safe); else setRefreshError(safe);
-        delay = Math.min(pollIntervalMs * 2 ** failures, maximumPollDelayMs); failures += 1;
-      } finally {
-        if (!disposed && revision === requestRevisionRef.current) schedule(delay);
-      }
-    }
-
-    function handleVisibilityChange(): void {
-      if (document.hidden) return;
-      requestRevisionRef.current += 1;
-      void poll();
-    }
-
-    void poll();
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    return () => {
-      disposed = true;
-      if (timer !== null) clearTimeout(timer);
-      schedulePollRef.current = null;
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
-    };
-  }, [api, apply, pollIntervalMs]);
+  const loadQueue = useCallback(() => api.getQueue(), [api]);
+  const { error: pollError, refresh, invalidate, markFresh } = useStatusPoll(loadQueue, {
+    intervalMs: pollIntervalMs,
+    canPoll: () => !pendingRef.current,
+    onValue: apply,
+    toError: (error) => snapshotRef.current === null
+      ? queueError(error, "The video queue could not be loaded", "Check that Stream Jams is running. Refresh retries automatically.")
+      : queueError(error, "The video queue could not be refreshed", "Refresh retries automatically.")
+  });
+  const loadError = snapshot === null ? pollError : null;
+  const refreshError = snapshot === null ? null : pollError;
 
   const phase = snapshot?.queue.current?.phase ?? null;
   useEffect(() => {
@@ -134,18 +93,17 @@ function QueueWorkspace({ api, headingLevel, headingRef, pollIntervalMs, recentC
     const current = snapshotRef.current;
     if (pendingRef.current || current === null) return false;
     pendingRef.current = true;
-    requestRevisionRef.current += 1;
+    invalidate();
     setPending(key); setCommandError(null); setConflict(false); setAnnouncement("");
     try {
       apply(await request(current.queue));
-      setRefreshError(null);
+      markFresh();
       setAnnouncement(message);
       return true;
     } catch (error) {
       if (isVideoQueueConflict(error)) {
         setConflict(true);
-        try { apply(await api.getQueue()); }
-        catch (refreshFailure) { setRefreshError(queueError(refreshFailure, "The video queue could not be refreshed", "Refresh retries automatically.")); }
+        await refresh();
       } else {
         reportError(queueError(error, "The video command failed", "Review the queue and retry. Open Diagnostics if it keeps failing."));
       }
@@ -153,7 +111,6 @@ function QueueWorkspace({ api, headingLevel, headingRef, pollIntervalMs, recentC
     } finally {
       pendingRef.current = false;
       setPending(null);
-      schedulePollRef.current?.(pollIntervalMs);
     }
   }
 
@@ -233,8 +190,7 @@ function QueueWorkspace({ api, headingLevel, headingRef, pollIntervalMs, recentC
         </>}
         <AddVideoForm api={api} busy={busy} onAdded={(message) => {
           setAnnouncement(message);
-          requestRevisionRef.current += 1;
-          void api.getQueue().then(apply).catch((error: unknown) => setRefreshError(queueError(error, "The video queue could not be refreshed", "Refresh retries automatically.")));
+          void refresh();
         }} />
       </>}
       {/* Operator and management share this modal surface; the review keeps a failure for explicit retry and locks dismissal while pending. */}

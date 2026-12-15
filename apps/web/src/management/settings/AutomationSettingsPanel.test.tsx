@@ -127,14 +127,4 @@ describe("AutomationSettingsPanel", () => {
     await userEvent.click(screen.getByRole("button", { name: "Refresh automation" }));
     expect(await screen.findByText("No paired clients.")).toBeInTheDocument();
   });
-  it("polls only while visible and removes its interval when unmounted", async () => {
-    const client = api(); const view = render(<AutomationSettingsPanel api={client} />);
-    await screen.findByText("A1B2C3D4"); vi.useFakeTimers();
-    // Mount again after enabling fake timers so interval scheduling is controlled.
-    view.unmount(); const next = render(<AutomationSettingsPanel api={client} />);
-    await vi.advanceTimersByTimeAsync(5000);
-    expect(client.listPairings).toHaveBeenCalledTimes(3);
-    next.unmount(); await vi.advanceTimersByTimeAsync(10000);
-    expect(client.listPairings).toHaveBeenCalledTimes(3);
-  });
 });

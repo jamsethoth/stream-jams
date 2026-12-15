@@ -1,12 +1,13 @@
 import { ActionIcon, Button } from "@mantine/core";
 import { formatTimerRemaining, type MergedOperationsSnapshot, type OperationRow, type TimerRunState } from "@stream-jams/core";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import "../App.css";
 import { getDesktopBridge } from "../management/desktop/desktop-bridge.js";
 import { formatDateTime } from "../management/foundation/formatters.js";
 import { ManagementModalSurface, ManagementModalTitle } from "../management/foundation/ManagementModalSurface.js";
 import { ManagementPresentationProvider } from "../management/foundation/ManagementPresentationProvider.js";
 import { StatusBadge, type StatusBadgeTone } from "../management/foundation/StatusBadge.js";
+import { useStatusPoll } from "../management/foundation/use-status-poll.js";
 import { ManagementHttpError } from "../management/management-http-client.js";
 import {
   createHttpPlaybackApi,
@@ -16,11 +17,12 @@ import {
 import { OperatorItemCard } from "./OperatorItemCard.js";
 import { TimerAdjustmentControls } from "../management/timers/TimerAdjustmentControls.js";
 import { defaultOperatorTimersApi, type OperatorTimersApi } from "./timers-api.js";
+import { OperatorDataSection } from "./OperatorDataSection.js";
+import type { OperatorDataApi } from "./data-api.js";
 import type { VideoQueueApi } from "../management/videos/videos-api.js";
 const OperatorVideosPanel = lazy(() => import("../management/videos/VideosPage.js").then(module => ({ default: module.OperatorVideosPanel })));
 
-const normalPollDelayMs = 2_000;
-const maximumPollDelayMs = 15_000;
+const pollIntervalMs = 2_000;
 const defaultPlaybackApi = createHttpPlaybackApi();
 
 interface OperatorError {
@@ -36,6 +38,7 @@ interface ClearRequest {
 export interface OperatorAppProps {
   readonly api?: PlaybackApi;
   readonly timersApi?: OperatorTimersApi;
+  readonly dataApi?: OperatorDataApi;
   /** Defaults to the HTTP queue client created inside the lazily loaded panel, attributed to the Operator. */
   readonly videosApi?: VideoQueueApi;
 }
@@ -45,100 +48,46 @@ export function OperatorApp(props: OperatorAppProps) {
   return <ManagementPresentationProvider><OperatorConsole {...props} /></ManagementPresentationProvider>;
 }
 
-function OperatorConsole({ api = defaultPlaybackApi, timersApi = defaultOperatorTimersApi, videosApi }: OperatorAppProps) {
+function OperatorConsole({ api = defaultPlaybackApi, timersApi = defaultOperatorTimersApi, dataApi, videosApi }: OperatorAppProps) {
   useEffect(() => {
     const bridge = getDesktopBridge();
     return bridge?.onQuitRequested((requestId) => bridge.resolveQuit(requestId, true));
   }, []);
   const [snapshot, setSnapshot] = useState<MergedOperationsSnapshot | null>(null);
   const [timers, setTimers] = useState<readonly TimerRunState[]>([]);
-  const [initialError, setInitialError] = useState<OperatorError | null>(null);
-  const [refreshError, setRefreshError] = useState<OperatorError | null>(null);
-  const [timerRefreshError, setTimerRefreshError] = useState<OperatorError | null>(null);
   const [commandError, setCommandError] = useState<OperatorError | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const [pending, setPending] = useState<string | null>(null);
   const [clearRequest, setClearRequest] = useState<ClearRequest | null>(null);
   const snapshotRef = useRef<MergedOperationsSnapshot | null>(null);
   const pendingRef = useRef(false);
-  const requestRevisionRef = useRef(0);
   const restoreFocusRef = useRef<HTMLButtonElement | null>(null);
   const nowPlayingHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const clearFallbackFocusRef = useRef<HTMLElement | null>(null);
   const moduleHeadingRefs = useRef(new Map<string, HTMLHeadingElement>());
-  const schedulePollRef = useRef<((delay: number) => void) | null>(null);
 
   function applySnapshot(next: MergedOperationsSnapshot): void {
     snapshotRef.current = next;
     setSnapshot(next);
   }
 
-  useEffect(() => {
-    let disposed = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let delay = normalPollDelayMs;
-    let failureCount = 0;
-
-    function schedule(nextDelay: number): void {
-      if (disposed) return;
-      if (timer !== null) clearTimeout(timer);
-      timer = setTimeout(() => void poll(), nextDelay);
-    }
-    schedulePollRef.current = schedule;
-
-    async function poll(): Promise<void> {
-      if (disposed) return;
-      if (document.hidden || pendingRef.current) {
-        schedule(delay);
-        return;
-      }
-      const revision = requestRevisionRef.current;
-      try {
-        const [playbackResult, timersResult] = await Promise.allSettled([api.getSnapshot(), timersApi.listStates()]);
-        if (disposed || revision !== requestRevisionRef.current) return;
-        if (timersResult.status === "fulfilled") { setTimers(timersResult.value); setTimerRefreshError(null); }
-        else setTimerRefreshError(toOperatorError(timersResult.reason, "Unable to refresh timer state."));
-        if (playbackResult.status === "rejected") throw playbackResult.reason;
-        const next = playbackResult.value;
-        if (disposed || revision !== requestRevisionRef.current) return;
-        applySnapshot(next);
-        setInitialError(null);
-        setRefreshError(null);
-        delay = normalPollDelayMs;
-        failureCount = 0;
-      } catch (error) {
-        if (disposed || revision !== requestRevisionRef.current) return;
-        const safeError = toOperatorError(error, "Unable to load playback state.");
-        if (snapshotRef.current === null) setInitialError(safeError);
-        else setRefreshError(safeError);
-        delay = Math.min(normalPollDelayMs * 2 ** failureCount, maximumPollDelayMs);
-        failureCount += 1;
-      } finally {
-        if (revision === requestRevisionRef.current) schedule(delay);
-      }
-    }
-
-    function handleVisibilityChange(): void {
-      if (document.hidden) {
-        if (timer !== null) clearTimeout(timer);
-        timer = null;
-        return;
-      }
-      requestRevisionRef.current += 1;
-      if (timer !== null) clearTimeout(timer);
-      timer = null;
-      void poll();
-    }
-
-    void poll();
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    return () => {
-      disposed = true;
-      if (timer !== null) clearTimeout(timer);
-      schedulePollRef.current = null;
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
-    };
-  }, [api, timersApi]);
+  const loadSnapshot = useCallback(() => api.getSnapshot(), [api]);
+  const playbackPoll = useStatusPoll(loadSnapshot, {
+    intervalMs: pollIntervalMs,
+    canPoll: () => !pendingRef.current,
+    onValue: applySnapshot,
+    toError: (error) => toOperatorError(error, "Unable to load playback state.")
+  });
+  const loadTimers = useCallback(() => timersApi.listStates(), [timersApi]);
+  const timersPoll = useStatusPoll(loadTimers, {
+    intervalMs: pollIntervalMs,
+    canPoll: () => !pendingRef.current,
+    onValue: setTimers,
+    toError: (error) => toOperatorError(error, "Unable to refresh timer state.")
+  });
+  const initialError = snapshot === null ? playbackPoll.error : null;
+  const refreshError = snapshot === null ? null : playbackPoll.error;
+  const timerRefreshError = timersPoll.error;
 
   useEffect(() => {
     if (pending !== null || restoreFocusRef.current === null) return;
@@ -157,35 +106,32 @@ function OperatorConsole({ api = defaultPlaybackApi, timersApi = defaultOperator
     if (pendingRef.current) return;
     pendingRef.current = true;
     restoreFocusRef.current = focusTarget;
-    requestRevisionRef.current += 1;
+    playbackPoll.invalidate();
     setPending(key);
     setCommandError(null);
     setAnnouncement("");
     try {
       const next = await request();
-      requestRevisionRef.current += 1;
       applySnapshot(next);
-      setRefreshError(null);
+      playbackPoll.markFresh();
       setAnnouncement(message);
     } catch (error) {
       if (error instanceof PlaybackOperationsConflictError) {
-        requestRevisionRef.current += 1;
         applySnapshot(error.snapshot);
-        setRefreshError(null);
+        playbackPoll.markFresh();
       }
       setCommandError(toOperatorError(error, "The playback command failed."));
     } finally {
       pendingRef.current = false;
       setPending(null);
       setClearRequest(null);
-      schedulePollRef.current?.(normalPollDelayMs);
     }
   }
 
   async function adjustTimer(timer: TimerRunState, input: import("@stream-jams/core").TimerAdjustment) {
     if (pendingRef.current) return;
     pendingRef.current = true; setPending(`timer:${timer.definitionId}:adjust`); setCommandError(null);
-    try { await timersApi.adjust(timer.definitionId, input); setTimers(await timersApi.listStates()); setTimerRefreshError(null); setAnnouncement(`${timer.snapshot.label} adjusted.`); }
+    try { await timersApi.adjust(timer.definitionId, input); setTimers(await timersApi.listStates()); timersPoll.markFresh(); setAnnouncement(`${timer.snapshot.label} adjusted.`); }
     catch (error) { setCommandError(toOperatorError(error, "The timer adjustment failed.")); }
     finally { pendingRef.current = false; setPending(null); }
   }
@@ -193,22 +139,15 @@ function OperatorConsole({ api = defaultPlaybackApi, timersApi = defaultOperator
   async function runTimerCommand(command: "pause" | "resume" | "stop" | "restart", timer: TimerRunState, focusTarget: HTMLButtonElement) {
     if (pendingRef.current) return;
     pendingRef.current = true; restoreFocusRef.current = focusTarget; setPending(`timer:${timer.definitionId}:${command}`); setCommandError(null); setAnnouncement("");
-    requestRevisionRef.current += 1;
+    timersPoll.invalidate();
     try {
-      await timersApi.command(timer.definitionId, command); const next = await timersApi.listStates(); setTimers(next); setTimerRefreshError(null);
+      await timersApi.command(timer.definitionId, command); const next = await timersApi.listStates(); setTimers(next); timersPoll.markFresh();
       setAnnouncement(`${timer.snapshot.label} ${command === "pause" ? "paused" : command === "resume" ? "resumed" : command === "stop" ? "stopped" : "restarted"}.`);
     } catch (error) { setCommandError(toOperatorError(error, "The timer command failed.")); }
-    finally { pendingRef.current = false; setPending(null); schedulePollRef.current?.(normalPollDelayMs); }
+    finally { pendingRef.current = false; setPending(null); }
   }
 
-  const retry = () => {
-    requestRevisionRef.current += 1;
-    setInitialError(null);
-    setRefreshError(null);
-    void api.getSnapshot()
-      .then((next) => { applySnapshot(next); setInitialError(null); })
-      .catch((error: unknown) => setInitialError(toOperatorError(error, "Unable to load playback state.")));
-  };
+  const retry = () => { void playbackPoll.refresh(); };
 
   if (snapshot === null) {
     return (
@@ -349,6 +288,7 @@ function OperatorConsole({ api = defaultPlaybackApi, timersApi = defaultOperator
         )}>Replay</Button>
       )} />
 
+      <OperatorDataSection {...(dataApi === undefined ? {} : { api: dataApi })} />
       <Suspense fallback={<p role="status">Loading the video queue…</p>}><OperatorVideosPanel api={videosApi} recentCard={OperatorItemCard} /></Suspense>
     </main>
   );

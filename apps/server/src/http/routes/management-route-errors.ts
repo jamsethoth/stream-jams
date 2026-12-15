@@ -13,26 +13,6 @@ import {
   AlertEditorValidationError
 } from "../../modules/alerts/alert-editor-service.js";
 import { AlertAggregateConflictError } from "../../modules/alerts/alert-aggregate-mutation-store.js";
-import {
-  AlertManagedLiveImpactConfirmationRequiredError,
-  AlertRuleForSetNotFoundError,
-  AlertSetActivationBlockedError,
-  AlertSetActivationConfirmationRequiredError,
-  AlertSetDeleteBlockedError,
-  AlertSetNameConflictError,
-  AlertSetNotFoundError,
-  AlertVariationNameConflictError
-} from "../../modules/alerts/alert-set-management-service.js";
-import {
-  AssetLibraryInUseError,
-  AssetLibraryNotFoundError
-} from "../../modules/assets/asset-library-service.js";
-import {
-  ProviderActivationBlockedError,
-  ProviderActivationConfirmationRequiredError,
-  ProviderRegistrationNotFoundError
-} from "../../modules/providers/provider-management-service.js";
-import { RuntimeMaintenanceUnavailableError } from "../../modules/backup/runtime-maintenance-gate.js";
 
 type ErrorReply = Parameters<typeof sendHttpError>[0];
 
@@ -49,25 +29,6 @@ export interface AlertEditorErrorContext extends AlertEditorErrorReporter {
   readonly setId: string | null;
   readonly summary: string;
   readonly nextStep: string;
-}
-
-export function sendAssetCommandError(reply: ErrorReply, error: unknown) {
-  if (error instanceof AssetLibraryNotFoundError) {
-    return sendHttpError(reply, 404, {
-      code: "ASSET_NOT_FOUND",
-      message: "The selected asset no longer exists. Refresh the asset library and try again."
-    });
-  }
-  if (error instanceof AssetLibraryInUseError) {
-    return reply.status(409).send({
-      error: {
-        code: "ASSET_IN_USE",
-        message: "This asset is still in use. Reassign the listed Alerts and Screen Effects before deleting it."
-      },
-      impact: error.impact
-    });
-  }
-  throw error;
 }
 
 export async function sendAlertEditorCommandError(
@@ -137,25 +98,6 @@ export async function recordAlertEditorError(
   return sendHttpError(reply, statusCode, { code, id: referenceId, message });
 }
 
-export function sendProviderCommandError(reply: ErrorReply, error: unknown) {
-  if (error instanceof RuntimeMaintenanceUnavailableError) {
-    return sendHttpError(reply, 409, {
-      code: "PROVIDER_MAINTENANCE_ACTIVE",
-      message: "Provider changes are unavailable during restore or shutdown. Wait for maintenance to finish, then retry."
-    });
-  }
-  if (error instanceof ProviderRegistrationNotFoundError) {
-    return sendHttpError(reply, 404, {
-      code: error.code,
-      message: "The selected provider registration no longer exists. Refresh the provider list and try again."
-    });
-  }
-  if (error instanceof ProviderActivationBlockedError || error instanceof ProviderActivationConfirmationRequiredError) {
-    return reply.status(409).send({ error: { code: error.code, message: error.message }, impact: error.impact });
-  }
-  throw error;
-}
-
 export function readAlertSetMutationInput(body: unknown, reply: ErrorReply): AlertSetMutationInput | null {
   const input = alertSetMutationInputSchema.safeParse(body);
   if (input.success) return input.data;
@@ -164,55 +106,6 @@ export function readAlertSetMutationInput(body: unknown, reply: ErrorReply): Ale
     message: "Enter an alert set name between 1 and 120 characters."
   });
   return null;
-}
-
-export function sendAlertSetCommandError(reply: ErrorReply, error: unknown) {
-  if (error instanceof AlertSetNotFoundError || error instanceof AlertRuleForSetNotFoundError) {
-    return sendHttpError(reply, 404, {
-      code: "ALERT_SET_NOT_FOUND",
-      message: "The selected alert set or alert no longer exists. Refresh the alert set and try again."
-    });
-  }
-  if (error instanceof AlertSetNameConflictError) {
-    return sendHttpError(reply, 409, {
-      code: "ALERT_SET_NAME_CONFLICT",
-      message: "Choose a different name; alert set names must be unique."
-    });
-  }
-  if (error instanceof AlertVariationNameConflictError) {
-    return sendHttpError(reply, 409, {
-      code: "ALERT_VARIATION_NAME_CONFLICT",
-      message: "Choose a different name; variations for the same alert must be unique."
-    });
-  }
-  if (error instanceof AlertSetActivationBlockedError) {
-    return reply.status(409).send({
-      error: { code: "ALERT_SET_ACTIVATION_BLOCKED", message: error.message },
-      impact: error.impact
-    });
-  }
-  if (error instanceof AlertSetActivationConfirmationRequiredError) {
-    return reply.status(409).send({
-      error: { code: "ALERT_SET_ACTIVATION_CONFIRMATION_REQUIRED", message: error.message },
-      impact: error.impact
-    });
-  }
-  if (error instanceof AlertSetDeleteBlockedError) {
-    return sendHttpError(reply, 409, {
-      code: error.reason === "active" ? "ACTIVE_ALERT_SET_DELETE_BLOCKED" : "ONLY_ALERT_SET_DELETE_BLOCKED",
-      message: error.message
-    });
-  }
-  if (error instanceof AlertManagedLiveImpactConfirmationRequiredError) {
-    return sendHttpError(reply, 409, { code: error.code, message: error.message });
-  }
-  if (error instanceof AlertAggregateConflictError) {
-    return sendHttpError(reply, 409, {
-      code: error.code,
-      message: "This alert set changed while your change was being saved. Refresh it and try again."
-    });
-  }
-  throw error;
 }
 
 interface RuntimeContract<T> {

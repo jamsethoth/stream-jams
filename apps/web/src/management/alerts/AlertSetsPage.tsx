@@ -24,6 +24,7 @@ import { ManagementErrorBanner } from "../foundation/ManagementErrorBanner.js";
 import { ManagementErrorToast, ManagementToast, type ManagementToastNotice } from "../foundation/ManagementToast.js";
 import { ManagementModalSurface as ModalSurface, ManagementModalTitle } from "../foundation/ManagementModalSurface.js";
 import { StatusBadge } from "../foundation/StatusBadge.js";
+import { useStatusPoll } from "../foundation/use-status-poll.js";
 import { formatCount, formatDateTime } from "../foundation/formatters.js";
 import { formatEventLabel } from "../foundation/presentation-labels.js";
 import type { ManagementApi } from "../management-api.js";
@@ -129,7 +130,6 @@ export function AlertSetsPage({ initialSetId, managementApi, onEditAlert }: Aler
   const [profileFilter, setProfileFilter] = useState("all");
   const [showUnusedEventTypes, setShowUnusedEventTypes] = useState(false);
   const [browserSourceStatusUpdatedAt, setBrowserSourceStatusUpdatedAt] = useState<string | null>(null);
-  const [browserSourceRefreshError, setBrowserSourceRefreshError] = useState<ActionableManagementError | null>(null);
   const [browserSourcesExpanded, setBrowserSourcesExpanded] = useState(false);
   const [moduleEnabled, setModuleEnabled] = useState<boolean | null>(null);
   const confirmationInFlight = useRef(false);
@@ -137,7 +137,6 @@ export function AlertSetsPage({ initialSetId, managementApi, onEditAlert }: Aler
   const [moduleConfirmation, setModuleConfirmation] = useState<boolean | null>(null);
   const [manualExpandedEventKeys, setManualExpandedEventKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [rewardTitleContext, setRewardTitleContext] = useState<{ readonly setId: string; readonly key: string; readonly titles: ReadonlyMap<string, string> } | null>(null);
-  const browserSourceRefreshFailed = useRef(false);
   const effectLoadGeneration = useRef(0);
   const disclosureSetId = useRef<string | null>(null);
   const pendingFocus = useRef<{ readonly alertId: string | null; readonly groupKey: string } | null>(null);
@@ -148,44 +147,25 @@ export function AlertSetsPage({ initialSetId, managementApi, onEditAlert }: Aler
     return () => { effectLoadGeneration.current += 1; };
   }, [initialSetId, managementApi]);
 
-  useEffect(() => {
-    if (selectedSetId === null) return;
-    let cancelled = false;
-    let refreshing = false;
-    browserSourceRefreshFailed.current = false;
-
-    const refreshBrowserSourceStatus = async () => {
-      if (refreshing) return;
-      refreshing = true;
-      try {
-        const refreshed = await managementApi.getAlertSet(selectedSetId);
-        if (cancelled) return;
-        setDetail((current) => current?.overview.id === selectedSetId
-          ? { ...current, browserSources: refreshed.browserSources }
-          : current);
-        setBrowserSourceStatusUpdatedAt(new Date().toISOString());
-        browserSourceRefreshFailed.current = false;
-        setBrowserSourceRefreshError(null);
-      } catch (cause) {
-        if (!cancelled && !browserSourceRefreshFailed.current) {
-          browserSourceRefreshFailed.current = true;
-          setBrowserSourceRefreshError(actionableError(
-            cause,
-            "Unable to refresh browser-source status",
-            "Check the local service and Diagnostics. Live status will retry automatically."
-          ));
-        }
-      } finally {
-        refreshing = false;
-      }
-    };
-
-    const interval = window.setInterval(() => void refreshBrowserSourceStatus(), 5_000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(interval);
-    };
-  }, [managementApi, selectedSetId]);
+  const loadBrowserSourceStatus = useMemo(
+    () => selectedSetId === null ? null : () => managementApi.getAlertSet(selectedSetId),
+    [managementApi, selectedSetId]
+  );
+  const { error: browserSourceRefreshError, markFresh: markBrowserSourcesFresh } = useStatusPoll(loadBrowserSourceStatus, {
+    intervalMs: 5_000,
+    immediate: false,
+    toError: (cause) => actionableError(
+      cause,
+      "Unable to refresh browser-source status",
+      "Check the local service and Diagnostics. Live status will retry automatically."
+    ),
+    onValue: (refreshed) => {
+      setDetail((current) => current?.overview.id === refreshed.overview.id
+        ? { ...current, browserSources: refreshed.browserSources }
+        : current);
+      setBrowserSourceStatusUpdatedAt(new Date().toISOString());
+    }
+  });
 
   useEffect(() => {
     if (selectedSetId === null) return;
@@ -292,8 +272,6 @@ export function AlertSetsPage({ initialSetId, managementApi, onEditAlert }: Aler
     setLoading(true);
     setError(null);
     setNotice(null);
-    browserSourceRefreshFailed.current = false;
-    setBrowserSourceRefreshError(null);
     try {
       const selectedDetail = await managementApi.getAlertSet(setId);
       setDetail(selectedDetail);
@@ -327,8 +305,7 @@ export function AlertSetsPage({ initialSetId, managementApi, onEditAlert }: Aler
       setExpandedSetId(selected?.id ?? null);
       setDetail(loadedDetail);
       setBrowserSourceStatusUpdatedAt(loadedDetail === null ? null : new Date().toISOString());
-      browserSourceRefreshFailed.current = false;
-      setBrowserSourceRefreshError(null);
+      markBrowserSourcesFresh();
       setInitialLoadFailed(false);
     } catch (cause) {
       if (isStale()) return;

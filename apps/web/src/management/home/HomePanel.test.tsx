@@ -108,10 +108,12 @@ describe("HomePanel", () => {
     expect(screen.getByRole("link", { name: "Starting event source" })).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("Unable to refresh setup readiness");
     expect(screen.getByRole("alert")).toHaveTextContent("ref-home-refresh");
+    expect(screen.getByText("Showing the last known setup readiness; it may be stale.")).toBeInTheDocument();
 
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
     expect(screen.getByRole("link", { name: "Review event source" })).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText(/it may be stale/u)).not.toBeInTheDocument();
     expect(getHomeSetupSummary).toHaveBeenCalledTimes(3);
 
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });

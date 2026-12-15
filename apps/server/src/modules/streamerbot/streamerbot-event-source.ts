@@ -1,13 +1,11 @@
 import {
   providerSetupInputSchema,
-  type EffectTrigger,
   type ExternalEventIdentity,
-  type NormalizedStreamEvent,
   type SecretStore,
   type StreamerBotSubscriptionSelection
 } from "@stream-jams/core";
-import type { EventIntakeResult } from "../events/event-intake-service.js";
-import type { EventSource, EventSourceWarnings } from "../events/event-source.js";
+import { EventIntakeTracker } from "../events/event-intake-tracker.js";
+import type { EventSource, EventSourceIntake, EventSourceWarnings } from "../events/event-source.js";
 import type {
   ProviderRegistrationRecord,
   SqliteProviderRegistrationRepository
@@ -73,21 +71,7 @@ export interface StreamerBotEventSourceOptions {
     onEvent: (envelope: StreamerBotEventEnvelope) => void | Promise<void>,
     onInvalidEvent: (event: StreamerBotInvalidEvent) => void | Promise<void>
   ) => StreamerBotEventSourceClient;
-  readonly intake: {
-    ingestNormalizedEvent(
-      event: NormalizedStreamEvent,
-      effectTriggers?: readonly EffectTrigger[]
-    ): Promise<EventIntakeResult>;
-    ingestEffectTriggers(
-      eventId: string,
-      triggers: readonly EffectTrigger[],
-      payload?: unknown
-    ): Promise<
-      | { readonly status: "accepted"; readonly eventId: string }
-      | { readonly status: "duplicate"; readonly messageId: string }
-      | { readonly status: "rejected"; readonly message: string; readonly referenceId: string }
-    >;
-  };
+  readonly intake: EventSourceIntake;
   readonly generateReferenceId: () => string;
   /**
    * External identities that bus consumers registered for. Each is subscribed when Streamer.bot advertises it
@@ -123,7 +107,7 @@ export class StreamerBotEventSource implements EventSource {
   readonly #repository: StreamerBotEventSourceOptions["repository"];
   readonly #secretStore: StreamerBotEventSourceOptions["secretStore"];
   readonly #client: StreamerBotEventSourceClient;
-  readonly #intake: StreamerBotEventSourceOptions["intake"];
+  readonly #intake: EventSourceIntake;
   readonly #generateReferenceId: () => string;
   readonly #consumerExternalEvents: readonly ExternalEventIdentity[];
   readonly #onDiagnostic: NonNullable<StreamerBotEventSourceOptions["onDiagnostic"]>;
@@ -135,9 +119,7 @@ export class StreamerBotEventSource implements EventSource {
   #subscribedEventTypes: readonly string[] = [];
   #missingEventTypes: readonly string[] = [];
   #issue: RuntimeIssue | null = null;
-  #rejectedCount = 0;
-  #lastRejection: { readonly at: string; readonly referenceId: string } | null = null;
-  #connectionGeneration = 0;
+  readonly #intakeTracker: EventIntakeTracker;
   #externalSubscriptions: readonly StreamerBotSubscriptionSelection[] = [];
   #twitchBroadcasterId: string | null = null;
   #requiredSubscriptions: readonly StreamerBotSubscriptionSelection[] = [];
@@ -152,6 +134,7 @@ export class StreamerBotEventSource implements EventSource {
     this.#consumerExternalEvents = options.consumerExternalEvents ?? [];
     this.#onDiagnostic = options.onDiagnostic ?? (() => {});
     this.#now = options.now ?? (() => new Date());
+    this.#intakeTracker = new EventIntakeTracker(this.#now);
     this.#sleep = options.sleep ?? ((delayMs) => new Promise((resolve) => setTimeout(resolve, delayMs)));
     this.#connectionTimeoutMs = options.connectionTimeoutMs ?? 5_000;
     this.#pollIntervalMs = options.pollIntervalMs ?? 25;
@@ -184,7 +167,7 @@ export class StreamerBotEventSource implements EventSource {
     this.#subscribedEventTypes = [];
     this.#missingEventTypes = [];
     this.#issue = null;
-    this.#resetIntake();
+    this.#intakeTracker.reset();
     this.#externalSubscriptions = [];
     this.#twitchBroadcasterId = null;
     this.#requiredSubscriptions = [];
@@ -226,7 +209,7 @@ export class StreamerBotEventSource implements EventSource {
     this.#subscribedEventTypes = [];
     this.#missingEventTypes = [];
     this.#issue = null;
-    this.#resetIntake();
+    this.#intakeTracker.reset();
     this.#externalSubscriptions = [];
     this.#twitchBroadcasterId = null;
     this.#requiredSubscriptions = [];
@@ -408,9 +391,7 @@ export class StreamerBotEventSource implements EventSource {
   }
 
   async #handleEvent(envelope: StreamerBotEventEnvelope): Promise<void> {
-    // An event still in intake when Stream Jams connects or disconnects the source must not count toward the new connection.
-    const connection = this.#connectionGeneration;
-    const current = () => connection === this.#connectionGeneration;
+    const record = this.#intakeTracker.begin();
     try {
       // With forwarding off, Twitch envelopes reach the bus only through configured external subscriptions.
       const result = !this.#forwardTwitchEvents && envelope.event.source.toLowerCase() === "twitch"
@@ -433,16 +414,16 @@ export class StreamerBotEventSource implements EventSource {
         return;
       }
 
-      const ingestion = result.status === "normalized"
-        ? await this.#intake.ingestNormalizedEvent(result.event, effectTriggers)
-        : await this.#intake.ingestEffectTriggers(effectTriggers[0]?.eventId ?? "", effectTriggers, envelope.data);
-      if (ingestion.status === "rejected" && current()) this.#recordRejection(ingestion.referenceId);
+      // A maintenance refusal throws here and counts as a rejected event below.
+      record(await this.#intake.run(async (intake) => result.status === "normalized"
+        ? await intake.ingestNormalizedEvent(result.event, effectTriggers)
+        : await intake.ingestEffectTriggers(effectTriggers[0]?.eventId ?? "", effectTriggers, envelope.data)));
     } catch (error) {
       const message = error instanceof StreamerBotEventNormalizationError
         ? error.message
         : "Streamer.bot event ingestion failed";
       const referenceId = this.#generateReferenceId();
-      if (current()) this.#recordRejection(referenceId);
+      record({ status: "rejected", referenceId });
       await this.#emitDiagnostic({
         level: "error",
         message,
@@ -456,7 +437,7 @@ export class StreamerBotEventSource implements EventSource {
 
   async #handleInvalidEvent(event: StreamerBotInvalidEvent): Promise<void> {
     const referenceId = this.#generateReferenceId();
-    this.#recordRejection(referenceId);
+    this.#intakeTracker.begin()({ status: "rejected", referenceId });
     await this.#emitDiagnostic({
       level: "error",
       message: "Streamer.bot event envelope was invalid",
@@ -467,23 +448,7 @@ export class StreamerBotEventSource implements EventSource {
   }
 
   getWarnings(): EventSourceWarnings {
-    return {
-      rejectedEventCount: this.#rejectedCount,
-      lastRejectedAt: this.#lastRejection?.at ?? null,
-      lastRejectionReferenceId: this.#lastRejection?.referenceId ?? null,
-      missingEventTypes: this.#missingEventTypes
-    };
-  }
-
-  #recordRejection(referenceId: string): void {
-    this.#rejectedCount += 1;
-    this.#lastRejection = { at: this.#now().toISOString(), referenceId };
-  }
-
-  #resetIntake(): void {
-    this.#rejectedCount = 0;
-    this.#lastRejection = null;
-    this.#connectionGeneration += 1;
+    return this.#intakeTracker.warnings(this.#missingEventTypes);
   }
 
   async #recordIssue(

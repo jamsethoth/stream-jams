@@ -5,12 +5,9 @@ import type {
   OverlayTargetProfileId
 } from "@stream-jams/core";
 import type { FastifyInstance, FastifyRequest, preHandlerHookHandler } from "fastify";
-import {
-  UnknownOverlayOutputError,
-  UnrecoverableOverlayRouteKeyError,
-  type OverlayOutputManagementService
-} from "../../modules/overlays/overlay-output-management-service.js";
+import type { OverlayOutputManagementService } from "../../modules/overlays/overlay-output-management-service.js";
 import type { OverlayGateway } from "../../websocket/overlay-gateway.js";
+import { mapDomainErrors } from "../domain-error-table.js";
 import { sendHttpError } from "../errors.js";
 
 export interface OverlayOutputManagementRouteDependencies {
@@ -33,31 +30,23 @@ export function registerOverlayOutputManagementRoutes(
     dependencies.overlayOutputManagementService.listLegacyKeys()
   );
 
-  app.post("/management/overlay-outputs/keys", { preHandler }, async (request, reply) => {
+  app.post("/management/overlay-outputs/keys", { preHandler }, mapDomainErrors("overlay-outputs", async (request, reply) => {
     const input = parseOutputInput(request.body);
     if (input === null) {
       return sendInvalidRequest(reply);
     }
 
-    try {
-      return await dependencies.overlayOutputManagementService.createKey(input, originFor(request));
-    } catch (error) {
-      return sendOverlayOutputError(reply, error);
-    }
-  });
+    return await dependencies.overlayOutputManagementService.createKey(input, originFor(request));
+  }));
 
-  app.post("/management/overlay-outputs/keys/regenerate", { preHandler }, async (request, reply) => {
+  app.post("/management/overlay-outputs/keys/regenerate", { preHandler }, mapDomainErrors("overlay-outputs", async (request, reply) => {
     const input = parseOutputInput(request.body);
     if (input === null) {
       return sendInvalidRequest(reply);
     }
 
-    try {
-      return await dependencies.overlayOutputManagementService.regenerateKey(input, originFor(request));
-    } catch (error) {
-      return sendOverlayOutputError(reply, error);
-    }
-  });
+    return await dependencies.overlayOutputManagementService.regenerateKey(input, originFor(request));
+  }));
 
   app.delete("/management/overlay-outputs/keys/:keyId", { preHandler }, async (request, reply) => {
     const revoked = await dependencies.overlayOutputManagementService.revokeKey(readKeyId(request.params));
@@ -137,22 +126,4 @@ function sendInvalidRequest(reply: Parameters<typeof sendHttpError>[0]) {
     code: "INVALID_OVERLAY_OUTPUT_REQUEST",
     message: "Invalid overlay output request"
   });
-}
-
-function sendOverlayOutputError(reply: Parameters<typeof sendHttpError>[0], error: unknown) {
-  if (error instanceof UnknownOverlayOutputError) {
-    return sendHttpError(reply, 404, {
-      code: error.code,
-      message: error.message
-    });
-  }
-
-  if (error instanceof UnrecoverableOverlayRouteKeyError) {
-    return sendHttpError(reply, 409, {
-      code: error.code,
-      message: error.message
-    });
-  }
-
-  throw error;
 }

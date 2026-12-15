@@ -30,6 +30,7 @@ Do not build landing-page or marketing layouts for product work.
 - Show runtime evidence as secondary telemetry when it is not required to complete setup.
 - Retain the last known runtime state when refresh fails, label it stale, and show an actionable error with a reference ID when available.
 - Do not present a one-time snapshot as current status.
+- Poll runtime status through `useStatusPoll` (`apps/web/src/management/foundation/use-status-poll.ts`). It pauses while the tab is hidden, never overlaps requests, keeps only the latest response, backs off to 15 seconds during an outage, and reports one error per outage.
 
 ## Transient Feedback
 

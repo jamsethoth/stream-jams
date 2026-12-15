@@ -1,10 +1,11 @@
 import { Button, Checkbox, NativeSelect } from "@mantine/core";
-import { applyMusicDesktopPlacement, moveMusicComponentRect, projectMusicWidget, type MusicAssetResolver, type MusicModuleConfig, type MusicSnapshot, type SurfaceSettingsView } from "@stream-jams/core";
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { applyMusicDesktopPlacement, moveMusicComponentRect, projectMusicWidget, type MusicAssetResolver, type MusicModuleConfig, type MusicSnapshot } from "@stream-jams/core";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { MusicWidget } from "../../overlay/components/MusicWidget.js";
 import { snapEditorRect } from "../editor/snapping.js";
 import { actionableError } from "../assets/asset-library-utils.js";
 import { ManagementErrorBanner } from "../foundation/ManagementErrorBanner.js";
+import { useStatusPoll } from "../foundation/use-status-poll.js";
 import { defaultSurfaceSettingsApi, type SurfaceSettingsApi } from "../settings/overlay-surfaces-api.js";
 import { MusicNumberField } from "./MusicNumberField.js";
 import "./music-layout-editor.css";
@@ -25,9 +26,11 @@ export function MusicDesktopPlacement({ config, snapshot, now, resolveAsset, onC
   const [grid, setGrid] = useState(true);
   const [alignment, setAlignment] = useState(true);
   const [guides, setGuides] = useState<ReturnType<typeof snapEditorRect>["guides"]>([]);
-  const [status, setStatus] = useState<SurfaceSettingsView | null>(null);
-  const [reload, setReload] = useState(0);
-  const [error, setError] = useState<ReturnType<typeof actionableError> | null>(null);
+  const loadStatus = useCallback(() => surfaceApi.load(), [surfaceApi]);
+  const { value: status, error, stale, refresh } = useStatusPoll(loadStatus, {
+    intervalMs: 5_000,
+    toError: (cause) => actionableError(cause, "Unable to refresh desktop overlay status", "Open Overlay settings to check the display and Music visibility, then retry.")
+  });
   const viewport = useRef<HTMLDivElement>(null);
   const gesture = useRef<{ pointerId: number; clientX: number; clientY: number; scale: number; rect: { x: number; y: number; width: number; height: number }; saved: MusicModuleConfig["desktopPlacement"] } | null>(null);
   const scale = Math.min(1, width / bounds.width);
@@ -43,18 +46,6 @@ export function MusicDesktopPlacement({ config, snapshot, now, resolveAsset, onC
     if (typeof ResizeObserver === "undefined") { window.addEventListener("resize", measure); return () => window.removeEventListener("resize", measure); }
     const observer = new ResizeObserver(measure); observer.observe(element); return () => observer.disconnect();
   }, []);
-  useEffect(() => {
-    let cancelled = false; let refreshing = false;
-    const refresh = async () => {
-      if (refreshing) return;
-      refreshing = true;
-      try { const result = await surfaceApi.load(); if (!cancelled) { setStatus(result); setError(null); } }
-      catch (cause) { if (!cancelled) setError(actionableError(cause, "Unable to refresh desktop overlay status", "Open Overlay settings to check the display and Music visibility, then retry.")); }
-      finally { refreshing = false; }
-    };
-    void refresh(); const timer = window.setInterval(() => { if (document.visibilityState !== "hidden") void refresh(); }, 5000);
-    return () => { cancelled = true; window.clearInterval(timer); };
-  }, [surfaceApi, reload]);
   const update = (x: number, y: number) => {
     if (rect === null) return;
     const next = moveMusicComponentRect({ ...rect, x: 0, y: 0 }, x, y, bounds);
@@ -94,7 +85,7 @@ export function MusicDesktopPlacement({ config, snapshot, now, resolveAsset, onC
     {status === null && error === null ? <p role="status">Loading desktop overlay status…</p> : null}
     {status === null ? null : <p role="status">Desktop overlay: {status.desktop.state}. {desktop?.kind === "desktop" ? `Display: ${desktop.displayLabel ?? "Not selected"}. ${desktop.enabled ? "Enabled" : "Disabled"}. Music ${visible ? "visible" : "hidden"}.` : "No desktop surface configured."}</p>}
     {status?.desktop.message == null ? null : <p>{status.desktop.message}</p>}
-    {error === null ? null : <><ManagementErrorBanner error={error} /><Button variant="default" onClick={() => setReload(current => current + 1)} type="button">Refresh desktop status</Button>{status === null ? null : <p>Desktop status is stale; the last known settings are shown.</p>}</>}
+    {error === null ? null : <><ManagementErrorBanner error={error} /><Button variant="default" onClick={() => void refresh()} type="button">Refresh desktop status</Button>{stale ? <p>Desktop status is stale; the last known settings are shown.</p> : null}</>}
     <a href="/manage/settings#overlay-surfaces">Open Overlay settings</a>
     <NativeSelect label="Desktop preview view" value={view} onChange={event => { gesture.current = null; setGuides([]); setView(event.currentTarget.value as typeof view); }}><option value="full">Full</option><option value="compact">Compact</option></NativeSelect>
     <NativeSelect label="Desktop fallback placement" disabled={blocked} value={config.profiles.landscape.alignment} onChange={event => onChange({ ...config, profiles: { ...config.profiles,
