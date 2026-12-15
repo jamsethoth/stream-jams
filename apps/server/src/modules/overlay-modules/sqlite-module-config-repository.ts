@@ -41,7 +41,7 @@ export class SqliteOverlayModuleConfigRepository implements OverlayModuleConfigR
   }
 }
 
-function mapOverlayModuleConfigRow(row: OverlayModuleConfigRow): OverlayModuleConfig {
+export function mapOverlayModuleConfigRow(row: OverlayModuleConfigRow): OverlayModuleConfig {
   return {
     moduleId: String(row.module_id),
     enabled: integerToBoolean(row.enabled),
