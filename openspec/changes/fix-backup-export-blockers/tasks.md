@@ -15,5 +15,5 @@
 
 ## 3. Verification
 
-- [ ] 3.1 `corepack pnpm lint`, `corepack pnpm typecheck`, `corepack pnpm test` and `corepack pnpm build`.
-- [ ] 3.2 Live check on the dev instance with an empty home.
+- [x] 3.1 `corepack pnpm lint`, `corepack pnpm typecheck`, `corepack pnpm test` and `corepack pnpm build` (two web tests hit the 5 s timeout in the full run and pass alone).
+- [x] 3.2 Live check on the dev instance with an empty home: export, canvas image replacement, preflight and restore; export with both event sources active used planted rows.
