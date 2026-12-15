@@ -258,6 +258,34 @@ describe("MusicSourcesPage", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("discards an older command refresh that settles before a newer poll", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const enabled = { ...status, enabled: true, selectedProviderId: provider.id };
+      const withState = (state: "disconnected" | "reconnecting" | "connected") => ({ ...enabled, status: { state, stale: false, diagnosticReference: null } });
+      let releaseProviders: ((value: (typeof provider)[]) => void) | undefined;
+      let finishPoll: ((value: ReturnType<typeof withState>) => void) | undefined;
+      const listRegisteredProviders = vi.fn(async () => [provider])
+        .mockResolvedValueOnce([provider])
+        .mockImplementationOnce(() => new Promise((resolve) => { releaseProviders = resolve; }));
+      const getMusicStatus = vi.fn()
+        .mockResolvedValueOnce(withState("disconnected"))
+        .mockResolvedValueOnce(withState("reconnecting"))
+        .mockImplementationOnce(() => new Promise((resolve) => { finishPoll = resolve; }))
+        .mockResolvedValue(withState("connected"));
+      const api = createApi({ listRegisteredProviders, getMusicStatus });
+      render(<MusicSourcesPage api={api} />);
+      await screen.findByRole("button", { name: "Reconnect source" });
+      await act(async () => { screen.getByRole("button", { name: "Reconnect source" }).click(); await vi.advanceTimersByTimeAsync(0); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
+      expect(getMusicStatus).toHaveBeenCalledTimes(3);
+      await act(async () => { releaseProviders?.([provider]); });
+      expect(screen.queryByText("reconnecting")).not.toBeInTheDocument();
+      await act(async () => { finishPoll?.(withState("connected")); });
+      expect(screen.getByText("connected")).toBeInTheDocument();
+    } finally { vi.useRealTimers(); }
+  });
+
   it("shows auth-required state independently from available source registration", async () => {
     const api = createApi({ listRegisteredProviders: vi.fn(async () => [provider]), getMusicStatus: vi.fn(async () => ({ ...status, enabled: true, selectedProviderId: provider.id, status: { state: "auth-required" as const, stale: false, diagnosticReference: "ref_123" } })) });
     render(<MusicSourcesPage api={api} />);

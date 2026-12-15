@@ -37,12 +37,12 @@ export function MusicSourcesPage({ api, initialProviderId }: { readonly api: Mus
   const mounted = useRef(true);
   const pairRef = useRef<string | null>(null);
 
-  const loadStatus = useCallback(() => api.getMusicStatus(), [api]);
+  // A poll that starts after a page refresh supersedes that refresh, whichever settles first.
+  const loadStatus = useCallback(() => { statusGeneration.current += 1; return api.getMusicStatus(); }, [api]);
   const { error: refreshError, invalidate: invalidateStatusPoll, markFresh: markStatusFresh } = useStatusPoll(loadStatus, {
     intervalMs: 4_000,
     immediate: false,
-    // A newer polled status supersedes a page refresh still in flight.
-    onValue: (next) => { statusGeneration.current += 1; setStatus(next); },
+    onValue: setStatus,
     toError: (cause) => actionableError(cause, "Music status is stale", "Check the local service, then reconnect the selected source if needed.")
   });
 
