@@ -52,17 +52,6 @@ export function TimersPage({ assetApi, audioApi, managementApi, api = defaultTim
   const openedOwnerRef = useRef<string | undefined>(undefined);
   const [loading, setLoading] = useState(true); const [busy, setBusy] = useState(false); const [notice, setNotice] = useState<ManagementToastNotice | null>(null); const [error, setError] = useState<ActionableManagementError | null>(null);
   const selected = definitions.find(item => item.id === selectedId) ?? null; const active = states.find(state => state.definitionId === selectedId) ?? null;
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [nextDefinitions, nextStates, moduleConfig, credentialStatus, audioStatus, nextBrowserSources] = await Promise.all([
-        api.list(), api.listStates(), api.getModuleConfig(), api.getAutomationCredential(), audioApi.getStatus(), api.listBrowserSources()
-      ]);
-      setDefinitions(nextDefinitions); setStates(nextStates); setLayout(moduleConfig.config); setEnabled(moduleConfig.enabled); setCredential(credentialStatus);
-      setRoutes(audioStatus.routes.map(({ route }) => ({ id: route.id, name: route.name }))); setBrowserSources(nextBrowserSources); setError(null);
-    } catch (reason) { setError(actionableError(reason, "Timers could not be loaded", "Reopen Timers to retry. Last loaded configuration is retained.")); } finally { setLoading(false); }
-  }, [api, audioApi]);
-  useEffect(() => { void load(); return () => setIssuedToken(null); }, [load]);
   const loadStatus = useCallback(() => Promise.all([api.listStates(), api.listBrowserSources()]), [api]);
   const { error: pollError, invalidate, markFresh } = useStatusPoll(loadStatus, {
     intervalMs: 5_000,
@@ -71,6 +60,19 @@ export function TimersPage({ assetApi, audioApi, managementApi, api = defaultTim
     toError: (reason) => actionableError(reason, "Timer status is stale", "Showing the last known timer and browser-source state. Check the local service; refresh retries automatically.")
   });
   const refreshError = pollError ?? sourceRefreshError;
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [nextDefinitions, nextStates, moduleConfig, credentialStatus, audioStatus, nextBrowserSources] = await Promise.all([
+        api.list(), api.listStates(), api.getModuleConfig(), api.getAutomationCredential(), audioApi.getStatus(), api.listBrowserSources()
+      ]);
+      setDefinitions(nextDefinitions); setStates(nextStates); setLayout(moduleConfig.config); setEnabled(moduleConfig.enabled); setCredential(credentialStatus);
+      setRoutes(audioStatus.routes.map(({ route }) => ({ id: route.id, name: route.name }))); setBrowserSources(nextBrowserSources); setError(null);
+      // A poll started before this load must not restore older runs or a revoked browser-source URL.
+      markFresh(); setSourceRefreshError(null);
+    } catch (reason) { setError(actionableError(reason, "Timers could not be loaded", "Reopen Timers to retry. Last loaded configuration is retained.")); } finally { setLoading(false); }
+  }, [api, audioApi, markFresh]);
+  useEffect(() => { void load(); return () => setIssuedToken(null); }, [load]);
   useEffect(() => {
     if (ownerId !== openedOwnerRef.current && ownerId !== undefined && definitions.some(item => item.id === ownerId)) {
       openedOwnerRef.current = ownerId;
@@ -143,7 +145,7 @@ export function TimersPage({ assetApi, audioApi, managementApi, api = defaultTim
     mutationRef.current = true; setBusy(true); clearFeedback();
     try { const saved = await api.saveModuleConfig(enabled, parsed.data); setLayout(saved.config);
       invalidate();
-      try { setBrowserSources(await api.listBrowserSources()); markFresh(); setSourceRefreshError(null); }
+      try { await reloadBrowserSources(); }
       catch (reason) { setSourceRefreshError(actionableError(reason, "Timer layout saved; source dimensions could not be refreshed", "Reopen Timers to load the saved OBS dimensions.")); }
       showNotice("Timer overlay layout saved."); }
     catch (reason) { showError(reason); } finally { mutationRef.current = false; setBusy(false); }
@@ -155,16 +157,17 @@ export function TimersPage({ assetApi, audioApi, managementApi, api = defaultTim
       showNotice(`Timers module is now ${nextEnabled ? "enabled" : "disabled"}.`); setModuleConfirmation(null);
     } catch (reason) { failConfirmation(reason); } finally { mutationRef.current = false; setBusy(false); }
   }
+  async function reloadBrowserSources() { setBrowserSources(await api.listBrowserSources()); markFresh(); setSourceRefreshError(null); }
   async function createBrowserSource(source: TimerBrowserSource) {
     if (mutationRef.current) return;
     mutationRef.current = true; setBusy(true); clearFeedback();
-    try { await api.createBrowserSource(source); setBrowserSources(await api.listBrowserSources()); showNotice(`${profileLabel(source.targetProfileId)} URL created.`); }
+    try { await api.createBrowserSource(source); await reloadBrowserSources(); showNotice(`${profileLabel(source.targetProfileId)} URL created.`); }
     catch (reason) { showError(reason); } finally { mutationRef.current = false; setBusy(false); }
   }
   async function confirmRegenerateSource() {
     if (regenerateSource === null || mutationRef.current) return; mutationRef.current = true; setBusy(true); clearFeedback();
     try {
-      await api.regenerateBrowserSource(regenerateSource); setBrowserSources(await api.listBrowserSources());
+      await api.regenerateBrowserSource(regenerateSource); await reloadBrowserSources();
       showNotice(`${profileLabel(regenerateSource.targetProfileId)} URL regenerated. Update OBS with the new URL.`, "warning"); setRegenerateSource(null);
     } catch (reason) { failConfirmation(reason); } finally { mutationRef.current = false; setBusy(false); }
   }
