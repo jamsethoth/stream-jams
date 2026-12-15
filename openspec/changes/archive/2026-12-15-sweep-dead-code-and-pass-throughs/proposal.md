@@ -9,6 +9,7 @@ The 2026-12-14 architecture review (candidate 6, card `c6`) found code that only
 - The unreachable alert theme chooser, its preview, styles, test and story are deleted. The dormant starter-theme catalog in core and the editor's `template-preview` stay.
 - `snapLayerGeometry` is deleted. The shared snapping tests already cover grid, canvas-edge and centre snapping.
 - `PlaybackCoordinator` loses `pause`, `resume`, `mute`, `unmute`, `setDoNotDisturb`, `skipCurrent` and `persistPlaybackSafetyState`. Their tests now drive `skip` and `applySafetyState`, the methods production calls. Persist-before-apply stays covered in `PlaybackOperationsService`, which does the persisting.
+- Core's `PlaybackQueue` loses `resume`, `mute`, `unmute` and `setDoNotDisturb`, whose only production callers were those coordinator methods. The maintainer added this during review. `setSafetyState` sets all three flags; `pause` stays because the coordinator calls it at shutdown.
 - `LocalOverlayAccessService` requires a repository, because production always passes the SQLite one. The in-memory overlay key repository moves to server test support.
 - The in-memory module config repository leaves the core barrel for `@stream-jams/test-support`. Core's own tests keep a small copy, because test support depends on core.
 - `http/routes/management-ui.ts` is deleted. `app.ts` calls the registrars directly, and the registrars take the composition's dependency names.

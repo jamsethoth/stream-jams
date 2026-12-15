@@ -5,6 +5,7 @@
 - [x] 1.1 Delete the alert theme chooser, preview, styles, test and story after a repo-wide search and typecheck show no other caller.
 - [x] 1.2 Delete `snapLayerGeometry` and `SnapOptions`; confirm the shared snapping tests cover the same cases.
 - [x] 1.3 Move the `PlaybackCoordinator` skip, pause and mute tests onto `skip` and `applySafetyState`, add the stale-occurrence case, then delete the test-only methods.
+- [x] 1.4 Move the `PlaybackQueue` flag tests onto `setSafetyState`, then delete `resume`, `mute`, `unmute` and `setDoNotDisturb`.
 
 ## 2. In-memory repositories
 

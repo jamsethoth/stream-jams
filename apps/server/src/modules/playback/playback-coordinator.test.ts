@@ -1883,11 +1883,7 @@ function createSequentialPlaybackQueue(itemCount: number): PlaybackQueue {
     isModulePaused: () => false,
     setModulePaused: getSnapshot,
     setSafetyState: getSnapshot,
-    pause: getSnapshot,
-    resume: getSnapshot,
-    mute: getSnapshot,
-    unmute: getSnapshot,
-    setDoNotDisturb: getSnapshot
+    pause: getSnapshot
   };
 }
 
