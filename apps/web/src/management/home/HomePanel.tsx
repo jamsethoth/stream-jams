@@ -20,7 +20,7 @@ export function HomePanel({ managementApi }: HomePanelProps) {
   const poll: StatusPollState<HomeSetupSummary, ActionableManagementError> = useStatusPoll(load, {
     intervalMs: 5_000,
     // Readiness is derived from configuration; only a starting or reconnecting event source needs live refresh.
-    canPoll: () => poll.value !== null && hasTransitionalEventSource(poll.value),
+    needsPolling: () => poll.value !== null && hasTransitionalEventSource(poll.value),
     toError: (error, hasValue) => actionableError(
       error,
       hasValue ? "Unable to refresh setup readiness" : "Unable to load setup readiness",

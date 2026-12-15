@@ -18,6 +18,7 @@ export interface UseStatusPollOptions<T, E> {
   readonly intervalMs: number;
   readonly immediate?: boolean;
   readonly canPoll?: () => boolean;
+  readonly needsPolling?: () => boolean;
   /** Builds the page's error outside render, once per outage: later consecutive failures keep the first error and its reference. */
   readonly toError: (cause: unknown, hasValue: boolean) => E;
   /** For pages that merge polled status into their own state. */
@@ -47,6 +48,7 @@ export function useStatusPoll<T, E>(load: (() => Promise<T>) | null, options: Us
       intervalMs,
       immediate,
       canPoll: () => latestOptions.current.canPoll?.() ?? true,
+      needsPolling: () => latestOptions.current.needsPolling?.() ?? true,
       onValue: (value) => {
         hasValue = true;
         setSnapshot({ value, loading: false, error: null });

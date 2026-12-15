@@ -6,8 +6,10 @@ export interface StatusPollOptions<T> {
   readonly intervalMs: number;
   /** Fetch at start. Pages that load their first view themselves pass false and poll from the first interval. */
   readonly immediate?: boolean;
-  /** Skip a scheduled tick, for example while a page command is in flight. */
+  /** False while a page command is in flight: holds scheduled ticks and the refresh on tab return. */
   readonly canPoll?: () => boolean;
+  /** False while status is settled: skips scheduled ticks only, so a tab return still refreshes. */
+  readonly needsPolling?: () => boolean;
   readonly onValue: (value: T) => void;
   /** `failures` counts consecutive failures, from 1. */
   readonly onError: (cause: unknown, failures: number) => void;
@@ -29,7 +31,7 @@ export interface StatusPoll {
  * the delay after each failure up to {@link maxStatusPollBackoffMs}.
  */
 export function startStatusPoll<T>(options: StatusPollOptions<T>): StatusPoll {
-  const { load, intervalMs, immediate = true, canPoll, onValue, onError } = options;
+  const { load, intervalMs, immediate = true, canPoll, needsPolling, onValue, onError } = options;
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let pending: Promise<void> | null = null;
@@ -47,7 +49,7 @@ export function startStatusPoll<T>(options: StatusPollOptions<T>): StatusPoll {
     timer = null;
     // An in-flight request schedules the next tick when it settles; becoming visible resumes a hidden document.
     if (stopped || pending !== null || hidden()) return;
-    if (canPoll?.() === false) schedule(); else void request();
+    if (canPoll?.() === false || needsPolling?.() === false) schedule(); else void request();
   };
   const request = (): Promise<void> => {
     clear();
@@ -67,7 +69,7 @@ export function startStatusPoll<T>(options: StatusPollOptions<T>): StatusPoll {
   const refresh = () => stopped ? Promise.resolve() : request();
   const onVisibility = () => {
     if (stopped) return;
-    if (hidden()) clear(); else void refresh();
+    if (hidden()) clear(); else if (canPoll?.() === false) schedule(); else void refresh();
   };
 
   document.addEventListener("visibilitychange", onVisibility);

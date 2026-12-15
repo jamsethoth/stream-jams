@@ -107,6 +107,32 @@ describe("startStatusPoll", () => {
     expect(load).toHaveBeenCalledTimes(1);
   });
 
+  it("holds the tab-return refresh while a page command runs, then resumes", async () => {
+    let allowed = true;
+    const load = counter();
+    start(load, { canPoll: () => allowed });
+    await vi.advanceTimersByTimeAsync(0);
+    setVisibility("hidden");
+    allowed = false;
+    setVisibility("visible");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(load).toHaveBeenCalledTimes(1);
+    allowed = true;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it("skips ticks while status is settled but still refreshes on tab return", async () => {
+    const load = counter();
+    start(load, { needsPolling: () => false });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(load).toHaveBeenCalledTimes(1);
+    setVisibility("hidden");
+    setVisibility("visible");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
   it("discards an in-flight response after invalidate and keeps polling", async () => {
     const old = deferred();
     const load = vi.fn().mockReturnValueOnce(old.promise).mockResolvedValueOnce(2);

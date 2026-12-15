@@ -1,49 +1,38 @@
 import { Button, TextInput } from "@mantine/core";
 import { dataValueSchema, type DataOverlayState, type DataValue } from "@stream-jams/core";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ManagementModalSurface, ManagementModalTitle } from "../management/foundation/ManagementModalSurface.js";
+import { useStatusPoll } from "../management/foundation/use-status-poll.js";
 import { ManagementHttpError } from "../management/management-http-client.js";
 import { defaultOperatorDataApi, type OperatorDataApi } from "./data-api.js";
 
 export function OperatorDataSection({ api = defaultOperatorDataApi }: { readonly api?: OperatorDataApi }) {
   const [state, setState] = useState<DataOverlayState | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [review, setReview] = useState<{ label: string; request: () => Promise<DataOverlayState> } | null>(null);
   const busy = useRef(false);
-  const epoch = useRef(0);
   const mounted = useRef(false);
   const latest = useRef<DataOverlayState | null>(null);
   function apply(next: DataOverlayState) {
     if (latest.current !== null && next.revision < latest.current.revision) return;
     latest.current = next; setState(next);
   }
-  useEffect(() => {
-    mounted.current = true;
-    let disposed = false;
-    let timer: ReturnType<typeof setTimeout>;
-    async function poll() {
-      const generation = epoch.current;
-      try {
-        if (!document.hidden && !busy.current) {
-          const next = await api.getState();
-          if (!disposed && generation === epoch.current) { apply(next); setLoadError(null); }
-        }
-      } catch (cause) {
-        if (!disposed && generation === epoch.current) setLoadError(message(cause));
-      } finally { if (!disposed) timer = setTimeout(() => void poll(), 2000); }
-    }
-    void poll();
-    return () => { disposed = true; mounted.current = false; epoch.current++; clearTimeout(timer); };
-  }, [api]);
+  const loadState = useCallback(() => api.getState(), [api]);
+  const { error: loadError, invalidate, markFresh } = useStatusPoll(loadState, {
+    intervalMs: 2_000,
+    canPoll: () => !busy.current,
+    onValue: apply,
+    toError: message
+  });
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   async function run(request: () => Promise<DataOverlayState>): Promise<boolean> {
     if (busy.current) return false;
-    busy.current = true; epoch.current++; setPending(true); setError(null);
+    busy.current = true; invalidate(); setPending(true); setError(null);
     try {
       const next = await request();
       if (!mounted.current) return false;
-      apply(next); setReview(null); return true;
+      apply(next); markFresh(); setReview(null); return true;
     } catch (cause) {
       if (!mounted.current) return false;
       if (cause instanceof ManagementHttpError) {

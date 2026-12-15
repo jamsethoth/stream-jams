@@ -2,12 +2,13 @@ import { Button, Group, NativeSelect, Stack, TextInput } from "@mantine/core";
 
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { buildDataTemplatePreviewState, projectDataOverlays, timerProfileDimensions, type DataCanvas, type DataOverlayState, type DataTemplate, type DataTemplateMapping, type TwitchDataSourceStatus } from "@stream-jams/core";
+import { buildDataTemplatePreviewState, projectDataOverlays, timerProfileDimensions, type DataCanvas, type DataOverlayState, type DataTemplate, type DataTemplateMapping } from "@stream-jams/core";
 
 import { DataOverlayCanvases } from "../../overlay/components/DataOverlayCanvases.js";
 import type { AssetApi } from "../assets/asset-api.js";
 
 import { ManagementModalSurface, ManagementModalTitle } from "../foundation/ManagementModalSurface.js";
+import { useStatusPoll } from "../foundation/use-status-poll.js";
 
 import { type DataTemplateApi } from "./data-template-api.js";
 
@@ -46,23 +47,10 @@ export function DataTemplatePicker({ api, state, canvas, assetApi, onApplied, on
     return () => { alive = false; urls.forEach(url => URL.revokeObjectURL(url)); };
   }, [selected, assetApi]);
 
-  const [sourceStatus, setSourceStatus] = useState<TwitchDataSourceStatus | null>(null);
-
-  const [sourceError, setSourceError] = useState<string | null>(null);
-
   const needsSource = selected?.slots.some(slot => slot.requiredSource) ?? false;
 
-  useEffect(() => {
-
-    if (!needsSource) return;
-
-    let alive = true; let pending = false; setSourceStatus(null); setSourceError(null);
-
-    async function refresh() { if (pending) return; pending = true; try { const next = await twitchSourcesApi.getStatus(); if (alive) { setSourceStatus(next); setSourceError(null); } } catch (cause) { if (alive) setSourceError(message(cause)); } finally { pending = false; } }
-
-    void refresh(); const timer = window.setInterval(() => void refresh(), 5000); return () => { alive = false; window.clearInterval(timer); };
-
-  }, [needsSource, twitchSourcesApi]);
+  const loadSourceStatus = useMemo(() => needsSource ? () => twitchSourcesApi.getStatus() : null, [needsSource, twitchSourcesApi]);
+  const { value: sourceStatus, error: sourceError } = useStatusPoll(loadSourceStatus, { intervalMs: 5_000, toError: message });
 
   const sourceReady = !needsSource || sourceError === null && sourceStatus !== null;
   const sourceKinds = [...new Set(selected?.slots.flatMap(slot => slot.requiredSource ? [slot.requiredSource.kind] : []) ?? [])];

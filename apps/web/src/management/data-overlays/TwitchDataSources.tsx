@@ -1,17 +1,16 @@
 import { Button, Group, Stack, TextInput } from "@mantine/core";
 import { twitchFollowerSourceInputSchema, type DataOverlayState, type TwitchDataSourceStatus } from "@stream-jams/core";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { TwitchGoalControls } from "./TwitchGoalControls.js";
 import { ModuleSection } from "../foundation/ModulePageLayout.js";
 import { ManagementErrorToast, ManagementToast, type ManagementToastNotice } from "../foundation/ManagementToast.js";
 import { actionableError } from "../foundation/actionable-error.js";
+import { useStatusPoll } from "../foundation/use-status-poll.js";
 import type { ActionableManagementError } from "@stream-jams/core";
 import { ManagementHttpError } from "../management-http-client.js";
 import { defaultTwitchDataSourcesApi, type TwitchDataSourcesApi } from "./twitch-data-sources-api.js";
 
 export function TwitchDataSources({ api = defaultTwitchDataSourcesApi, onCreated, onPendingChange, disabled = false, dataState }: { readonly api?: TwitchDataSourcesApi | undefined; readonly onCreated: (state: DataOverlayState) => void; readonly onPendingChange?: (pending: boolean) => void; readonly disabled?: boolean; readonly dataState?: DataOverlayState | null }) {
-  const [status, setStatus] = useState<TwitchDataSourceStatus | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [fieldError, setFieldError] = useState<string | undefined>();
   const [actionError, setActionError] = useState<ActionableManagementError | null>(null);
@@ -22,30 +21,22 @@ export function TwitchDataSources({ api = defaultTwitchDataSourcesApi, onCreated
   const mounted = useRef(false);
   const pendingCallback = useRef(onPendingChange);
   pendingCallback.current = onPendingChange;
+  const loadStatus = useCallback(() => api.getStatus(), [api]);
+  const { value: status, error: loadError, refresh, invalidate } = useStatusPoll(loadStatus, {
+    intervalMs: 5_000,
+    canPoll: () => !busy.current,
+    toError: errorMessage
+  });
   useEffect(() => {
     mounted.current = true;
-    busy.current = false; setPending(false); setStatus(null); setLoadError(null);
-    let disposed = false;
-    let timer: ReturnType<typeof setTimeout>;
-    async function poll() {
-      const generation = epoch.current;
-      try {
-        if (!document.hidden && !busy.current) {
-          const next = await api.getStatus();
-          if (!disposed && generation === epoch.current) { setStatus(next); setLoadError(null); }
-        }
-      } catch (cause) {
-        if (!disposed && generation === epoch.current) setLoadError(errorMessage(cause));
-      } finally { if (!disposed) timer = setTimeout(() => void poll(), 5000); }
-    }
-    void poll();
-    return () => { disposed = true; mounted.current = false; epoch.current++; clearTimeout(timer); pendingCallback.current?.(false); };
+    busy.current = false; setPending(false);
+    return () => { mounted.current = false; epoch.current++; pendingCallback.current?.(false); };
   }, [api]);
   async function create() {
     if (busy.current || disabled || status?.follower.broadcasterId == null || loadError !== null) return;
     const input = twitchFollowerSourceInputSchema.safeParse({ name });
     if (!input.success) { setFieldError("Enter a name up to 120 characters."); return; }
-    busy.current = true; epoch.current++; const generation = epoch.current;
+    busy.current = true; epoch.current++; const generation = epoch.current; invalidate();
     pendingCallback.current?.(true);
     setPending(true); setFieldError(undefined); setActionError(null); setNotice(null);
     try {
@@ -54,10 +45,7 @@ export function TwitchDataSources({ api = defaultTwitchDataSourcesApi, onCreated
       onCreated(state); setName("");
       setNotice({ tone: "success", message: "Follower value created. Twitch refreshes its total automatically." });
       // A status response started before creation must never overwrite this refresh.
-      try {
-        const next = await api.getStatus();
-        if (mounted.current && generation === epoch.current) { setStatus(next); setLoadError(null); }
-      } catch (cause) { if (mounted.current && generation === epoch.current) setLoadError(errorMessage(cause)); }
+      await refresh();
     } catch (cause) {
       if (mounted.current && generation === epoch.current) setActionError(actionableError(cause, "Follower value was not created", errorMessage(cause)));
     } finally { if (generation === epoch.current) { busy.current = false; pendingCallback.current?.(false); if (mounted.current) setPending(false); } }
@@ -70,14 +58,13 @@ export function TwitchDataSources({ api = defaultTwitchDataSourcesApi, onCreated
         <p>Follower totals refresh every 60 seconds. Twitch owns this value; live corrections and resets are unavailable. You can use it in a custom saved-baseline goal.</p>
         <TwitchGoalControls status={status.goals} dataState={dataState} disabled={pending || disabled || loadError !== null} onSave={async (id, input) => {
           if (busy.current) return;
-          busy.current = true; epoch.current++; const generation = epoch.current;
+          busy.current = true; epoch.current++; const generation = epoch.current; invalidate();
           pendingCallback.current?.(true); setPending(true); setActionError(null); setNotice(null);
           try {
             const state = await (id === null ? api.createGoal(input) : api.rebindGoal(id, input));
             if (!mounted.current || generation !== epoch.current) return;
             onCreated(state); setNotice({ tone: "success", message: id === null ? "Creator Goal created." : "Creator Goal rebound." });
-            try { const next = await api.getStatus(); if (mounted.current && generation === epoch.current) { setStatus(next); setLoadError(null); } }
-            catch (cause) { if (mounted.current && generation === epoch.current) setLoadError(errorMessage(cause)); }
+            await refresh();
           } catch (cause) { if (mounted.current && generation === epoch.current) setActionError(actionableError(cause, "Creator Goal was not saved", errorMessage(cause))); }
           finally { if (generation === epoch.current) { busy.current = false; pendingCallback.current?.(false); if (mounted.current) setPending(false); } }
         }} />
