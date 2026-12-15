@@ -8,7 +8,7 @@ export interface StatusPollOptions<T> {
   readonly immediate?: boolean;
   /** False while a page command is in flight: holds scheduled ticks and the refresh on tab return. */
   readonly canPoll?: () => boolean;
-  /** False while status is settled: skips scheduled ticks only, so a tab return still refreshes. */
+  /** False while status is settled: skips scheduled ticks only, so a tab return still refreshes and a failed refresh still retries. */
   readonly needsPolling?: () => boolean;
   readonly onValue: (value: T) => void;
   /** `failures` counts consecutive failures, from 1. */
@@ -49,7 +49,7 @@ export function startStatusPoll<T>(options: StatusPollOptions<T>): StatusPoll {
     timer = null;
     // An in-flight request schedules the next tick when it settles; becoming visible resumes a hidden document.
     if (stopped || pending !== null || hidden()) return;
-    if (canPoll?.() === false || needsPolling?.() === false) schedule(); else void request();
+    if (canPoll?.() === false || (failures === 0 && needsPolling?.() === false)) schedule(); else void request();
   };
   const request = (): Promise<void> => {
     clear();

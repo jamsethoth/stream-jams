@@ -109,8 +109,38 @@ export function ProviderPage({
   const safetySavePending = useRef(false);
   const [safetyBusy, setSafetyBusy] = useState(false);
 
+  const loadLiveStatus = useMemo(
+    () => capability === "event-source" ? () => managementApi.listRegisteredProviders("event-source") : null,
+    [capability, managementApi]
+  );
+  const { error: refreshError, markFresh: markLiveStatusFresh } = useStatusPoll(loadLiveStatus, {
+    intervalMs: 5_000,
+    immediate: false,
+    toError: (error) => actionableError(
+      error,
+      "Unable to refresh live status",
+      "Check the local service and Diagnostics. Live status will retry automatically."
+    ),
+    onValue: (loaded) => {
+      setProviders(loaded);
+      setSelectedProviderId((current) =>
+        loaded.find((provider) => provider.id === current)?.id
+          ?? loaded.find((provider) => provider.active)?.id
+          ?? loaded[0]?.id
+          ?? null
+      );
+      setDetail((current) => {
+        if (current === null) return null;
+        const provider = loaded.find((candidate) => candidate.id === current.provider.id);
+        return provider === undefined ? current : { ...current, provider };
+      });
+    }
+  });
+
   const loadProviders = useCallback(async (preferredProviderId?: string) => {
     const loaded = await managementApi.listRegisteredProviders(capability);
+    // A poll started before this reload must not restore older provider state.
+    markLiveStatusFresh();
     setProviders(loaded);
     setSelectedProviderId((current) => {
       const preferred = preferredProviderId ?? current;
@@ -118,7 +148,7 @@ export function ProviderPage({
     });
     setPageError(null);
     setLoading(false);
-  }, [capability, managementApi]);
+  }, [capability, managementApi, markLiveStatusFresh]);
 
   useEffect(() => {
     let cancelled = false;
@@ -147,34 +177,6 @@ export function ProviderPage({
       cancelled = true;
     };
   }, [capability, copy.title, initialProviderId, managementApi]);
-
-  const loadLiveStatus = useMemo(
-    () => capability === "event-source" ? () => managementApi.listRegisteredProviders("event-source") : null,
-    [capability, managementApi]
-  );
-  const { error: refreshError } = useStatusPoll(loadLiveStatus, {
-    intervalMs: 5_000,
-    immediate: false,
-    toError: (error) => actionableError(
-      error,
-      "Unable to refresh live status",
-      "Check the local service and Diagnostics. Live status will retry automatically."
-    ),
-    onValue: (loaded) => {
-      setProviders(loaded);
-      setSelectedProviderId((current) =>
-        loaded.find((provider) => provider.id === current)?.id
-          ?? loaded.find((provider) => provider.active)?.id
-          ?? loaded[0]?.id
-          ?? null
-      );
-      setDetail((current) => {
-        if (current === null) return null;
-        const provider = loaded.find((candidate) => candidate.id === current.provider.id);
-        return provider === undefined ? current : { ...current, provider };
-      });
-    }
-  });
 
   useEffect(() => {
     if (openSetupOnLoad) setSetupOpen(true);

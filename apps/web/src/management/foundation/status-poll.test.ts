@@ -133,6 +133,21 @@ describe("startStatusPoll", () => {
     expect(load).toHaveBeenCalledTimes(2);
   });
 
+  it("retries a failed refresh while status is settled, then settles again", async () => {
+    const load = vi.fn<() => Promise<number>>()
+      .mockResolvedValueOnce(1)
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue(2);
+    start(load, { needsPolling: () => false });
+    await vi.advanceTimersByTimeAsync(0);
+    setVisibility("hidden");
+    setVisibility("visible");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(load).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(load).toHaveBeenCalledTimes(3);
+  });
+
   it("discards an in-flight response after invalidate and keeps polling", async () => {
     const old = deferred();
     const load = vi.fn().mockReturnValueOnce(old.promise).mockResolvedValueOnce(2);
