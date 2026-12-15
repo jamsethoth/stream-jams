@@ -1,8 +1,8 @@
 ## 1. Preparation
 
-The user authorized all four slices in dependency order on one branch, then explicitly authorized completing live Creator Goals on the existing PR. The branch includes main `4dc22d3c` via `9c78c826`; slice 1 is committed on this branch, not separately merged. Documentation-derived synthetic fixtures are labeled as such. The [live integration evidence](../../../docs/verification/live-creator-goals.md) supersedes the earlier helper-only checkpoint.
+The user authorized all four slices in dependency order on one branch, then explicitly authorized completing live Creator Goals on the existing PR. The branch includes main `4dc22d3c` via `9c78c826`; slice 1 is committed on this branch, not separately merged. Documentation-derived synthetic fixtures are labeled as such. The [live integration evidence](../../../../docs/verification/live-creator-goals.md) supersedes the earlier helper-only checkpoint.
 
-Live integration now includes optional EventSub goal subscriptions, canonical normalization, central bus consumption, snapshot convergence, persisted bindings and Management/Operator controls. The parent planned the work, medium implementers completed it, and low testing agents exercised backend and browser paths. Real-account acceptance remains unperformed.
+Live integration now includes optional EventSub goal subscriptions, canonical normalization, central bus consumption, snapshot convergence, persisted bindings and Management/Operator controls. The parent planned the work, medium implementers completed it, and low testing agents exercised backend and browser paths. Real-account acceptance was performed later, on [2026-12-13 and 2026-12-14](../../../../docs/verification/live-creator-goals.md#real-acceptance-2026-12-13-and-2026-12-14); a goal replacement was seen across a restart, not as live EventSub events.
 
 The canonical capability now includes authoritative follow hints and live Creator Goals. Custom Data rules and Streamer.bot globals remain separate changes.
 

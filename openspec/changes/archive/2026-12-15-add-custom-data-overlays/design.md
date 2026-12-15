@@ -8,7 +8,7 @@ The goal is an easy visual way to build custom counters, labels and goals. In re
 - Twitch goals are treated as a list. A binding follows the active goal of a type by default (slice 3).
 - Every module needs Operator tools, desktop overlay and browser source output, and a management UI (project convention).
 
-The full review, with sources, is in [the 2026-10-08 review](../../../docs/design/2026-10-08-custom-data-overlays-review.md).
+The full review, with sources, is in [the 2026-10-08 review](../../../../docs/design/2026-10-08-custom-data-overlays-review.md).
 
 Existing pieces this change builds on:
 

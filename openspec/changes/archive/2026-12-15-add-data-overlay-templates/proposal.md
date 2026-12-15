@@ -26,4 +26,4 @@ Building a goal bar or counter badge from scratch takes time. Starter canvases a
 
 ## Impact
 
-Core owns the template and slot schemas and reference rewriting. Server owns template repositories and atomic instantiation. Web owns the template picker, slot mapping and the "save as template" flow. Depends on slice 1 ([`add-custom-data-overlays`](../add-custom-data-overlays/proposal.md)). Provider slots become usable when slices 2 or 3 provide sources. Tracked as BL-063.
+Core owns the template and slot schemas and reference rewriting. Server owns template repositories and atomic instantiation. Web owns the template picker, slot mapping and the "save as template" flow. Depends on slice 1 ([`add-custom-data-overlays`](../2026-12-15-add-custom-data-overlays/proposal.md)). Provider slots become usable when slices 2 or 3 provide sources. Tracked as BL-063.

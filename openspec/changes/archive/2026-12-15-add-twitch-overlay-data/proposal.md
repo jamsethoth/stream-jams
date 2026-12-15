@@ -23,4 +23,4 @@ Follower counts and Twitch Creator Goals are the most common data overlays. Coun
 
 ## Impact
 
-Server adds follower polling and goal snapshot and EventSub handling to the Twitch module. It splits `defaultTwitchOAuthScopes` (`apps/server/src/modules/twitch/twitch-oauth-service.ts:19`) into required scopes and optional capability scopes. Today `twitch-eventsub-runtime-service.ts:105` disconnects EventSub when any default scope is missing. Web adds a source picker and status in Data management. Depends on slice 1 ([`add-custom-data-overlays`](../add-custom-data-overlays/proposal.md)). Tracked as BL-062.
+Server adds follower polling and goal snapshot and EventSub handling to the Twitch module. It splits `defaultTwitchOAuthScopes` (`apps/server/src/modules/twitch/twitch-oauth-service.ts:19`) into required scopes and optional capability scopes. Today `twitch-eventsub-runtime-service.ts:105` disconnects EventSub when any default scope is missing. Web adds a source picker and status in Data management. Depends on slice 1 ([`add-custom-data-overlays`](../2026-12-15-add-custom-data-overlays/proposal.md)). Tracked as BL-062.
