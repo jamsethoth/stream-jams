@@ -278,6 +278,28 @@ describe("EventPipeline", () => {
     expect(failedEvents.map((event) => event.eventId)).toEqual(["event-follow"]);
     expect(diagnostics.eventLogs.map((entry) => entry.status)).toEqual(["received", "processed", "received", "processed"]);
   });
+
+  it("keeps a failing Screen Effects reporter out of the bus, and lets a failing Timers reporter reach it", async () => {
+    const reported: unknown[] = [];
+    const pipeline = new EventPipeline({
+      diagnosticsLogRepository: new RecordingDiagnosticsRepository(),
+      playbackCoordinator: new RecordingPlaybackCoordinator(queueResult(createFollowEvent())),
+      generateId: (kind) => kind,
+      effectEventSink: { handleEvent: () => Promise.reject("not an Error") },
+      onEffectError(error) { reported.push(error); throw new Error("Effects reporter unavailable"); },
+      timerEventSink: { handleEvent: () => Promise.reject(new Error("Timer storage unavailable")) },
+      onTimerError(error) { reported.push(error); throw new Error("Timers reporter unavailable"); }
+    });
+    const [, effects, timers] = pipeline.consumers();
+    const context = { checkpoint: () => {} };
+
+    await expect(effects!.handle(busEventFor(createFollowEvent()), context)).resolves.toBe("failed");
+    await expect(timers!.handle(busEventFor(createFollowEvent()), context)).rejects.toThrow("Timers reporter unavailable");
+    expect(reported).toEqual([
+      new Error("Screen Effects trigger handling failed", { cause: "not an Error" }),
+      new Error("Timer storage unavailable")
+    ]);
+  });
 });
 
 /** Delivers one canonical bus event to every consumer, isolating failures as the bus does. */
