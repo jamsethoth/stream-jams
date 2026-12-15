@@ -14,9 +14,11 @@ This is candidate 13 of the architecture review of 2026-12-14 (`C:\StreamJamsDev
 - `ManagementApp` keeps the shell, navigation and internal-link handling. It passes the APIs to the matched entry as one context object.
 - Pages reach the table through `navigation/dirty-navigation`, so a static page import in the table would be a cycle. The table imports every page lazily.
 
-### Visible change
+### Visible changes
 
 Home, Alerts, Screen Effects, Alert safety and Diagnostics used to be in the main management bundle. Each is now its own chunk like the other pages, so it briefly shows "Loading …" the first time it opens.
+
+The previous page now unmounts as soon as the user navigates. Before, opening a page whose chunk was still loading left the old page mounted but hidden.
 
 ## Left In Place
 

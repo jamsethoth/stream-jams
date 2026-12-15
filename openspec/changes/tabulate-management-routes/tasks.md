@@ -12,9 +12,10 @@
 - [x] 2.2 Malformed, incomplete and unknown paths, ignored params, and invalid route states rejected at compile time.
 - [x] 2.3 Existing routing and `ManagementApp` tests pass unchanged.
 - [x] 2.4 One-off comparison with the previous parser and builder over generated URLs: same routes, URLs and definitions.
+- [x] 2.5 The production shell test expects the Home chunk beside the shell's chunks, still as an exact set.
 
 ## 3. Verification
 
-- [ ] 3.1 Lint, typecheck, the web Vitest suite, and the build with the route bundle check.
-- [ ] 3.2 Storybook gates and the Playwright navigation specs.
-- [ ] 3.3 Live check on the dev instance with a throwaway home: every management section by navigation, and one deep link opened directly.
+- [x] 3.1 Lint, typecheck, the web Vitest suite, and the build with the route bundle check.
+- [x] 3.2 Storybook gates and the Playwright navigation specs.
+- [x] 3.3 Live check on the dev instance with a throwaway home: every management section by navigation, and one deep link opened directly.
