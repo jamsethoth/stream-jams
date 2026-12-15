@@ -11,7 +11,8 @@ test("rebuilt operational pages retain setup validation, saved safety and compac
     const errors: string[] = [];
     const providerName = "Disposable browser speech with a long setup name for a compact management screen";
     page.on("pageerror", error => errors.push(error.message));
-    page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+    // The deliberately invalid connection settings below log one generated reference.
+    page.on("console", message => { if (message.type() === "error" && !/^\[ui-[a-z0-9]+-[a-z0-9]+\] Provider connection settings are invalid /u.test(message.text())) errors.push(message.text()); });
     await page.setViewportSize({ width: 1280, height: 900 });
     const response = await page.goto(`${fixture.runtime.url}/manage`);
     expect(response?.headers()["content-security-policy"]).toContain("frame-ancestors 'none'");

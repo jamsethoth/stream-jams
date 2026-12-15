@@ -9,5 +9,7 @@
     "noEmit": false,
     "tsBuildInfoFile": "dist/tsconfig.tsbuildinfo"
   },
-  "include": ["src"]
+  "include": ["src"],
+  "exclude": ["src/node"],
+  "references": [{ "path": "./tsconfig.node.json" }]
 }

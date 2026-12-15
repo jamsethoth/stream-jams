@@ -105,7 +105,7 @@ describe("AlertEditorPage", () => {
     const recorded = reportAlertEditorError.mock.calls[0]!;
     expect(recorded[0]).toBe("alert-follow");
     expect(recorded[1].setId).toBe("set-default");
-    expect(recorded[1].error.referenceId).toMatch(/^ui_/u);
+    expect(recorded[1].error.referenceId).toMatch(/^ui-/u);
     expect(failure).toHaveTextContent(recorded[1].error.referenceId!);
     expect(screen.getAllByRole("alert")).toHaveLength(1);
     if (workflow !== "page") expect(within(screen.getByRole("dialog")).getByRole("alert")).toBe(failure);
@@ -1809,7 +1809,7 @@ describe("AlertEditorPage", () => {
     expect(error).toHaveTextContent("The shape layer was not added");
     expect(error).toHaveTextContent("Shape layer could not be created safely.");
     expect(error).toHaveTextContent("Reload the alert editor, then try adding Shape again.");
-    expect(within(error).getByText(/^ui_/u)).toBeVisible();
+    expect(within(error).getByText(/^ui-/u)).toBeVisible();
     expect(screen.getByText("2")).toBeVisible();
   });
 
@@ -2234,7 +2234,7 @@ describe("AlertEditorPage", () => {
       updateAssetMetadata: vi.fn(),
       saveAlertEditorDocument: vi.fn()
         .mockRejectedValueOnce(new Error("Database write failed."))
-        .mockRejectedValue(new Error("Database write failed. (INTERNAL_SERVER_ERROR, err_editor_save)")),
+        .mockRejectedValue(new ManagementHttpError("Database write failed. (INTERNAL_SERVER_ERROR, err_editor_save)", "INTERNAL_SERVER_ERROR", "err_editor_save")),
       sendAlertEditorTest: vi.fn(),
       previewModeration: vi.fn(async (input) => ({
         target: input.target,
@@ -2265,7 +2265,7 @@ describe("AlertEditorPage", () => {
     expect(firstError.closest(".management-toast")).toHaveClass("management-toast--failure");
     expect(reportAlertEditorError).toHaveBeenCalledWith("alert-follow", expect.objectContaining({
       setId: "set-default",
-      error: expect.objectContaining({ referenceId: expect.stringMatching(/^ui_/u) })
+      error: expect.objectContaining({ referenceId: expect.stringMatching(/^ui-/u) })
     }));
     await user.click(screen.getByRole("button", { name: "Dismiss error" }));
     expect(screen.queryByText("The alert was not saved")).not.toBeInTheDocument();

@@ -35,7 +35,7 @@ describe("AudioOutputsPanel", () => {
     expect(deleteRoute).toHaveBeenCalledTimes(2);
     await waitFor(() => expect(screen.getByRole("heading", { name: "Audio outputs" })).toHaveFocus());
   });
-  afterEach(() => { cleanup(); vi.useRealTimers(); });
+  afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
   it("embedded in Settings, names the region without a repeated heading and returns focus to its description", async () => {
     const user = userEvent.setup();
@@ -97,9 +97,17 @@ describe("AudioOutputsPanel", () => {
     await user.type(name, "Unsaved name");
     await screen.findByText("Ready");
     await waitFor(() => expect(getStatus).toHaveBeenCalledTimes(1));
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
     await vi.advanceTimersByTimeAsync(4_000);
     expect(await screen.findByText("Audio output status is stale")).toBeVisible();
     expect(name).toHaveValue("Unsaved name");
+
+    const stale = screen.getByText("Audio output status is stale").closest("section")!;
+    expect(stale).toHaveTextContent("Device scan unavailable");
+    const reference = within(stale).getByRole("link", { name: "Open Diagnostics" }).getAttribute("href");
+    await user.type(name, " again");
+    expect(within(stale).getByRole("link", { name: "Open Diagnostics" })).toHaveAttribute("href", reference!);
+    expect(log.mock.calls.filter(([line]) => String(line).endsWith("] Audio output status is stale"))).toHaveLength(1);
   });
 
   it("confirms deletion and shows module-qualified owner names from a conflict", async () => {

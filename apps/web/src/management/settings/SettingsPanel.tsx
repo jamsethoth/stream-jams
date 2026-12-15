@@ -1,3 +1,4 @@
+import { actionableError } from "../foundation/actionable-error.js";
 import { Button, Checkbox, Group, TextInput } from "@mantine/core";
 import {
   configurationBackupArchiveSchema,
@@ -101,7 +102,7 @@ export function SettingsPanel({ automationApi, audioApi = defaultAudioApi, surfa
       })
       .catch((cause: unknown) => {
         setInitialLoadFailed(true);
-        setError(actionable("Settings could not be loaded", cause, "Refresh the page and try again."));
+        setError(actionableError(cause, "Settings could not be loaded", "Refresh the page and try again."));
       })
       .finally(() => {
         setLoading(false);
@@ -182,7 +183,7 @@ export function SettingsPanel({ automationApi, audioApi = defaultAudioApi, surfa
     setError(null);
     setNotice(null);
     try { await saveDesktop(); setNotice({ tone: "success", message: "Desktop settings saved." }); }
-    catch (cause) { setError(actionable("Desktop settings could not be applied", cause, "Check the service and retry. If the preference was saved but not applied, restart the desktop app.")); }
+    catch (cause) { setError(actionableError(cause, "Desktop settings could not be applied", "Check the service and retry. If the preference was saved but not applied, restart the desktop app.")); }
     finally { setBusy(false); }
   }
 
@@ -196,7 +197,7 @@ export function SettingsPanel({ automationApi, audioApi = defaultAudioApi, surfa
       setNotice({ tone: "warning", message: "Server settings saved.", detail: "Restart Stream Jams if the port changed." });
     } catch (cause) {
       setServerOpen(true);
-      setError(actionable("Server settings were not saved", cause, "Check the port and try again."));
+      setError(actionableError(cause, "Server settings were not saved", "Check the port and try again."));
     } finally {
       setBusy(false);
     }
@@ -211,7 +212,7 @@ export function SettingsPanel({ automationApi, audioApi = defaultAudioApi, surfa
       downloadArchive(exported);
       setNotice({ tone: "success", message: `Backup exported with ${formatCount(exported.manifest.configurationRecordCount, { one: "configuration record", other: "configuration records" })} and ${formatCount(exported.manifest.assetCount, { one: "asset", other: "assets" })}.` });
     } catch (cause) {
-      setError(actionable("Backup was not exported", cause, "Check Diagnostics and storage health, then try again."));
+      setError(actionableError(cause, "Backup was not exported", "Check Diagnostics and storage health, then try again."));
     } finally {
       setBusy(false);
     }
@@ -229,9 +230,9 @@ export function SettingsPanel({ automationApi, audioApi = defaultAudioApi, surfa
     if (file === undefined) return;
     if (file.size > configurationBackupLimits.maxArchiveBytes) {
       setDataOpen(true);
-      setError(actionable(
+      setError(actionableError(
+        new Error(`The selected file exceeds the ${formatBytes(configurationBackupLimits.maxArchiveBytes)} restore limit.`),
         "Backup file is too large",
-        `The selected file exceeds the ${formatBytes(configurationBackupLimits.maxArchiveBytes)} restore limit.`,
         "Remove unused assets in the source installation, export a smaller backup, and try again."
       ));
       return;
@@ -242,13 +243,13 @@ export function SettingsPanel({ automationApi, audioApi = defaultAudioApi, surfa
       const parsedJson = JSON.parse(await file.text()) as unknown;
       const parsedArchive = configurationBackupArchiveSchema.safeParse(parsedJson);
       if (!parsedArchive.success) {
-        setError(actionable("Backup file is invalid", parsedArchive.error.issues[0]?.message ?? "The archive structure is not supported.", "Choose an unmodified .streamjams-backup file."));
+        setError(actionableError(new Error(parsedArchive.error.issues[0]?.message ?? "The archive structure is not supported."), "Backup file is invalid", "Choose an unmodified .streamjams-backup file."));
         return;
       }
       setArchive(parsedArchive.data);
       setPreflight(await managementApi.preflightConfigurationRestore(parsedArchive.data));
     } catch (cause) {
-      setError(actionable("Backup file could not be read", cause, "Choose an unmodified .streamjams-backup file and try again."));
+      setError(actionableError(cause, "Backup file could not be read", "Choose an unmodified .streamjams-backup file and try again."));
     } finally {
       setBusy(false);
     }
@@ -277,7 +278,7 @@ export function SettingsPanel({ automationApi, audioApi = defaultAudioApi, surfa
       setDesktopConfig(desktop);
       setDesktopDraft(desktopDraftOf(desktop));
     } catch (cause) {
-      setError(actionable("Configuration was not restored", cause, "Resolve the reported failure, validate the backup again, and retry."));
+      setError(actionableError(cause, "Configuration was not restored", "Resolve the reported failure, validate the backup again, and retry."));
     } finally {
       setBusy(false);
     }
@@ -292,9 +293,9 @@ export function SettingsPanel({ automationApi, audioApi = defaultAudioApi, surfa
       setNotice({ tone: "success", message: `Data folder opened: ${result.dataDirectory}` });
     } catch (cause) {
       setDataOpen(true);
-      setError(actionable(
-        "Data folder was not opened",
+      setError(actionableError(
         cause,
+        "Data folder was not opened",
         "Open the configured data folder manually, then check Diagnostics and retry."
       ));
     } finally {
@@ -315,9 +316,9 @@ export function SettingsPanel({ automationApi, audioApi = defaultAudioApi, surfa
           : `${formatCount(result.deletedCount, { one: "old log file", other: "old log files" })} cleared.`
       });
     } catch (cause) {
-      setError(actionable(
-        "Old logs were not cleared",
+      setError(actionableError(
         cause,
+        "Old logs were not cleared",
         "Check data-folder permissions and Diagnostics, then retry."
       ));
     } finally {
@@ -494,21 +495,4 @@ function downloadArchive(archive: ConfigurationBackupArchive): void {
   anchor.download = `stream-jams-${archive.manifest.createdAt.slice(0, 10)}.streamjams-backup`;
   anchor.click();
   URL.revokeObjectURL(url);
-}
-
-function actionable(summary: string, cause: unknown, nextStep: string): ActionableManagementError {
-  return {
-    summary,
-    cause: cause instanceof Error ? cause.message : typeof cause === "string" ? cause : "The operation did not complete.",
-    nextStep,
-    severity: "error",
-    occurredAt: new Date().toISOString(),
-    referenceId: readReferenceId(cause),
-    correction: null
-  };
-}
-
-function readReferenceId(cause: unknown): string | null {
-  if (!(cause instanceof Error)) return null;
-  return /\b(?:ref|err)_[A-Za-z0-9_-]+\b/u.exec(cause.message)?.[0] ?? null;
 }

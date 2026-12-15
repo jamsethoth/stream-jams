@@ -1,9 +1,9 @@
-import { boxShadowInsets, boxShadowLimits, type BoxShadow, type BoxShadowInsets } from "../shared/box-shadow.js";
+import { boxShadowInsets, boxShadowSchema, type BoxShadow, type BoxShadowInsets } from "../shared/box-shadow.js";
 import type { VideoCaptionFont, VideosLayout } from "./types.js";
 
 /*
- * Videos placement on the landscape canvas. Plain data and arithmetic only, so the
- * management editor, its preview and every overlay share one geometry without zod.
+ * Videos placement on the landscape canvas. Plain data and arithmetic, so the management
+ * editor, its preview and every overlay share one geometry; only the shadow uses the shared schema.
  */
 
 /** Desktop placement uses this scene; ordinary browser sources use their saved local content dimensions. */
@@ -24,22 +24,12 @@ export const videosShadowInsets = (layout: VideosLayout): BoxShadowInsets =>
 
 export const videoCaptionFonts = ["system-sans", "rounded-sans", "serif", "monospace"] as const satisfies readonly VideoCaptionFont[];
 
-const inLimit = (value: unknown, limit: { readonly min: number; readonly max: number }) =>
-  Number.isSafeInteger(value) && (value as number) >= limit.min && (value as number) <= limit.max;
-function isValidShadow(value: unknown): boolean {
-  if (typeof value !== "object" || value === null || Object.keys(value).length !== 5) return false;
-  const shadow = value as Partial<BoxShadow>;
-  return inLimit(shadow.offsetX, boxShadowLimits.offsetPx) && inLimit(shadow.offsetY, boxShadowLimits.offsetPx)
-    && inLimit(shadow.blur, boxShadowLimits.blurPx) && inLimit(shadow.spread, boxShadowLimits.spreadPx)
-    && typeof shadow.color === "string" && /^#[0-9a-f]{8}$/iu.test(shadow.color);
-}
-
 /** Bounded integer content dimensions and finite positive scale whose footprint stays in the scene. */
 export function isValidVideosLayout(value: unknown): value is VideosLayout {
   if (typeof value !== "object" || value === null) return false;
   const layout = value as Partial<VideosLayout>;
   const optional = ["shadow", "captionFont"].filter(key => key in layout).length;
-  if (Object.keys(layout).length !== 3 + optional || ("shadow" in layout && !isValidShadow(layout.shadow))
+  if (Object.keys(layout).length !== 3 + optional || ("shadow" in layout && !boxShadowSchema.safeParse(layout.shadow).success)
     || ("captionFont" in layout && !videoCaptionFonts.includes(layout.captionFont as VideoCaptionFont))) return false;
   if (layout.schemaVersion !== 2 || typeof layout.content !== "object" || layout.content === null
     || typeof layout.desktopPlacement !== "object" || layout.desktopPlacement === null

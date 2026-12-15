@@ -1,3 +1,4 @@
+import { actionableError } from "../foundation/actionable-error.js";
 import { ActionIcon, Button, Checkbox, NativeSelect, TextInput } from "@mantine/core";
 import { surfaceConfigurationSchema, surfaceConfigurationUpdateSchema, type ActionableManagementError, type SurfaceConfiguration, type SurfaceConfigurationUpdate, type SurfaceSettingsView } from "@stream-jams/core";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
@@ -5,7 +6,6 @@ import { RetiredOutputsBanner, retiredOutputBannerVisible, useRetiredOutputDismi
 import { ManagementErrorBanner } from "../foundation/ManagementErrorBanner.js";
 import { ManagementErrorToast, ManagementToast, type ManagementToastNotice } from "../foundation/ManagementToast.js";
 import { formatModuleLabel } from "../foundation/presentation-labels.js";
-import { ManagementHttpError } from "../management-http-client.js";
 import { useDirtyNavigationSource } from "../navigation/dirty-navigation.js";
 import { defaultSurfaceSettingsApi, type ManagementSurfaceSettingsView, type SurfaceSettingsApi } from "./overlay-surfaces-api.js";
 import { SectionHeading } from "../foundation/ModulePageLayout.js";
@@ -55,7 +55,7 @@ export const OverlaySurfacesPanel = forwardRef<OverlaySurfacesPanelHandle, Overl
         if (cancelled || requestVersion !== version.current) return;
         setModel(current => mergeView(current, view)); loaded.current = true; setRefreshError(null);
       } catch (cause) {
-        if (!cancelled && requestVersion === version.current) setRefreshError(actionable(loaded.current ? "Overlay status could not be refreshed" : "Overlay settings could not be loaded", cause, "Check the local service and retry. The last known settings are retained."));
+        if (!cancelled && requestVersion === version.current) setRefreshError(actionableError(cause, loaded.current ? "Overlay status could not be refreshed" : "Overlay settings could not be loaded", "Check the local service and retry. The last known settings are retained."));
       } finally { refreshing = false; if (!cancelled) setLoading(false); }
     };
     void refresh(true);
@@ -95,7 +95,7 @@ export const OverlaySurfacesPanel = forwardRef<OverlaySurfacesPanelHandle, Overl
       }
       return true;
     } catch (cause) {
-      const failure = actionable("Overlay settings were not saved", cause, "Review the display binding and layer order, then save again.");
+      const failure = actionableError(cause, "Overlay settings were not saved", "Review the display binding and layer order, then save again.");
       navigationErrorRef.current = failure;
       if (mounted.current && !navigationSavingRef.current) setActionError(failure);
       return false;
@@ -106,7 +106,7 @@ export const OverlaySurfacesPanel = forwardRef<OverlaySurfacesPanelHandle, Overl
     navigationSavingRef.current = true; navigationErrorRef.current = null; setActionError(null);
     try {
       if (await saveAll()) return true;
-      return { saved: false as const, error: { ...(navigationErrorRef.current ?? actionable("Overlay changes were not saved", null, "Finish the current overlay action, then try again.")), correction: { label: "Review overlay surfaces", route: "/manage/settings#overlay-surfaces" } } };
+      return { saved: false as const, error: { ...(navigationErrorRef.current ?? actionableError(null, "Overlay changes were not saved", "Finish the current overlay action, then try again.")), correction: { label: "Review overlay surfaces", route: "/manage/settings#overlay-surfaces" } } };
     } finally { navigationSavingRef.current = false; }
   }, [saveAll]);
   const discard = useCallback(() => {
@@ -129,7 +129,7 @@ export const OverlaySurfacesPanel = forwardRef<OverlaySurfacesPanelHandle, Overl
       if (!mounted.current || requestVersion !== version.current) return;
       setModel(current => mergeView(current, response)); setRefreshError(null);
       setNotice({ tone: response.desktop.state === "ready" ? "success" : "warning", message: response.desktop.state === "ready" ? "Desktop output is ready for future alerts." : "Desktop output still needs attention.", detail: response.desktop.message ?? "Retry used the saved desktop settings." });
-    } catch (cause) { if (mounted.current) setActionError(actionable("Desktop output could not be retried", cause, "Check the saved display binding and local service, then retry.")); }
+    } catch (cause) { if (mounted.current) setActionError(actionableError(cause, "Desktop output could not be retried", "Check the saved display binding and local service, then retry.")); }
     finally { busyRef.current = false; if (mounted.current) setBusy(false); }
   }
 
@@ -213,11 +213,6 @@ function automaticBindingDescription(state: SurfaceSettingsView["desktopBindingS
   if (state === "ambiguous") return `More than one connected display has the exact saved name ${displayLabel ?? "for this overlay"}; choose one manually.`;
   return "Automatic matching is opt-in and only uses an exact saved display name.";
 }
-function actionable(summary: string, cause: unknown, nextStep: string): ActionableManagementError {
-  const error = cause instanceof ManagementHttpError ? cause : null;
-  return { summary, cause: cause instanceof Error ? cause.message : "The operation did not complete.", nextStep: error?.nextStep ?? nextStep, severity: "error", occurredAt: new Date().toISOString(), referenceId: error?.referenceId ?? null, correction: null };
-}
-
 function ReorderArrow({ direction }: { readonly direction: "up" | "down" }) {
   return <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d={direction === "up" ? "M12 19V5M5 12l7-7 7 7" : "M12 5v14M19 12l-7 7-7-7"} /></svg>;
 }

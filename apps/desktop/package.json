@@ -23,6 +23,7 @@
     "@electron-forge/core": "8.0.1",
     "@electron-forge/shared-types": "8.0.1",
     "@mediapipe/tasks-vision": "1.2.0",
+    "@stream-jams/test-support": "workspace:0.0.0",
     "electron": "45.2.0",
     "electron-builder": "26.18.0",
     "pixi-filters": "6.1.5",

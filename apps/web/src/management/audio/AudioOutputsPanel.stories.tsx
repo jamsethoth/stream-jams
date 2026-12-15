@@ -1,5 +1,6 @@
 import type { AudioOutputStatus } from "@stream-jams/core";
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { allowActionErrorLogs } from "../../stories/expected-action-errors.js";
 import { expect, fn, userEvent, within } from "storybook/test";
 import { ManagementHttpError } from "../management-http-client.js";
 import type { AudioApi } from "./audio-api.js";
@@ -41,6 +42,7 @@ export const Loading: Story = {
 };
 
 export const InitialLoadError: Story = {
+  beforeEach: () => allowActionErrorLogs("Audio outputs could not be loaded"),
   args: { audioApi: createAudioApi({ getStatus: fn(async () => { throw new Error("The local audio service is unavailable."); }) }) }
 };
 
@@ -64,6 +66,7 @@ export const AmbiguousExactName: Story = {
 };
 
 export const DeletionConflict: Story = {
+  beforeEach: () => allowActionErrorLogs("Audio output was not deleted"),
   args: {
     audioApi: createAudioApi({
       deleteRoute: fn(async () => {

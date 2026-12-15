@@ -76,7 +76,7 @@ async function startServer(
   options: { readonly perMessageDeflate: false | { readonly threshold: number } },
   respond: (socket: WebSocket, request: { readonly id: string }) => void
 ): Promise<{ readonly port: number; readonly closeCodes: number[] }> {
-  const server = new WebSocketServer({ port: 0, ...options });
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0, ...options });
   servers.push(server);
   await once(server, "listening");
   const closeCodes: number[] = [];

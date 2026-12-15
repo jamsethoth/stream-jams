@@ -1,9 +1,9 @@
+import { actionableError } from "../foundation/actionable-error.js";
 import { Button, Checkbox } from "@mantine/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ActionableManagementError } from "@stream-jams/core";
 import { ManagementErrorBanner } from "../foundation/ManagementErrorBanner.js";
 import { ManagementToast } from "../foundation/ManagementToast.js";
-import { ManagementHttpError } from "../management-http-client.js";
 import { defaultAutomationSettingsApi, type AutomationScope, type AutomationSettingsApi, type AutomationPairingView, type AutomationGrantView } from "./automation-api.js";
 import { SectionHeading } from "../foundation/ModulePageLayout.js";
 import "./automation-settings-panel.css";
@@ -30,7 +30,7 @@ export function AutomationSettingsPanel({ api = defaultAutomationSettingsApi }: 
           reset || previous[pairing.id] === undefined ? pairing.scopes : previous[pairing.id]!.filter(scope => pairing.scopes.includes(scope))])));
         setData({ pairings, grants }); setError(null); }
     } catch (cause) {
-      if (mounted.current && request === sequence.current) setError(actionable("Automation status could not be refreshed", cause));
+      if (mounted.current && request === sequence.current) setError(actionableError(cause, "Automation status could not be refreshed", automationNextStep));
     } finally { if (fetching.current === request) fetching.current = null; }
   }, [api]);
   useEffect(() => {
@@ -52,7 +52,7 @@ export function AutomationSettingsPanel({ api = defaultAutomationSettingsApi }: 
   async function act(work: () => Promise<unknown>, message: string) {
     setBusy(true); setNotice(null); sequence.current++;
     try { await work(); if (mounted.current) { setNotice(message); setError(null); } }
-    catch (cause) { if (mounted.current) setError(actionable("Automation action could not be confirmed", cause)); }
+    catch (cause) { if (mounted.current) setError(actionableError(cause, "Automation action could not be confirmed", automationNextStep)); }
     finally { if (mounted.current) { setBusy(false); fetching.current = null; void load(); } }
   }
   return <section aria-labelledby="automation-heading" className="automation-settings settings-page__section">
@@ -83,9 +83,7 @@ export function AutomationSettingsPanel({ api = defaultAutomationSettingsApi }: 
     </>}
   </section>;
 }
-function actionable(summary: string, cause: unknown): ActionableManagementError {
-  return { severity: "error", summary, cause: cause instanceof Error ? cause.message : "The local service did not respond.", nextStep: "Refresh automation status. Check Diagnostics if this persists; verify the client's code again before approving.", referenceId: cause instanceof ManagementHttpError ? cause.referenceId : null, occurredAt: null, correction: null };
-}
+const automationNextStep = "Refresh automation status. Check Diagnostics if this persists; verify the client's code again before approving.";
 
 function requiredRead(scope: AutomationScope): AutomationScope | null {
   if (scope === "timers:control") return "timers:read";

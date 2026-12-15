@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { buildLocalWebSocketUrl, streamerBotCatalogLimits, type StreamerBotSubscriptionSelection } from "@stream-jams/core";
+import { buildLocalWebSocketUrl, type StreamerBotSubscriptionSelection } from "@stream-jams/core";
+import { isStreamerBotCatalogBoundsError, streamerBotEventsMapSchema } from "@stream-jams/core/streamerbot-catalog";
 
 export type StreamerBotConnectionState = "idle" | "connecting" | "connected" | "reconnecting" | "degraded" | "error";
 
@@ -725,28 +726,13 @@ function validateOkResponse(): void {
   return undefined;
 }
 
-/** Rejects a catalog over the shared bounds before copying or validating any of its event types. */
+/** Parses `GetEvents` at the trust boundary; a catalog over the shared bounds is rejected before any event type is read. */
 export function parseEventsMap(value: unknown): Record<string, readonly string[]> {
-  if (!isRecord(value)) {
-    throw new StreamerBotProtocolError("Streamer.bot events response was invalid");
-  }
-
-  const sourceKeys = Object.keys(value);
-  if (sourceKeys.length > streamerBotCatalogLimits.sources) {
-    throw new StreamerBotProtocolError("Streamer.bot events response exceeded the catalog bounds");
-  }
-  const events: Record<string, readonly string[]> = {};
-  for (const sourceKey of sourceKeys) {
-    const eventTypes = value[sourceKey];
-    if (Array.isArray(eventTypes) && eventTypes.length > streamerBotCatalogLimits.eventTypesPerSource) {
-      throw new StreamerBotProtocolError("Streamer.bot events response exceeded the catalog bounds");
-    }
-    if (!Array.isArray(eventTypes) || !eventTypes.every((eventType) => typeof eventType === "string" && eventType.length > 0)) {
-      throw new StreamerBotProtocolError("Streamer.bot events response was invalid");
-    }
-    events[sourceKey] = [...eventTypes];
-  }
-  return events;
+  const parsed = streamerBotEventsMapSchema.safeParse(value);
+  if (parsed.success) return parsed.data;
+  throw new StreamerBotProtocolError(isStreamerBotCatalogBoundsError(parsed.error)
+    ? "Streamer.bot events response exceeded the catalog bounds"
+    : "Streamer.bot events response was invalid");
 }
 
 function selectionsToEventsMap(selections: readonly StreamerBotSubscriptionSelection[]): Record<string, readonly string[]> {

@@ -1,3 +1,4 @@
+import { actionableError } from "../../foundation/actionable-error.js";
 import { Button, Checkbox, Fieldset, TextInput, Textarea } from "@mantine/core";
 import { SectionHeading } from "../../foundation/ModulePageLayout.js";
 import type { ActionableManagementError } from "@stream-jams/core";
@@ -64,9 +65,9 @@ export function AlertSafetyPage({ managementApi }: AlertSafetyPageProps) {
       setSaved(settings);
       setDraft(toDraft(settings));
     } catch (cause) {
-      setInitialLoadError(actionable(
-        "Alert safety settings could not be loaded",
+      setInitialLoadError(actionableError(
         cause,
+        "Alert safety settings could not be loaded",
         "Retry loading safety settings. If the problem continues, open Diagnostics."
       ));
     } finally {
@@ -100,9 +101,9 @@ export function AlertSafetyPage({ managementApi }: AlertSafetyPageProps) {
       setNotice({ tone: "success", message: "Safety settings saved.", detail: "New alerts and previews now use this policy." });
       return true;
     } catch (cause) {
-      const error = actionable(
-        "Safety settings were not saved",
+      const error = actionableError(
         cause,
+        "Safety settings were not saved",
         "Try saving again. If the problem continues, open Diagnostics."
       );
       if (!navigation) setActionError(error);
@@ -155,9 +156,9 @@ export function AlertSafetyPage({ managementApi }: AlertSafetyPageProps) {
     } catch (cause) {
       if (previewGeneration.current === requestGeneration) {
         setPreviews(null);
-        setActionError(actionable(
-          "The moderation example could not be previewed",
+        setActionError(actionableError(
           cause,
+          "The moderation example could not be previewed",
           "Review the candidate settings and try the preview again."
         ));
       }
@@ -339,23 +340,4 @@ function formatValidationFailure(errors: FieldErrors): string {
 
 function samePolicy(left: ModerationSettingsView, right: ModerationSettingsView): boolean {
   return JSON.stringify(left) === JSON.stringify(right);
-}
-
-function actionable(summary: string, cause: unknown, nextStep: string): ActionableManagementError {
-  const referenceId = readReferenceId(cause);
-  return {
-    summary,
-    cause: cause instanceof Error ? cause.message : typeof cause === "string" ? cause : "The operation did not complete.",
-    nextStep: typeof cause === "object" && cause !== null && "nextStep" in cause && typeof cause.nextStep === "string" && cause.nextStep.trim() !== "" ? cause.nextStep : nextStep,
-    severity: "error",
-    occurredAt: new Date().toISOString(),
-    referenceId,
-    correction: referenceId === null ? null : { label: "Open Diagnostics", route: `/manage/diagnostics?reference=${encodeURIComponent(referenceId)}` }
-  };
-}
-
-function readReferenceId(cause: unknown): string | null {
-  if (typeof cause === "object" && cause !== null && "referenceId" in cause && typeof cause.referenceId === "string") return cause.referenceId;
-  if (!(cause instanceof Error)) return null;
-  return /\b(?:ref|err)[_-][A-Za-z0-9_-]+\b/u.exec(cause.message)?.[0] ?? null;
 }
