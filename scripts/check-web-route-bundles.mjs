@@ -17,8 +17,11 @@ const defaultBudgets = {
   // Retain about 1 KiB headroom for the approved Data feature; graph isolation checks stay unchanged.
   // 2026-12-15: main measured 188.99 KiB operator, 189.34 KiB with the shared status polling module;
   // the operator budget moves to 192 KiB (maintainer approved).
-  overlay: 151.75 * 1024,
-  operator: 192 * 1024,
+  // 2026-12-15: giving every management page its own chunk splits shared code into smaller chunks that
+  // compress less. With the same modules, operator measures 191.99 KiB and overlay 151.68 KiB, so their budgets
+  // move to 194 and 153 KiB (maintainer approved).
+  overlay: 153 * 1024,
+  operator: 194 * 1024,
   management: 250 * 1024
 };
 const routeSources = {

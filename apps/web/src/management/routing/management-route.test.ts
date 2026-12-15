@@ -3,7 +3,9 @@ import {
   formatManagementRoute,
   getManagementRouteDefinition,
   managementPrimaryRoutes,
-  parseManagementRoute
+  parseManagementRoute,
+  type ManagementRoute,
+  type ManagementRouteId
 } from "./management-route.js";
 
 describe("management route model", () => {
@@ -176,4 +178,101 @@ it("round-trips the timer owner from asset usage links", () => {
   const route = parseManagementRoute("/manage/modules/timers?ownerId=timer%20mitts");
   expect(route).toEqual({ id: "modules-timers", ownerId: "timer mitts" });
   expect(parseManagementRoute(formatManagementRoute(route))).toEqual(route);
+});
+
+// Canonical URLs per route; the Record makes a new route fail typecheck until it is listed here.
+const canonicalUrls: Readonly<Record<ManagementRouteId, readonly (readonly [url: string, route: ManagementRoute])[]>> = {
+  home: [
+    ["/manage", { id: "home" }],
+    ["/manage?diagnostic=ref-1#readiness", { id: "home", diagnosticReferenceId: "ref-1", fragment: "readiness" }]
+  ],
+  "event-sources": [
+    ["/manage/event-sources", { id: "event-sources" }],
+    ["/manage/event-sources?provider=twitch-main", { id: "event-sources", providerId: "twitch-main" }],
+    ["/manage/event-sources?provider=twitch-main&setup=add&diagnostic=ref-1", { id: "event-sources", providerId: "twitch-main", setup: "add", diagnosticReferenceId: "ref-1" }]
+  ],
+  "tts-providers": [
+    ["/manage/tts-providers", { id: "tts-providers" }],
+    ["/manage/tts-providers?provider=speaker&setup=add", { id: "tts-providers", providerId: "speaker", setup: "add" }]
+  ],
+  "music-sources": [
+    ["/manage/music-sources", { id: "music-sources" }],
+    ["/manage/music-sources?provider=pear", { id: "music-sources", providerId: "pear" }]
+  ],
+  "modules-alerts": [
+    ["/manage/modules/alerts", { id: "modules-alerts" }],
+    ["/manage/modules/alerts?set=seasonal&diagnostic=ref-1#browser-sources", { id: "modules-alerts", setId: "seasonal", diagnosticReferenceId: "ref-1", fragment: "browser-sources" }]
+  ],
+  "modules-screen-effects": [
+    ["/manage/modules/screen-effects", { id: "modules-screen-effects" }],
+    ["/manage/modules/screen-effects?set=gaming#browser-sources", { id: "modules-screen-effects", setId: "gaming", fragment: "browser-sources" }]
+  ],
+  "modules-timers": [
+    ["/manage/modules/timers", { id: "modules-timers" }],
+    ["/manage/modules/timers?ownerId=timer-1&diagnostic=ref-1#timer-presentation", { id: "modules-timers", ownerId: "timer-1", diagnosticReferenceId: "ref-1", fragment: "timer-presentation" }]
+  ],
+  "modules-music": [["/manage/modules/music#music-appearance", { id: "modules-music", fragment: "music-appearance" }]],
+  "modules-data-overlays": [["/manage/modules/data-overlays", { id: "modules-data-overlays" }]],
+  "modules-videos": [["/manage/modules/videos#browser-sources", { id: "modules-videos", fragment: "browser-sources" }]],
+  "alert-safety": [["/manage/modules/alerts/safety?diagnostic=ref-1", { id: "alert-safety", diagnosticReferenceId: "ref-1" }]],
+  "alert-editor": [
+    ["/manage/modules/alerts/editor/alert-follow", { id: "alert-editor", alertId: "alert-follow" }],
+    [
+      "/manage/modules/alerts/editor/alert%2Ffollow?set=set-default&event=follow&profile=vertical&diagnostic=ref-1#layout",
+      { id: "alert-editor", alertId: "alert/follow", setId: "set-default", eventType: "follow", targetProfileId: "vertical", diagnosticReferenceId: "ref-1", fragment: "layout" }
+    ]
+  ],
+  "screen-effect-editor": [
+    ["/manage/modules/screen-effects/editor/raid-effect", { id: "screen-effect-editor", effectId: "raid-effect" }],
+    [
+      "/manage/modules/screen-effects/editor/raid%20effect?variant=v1&set=gaming&diagnostic=ref-1&new=1",
+      { id: "screen-effect-editor", effectId: "raid effect", variantId: "v1", setId: "gaming", diagnosticReferenceId: "ref-1", create: true }
+    ]
+  ],
+  data: [["/manage/data", { id: "data" }]],
+  assets: [["/manage/assets?diagnostic=ref-1", { id: "assets", diagnosticReferenceId: "ref-1" }]],
+  diagnostics: [
+    ["/manage/diagnostics?reference=ref-41", { id: "diagnostics", referenceId: "ref-41" }],
+    ["/manage/diagnostics?diagnostic=ref-1&reference=ref-41", { id: "diagnostics", diagnosticReferenceId: "ref-1", referenceId: "ref-41" }]
+  ],
+  settings: [["/manage/settings#backup-restore", { id: "settings", fragment: "backup-restore" }]]
+};
+
+describe("management route table", () => {
+  it.each(Object.values(canonicalUrls).flat())("parses and rebuilds %s", (url, route) => {
+    expect(parseManagementRoute(url)).toEqual(route);
+    expect(formatManagementRoute(route)).toBe(url);
+  });
+
+  it("opens Home for malformed, incomplete and unknown paths", () => {
+    expect(parseManagementRoute("/manage/modules/alerts/editor/%E0%A4%A?diagnostic=ref-1")).toEqual({ id: "home" });
+    expect(parseManagementRoute("/manage/modules/screen-effects/editor/%")).toEqual({ id: "home" });
+    expect(parseManagementRoute("/manage/modules/alerts/editor/")).toEqual({ id: "home" });
+    expect(parseManagementRoute("/manage/modules/alerts/editor/alert/follow")).toEqual({ id: "home" });
+    expect(parseManagementRoute("/manage/unknown?set=a&diagnostic=ref-1#part")).toEqual({ id: "home", diagnosticReferenceId: "ref-1", fragment: "part" });
+  });
+
+  it("ignores empty, unsupported and other routes' params", () => {
+    expect(parseManagementRoute("/manage/event-sources/?provider=&setup=remove&set=a#")).toEqual({ id: "event-sources" });
+    expect(parseManagementRoute("/manage/modules/screen-effects/editor/raid?new=0&profile=vertical")).toEqual({ id: "screen-effect-editor", effectId: "raid" });
+    expect(parseManagementRoute("/manage/settings?reference=ref-1&ownerId=timer-1")).toEqual({ id: "settings" });
+  });
+
+  it("lists the group's own page under its title", () => {
+    const modules = managementPrimaryRoutes.find((route) => route.id === "modules-alerts");
+    expect(modules?.label).toBe("Modules");
+    expect(modules?.childRoutes.map((route) => route.label)).toEqual(["Alerts", "Screen Effects", "Timers", "Music", "Data Overlays", "Videos", "Safety"]);
+  });
+
+  it("rejects invalid route states at compile time", () => {
+    const invalid: ManagementRoute[] = [
+      // @ts-expect-error -- the alert editor needs an alert
+      { id: "alert-editor" },
+      // @ts-expect-error -- a param belongs to its own route
+      { id: "home", alertId: "alert-follow" },
+      // @ts-expect-error -- only provider pages open setup
+      { id: "modules-alerts", setup: "add" }
+    ];
+    expect(invalid).toHaveLength(3);
+  });
 });
