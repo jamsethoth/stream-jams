@@ -69,6 +69,7 @@ import {
   registerManagementCorsPreflightRoute
 } from "../http/middleware/management-security.js";
 import { SqliteAlertRepository } from "../modules/alerts/sqlite-alert-repository.js";
+import { AlertsBusConsumer } from "../modules/alerts/alerts-bus-consumer.js";
 import { AlertSetManagementService } from "../modules/alerts/alert-set-management-service.js";
 import { SqliteAlertSetMetadataRepository } from "../modules/alerts/sqlite-alert-set-metadata-repository.js";
 import { AlertEditorService } from "../modules/alerts/alert-editor-service.js";
@@ -115,10 +116,10 @@ import { EventBus } from "../modules/events/event-bus.js";
 import { EventBusSettingsService } from "../modules/events/event-bus-settings-service.js";
 import { hasExternalSimulationConsumer, ManualEventService } from "../modules/events/manual-event-service.js";
 import { ManualAlertEffectService } from "../modules/events/manual-alert-effect-service.js";
-import { EventPipeline } from "../modules/events/event-pipeline.js";
 import { SqliteEventBusJournalRepository } from "../modules/events/sqlite-event-bus-journal-repository.js";
 import { SqliteTimerRunRepository } from "../modules/timers/sqlite-timer-run-repository.js";
 import { TimerEventService } from "../modules/timers/timer-event-service.js";
+import { createTimersBusConsumer } from "../modules/timers/timers-bus-consumer.js";
 import { SqliteDataOverlayRepository } from "../modules/data-overlays/sqlite-data-overlay-repository.js";
 import { SqliteDataTemplateRepository } from "../modules/data-overlays/sqlite-data-template-repository.js";
 import { DataOverlayOutputRuntime } from "../modules/data-overlays/data-overlay-output-runtime.js";
@@ -153,6 +154,7 @@ import { VideoMetadataLookup } from "../modules/videos/video-metadata-lookup.js"
 import { VideoMetadataEnricher } from "../modules/videos/video-metadata-enricher.js";
 import { createTwitchConnectedAccessReader } from "../modules/twitch/twitch-connected-access.js";
 import { createChannelPointVideoIntake } from "../modules/videos/channel-point-video-intake.js";
+import { createScreenEffectsBusConsumer } from "../modules/screen-effects/screen-effects-bus-consumer.js";
 import { createVideosBusConsumer } from "../modules/videos/videos-bus-consumer.js";
 import { SqliteVideoBusAdmissionRepository } from "../modules/videos/video-bus-admission-repository.js";
 import { ManualVideoRequestService } from "../modules/videos/manual-video-request-service.js";
@@ -982,36 +984,6 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
   const automationMachinePreHandler = createAutomationMachinePreHandler({ limiter: automationLimiter });
   const automationAuthPreHandler = createAutomationSecurityPreHandler({ credentials: automationCredentialService, limiter: automationLimiter });
   const automationControlService = new AutomationControlService({ timers: timerRuntimeCoordinator, definitions: timerManagementService, playback: playbackOperationsService, now: () => now().getTime(), runCommand: work => maintenanceGate.runIntake(work) });
-  const eventPipeline = new EventPipeline({
-    isAlertsEnabled: async () => (await overlayModuleConfigService.getModuleConfig("alerts")).enabled,
-    manualAlertSink: { handleEvent: event => manualDispatchService.handleAlert(event) },
-    timerEventSink: new TimerEventService(timerDefinitionRepository, timerRuntimeCoordinator),
-    onTimerError: (error, event) => runtimeLogger.error("Timer event handling failed", {
-      module: "timers", source: "timers.event-admission", correlationId: `event:${event.sourceKind}:${event.eventId}`,
-      processingId: null, metadata: { eventType: event.kind === "canonical" ? event.event.type : event.kind }
-    }, error),
-    playbackCoordinator,
-    effectEventSink: {
-      async handleEvent(event) {
-        const result = await manualDispatchService.handleEffect(event);
-        await effectPlaybackCoordinator.startNext();
-        return result;
-      }
-    },
-    diagnosticsLogRepository,
-    generateId: generateEventPipelineId,
-    onEffectError: (error, event) => runtimeLogger.error("Screen Effects trigger handling failed", {
-      module: "screen-effects",
-      source: "screen-effects.event-admission",
-      correlationId: `event:${event.eventId}`,
-      processingId: null,
-      metadata: {
-        errorName: error.name,
-        eventIds: [event.eventId],
-        triggerKinds: event.kind === "canonical" ? ["canonical-event", ...event.effectTriggers.map((trigger) => trigger.kind)] : event.effectTriggers.map((trigger) => trigger.kind)
-      }
-    })
-  });
   const generateEventSourceReferenceId = generateRuntimeReferenceId;
   const eventBusSettingsService = new EventBusSettingsService(database.connection, now);
   const eventBusJournal = new SqliteEventBusJournalRepository(database.connection);
@@ -1020,7 +992,35 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     validateInput: validateVideoBusInput,
     journal: eventBusJournal,
     consumers: [
-      ...eventPipeline.consumers(),
+      new AlertsBusConsumer({
+        isAlertsEnabled: async () => (await overlayModuleConfigService.getModuleConfig("alerts")).enabled,
+        manualAlertSink: { handleEvent: event => manualDispatchService.handleAlert(event) },
+        playbackCoordinator,
+        diagnosticsLogRepository,
+        generateId: generateEventPipelineId
+      }),
+      createScreenEffectsBusConsumer({
+        admit: event => manualDispatchService.handleEffect(event),
+        playback: effectPlaybackCoordinator,
+        onError: (error, event) => runtimeLogger.error("Screen Effects trigger handling failed", {
+          module: "screen-effects",
+          source: "screen-effects.event-admission",
+          correlationId: `event:${event.eventId}`,
+          processingId: null,
+          metadata: {
+            errorName: error.name,
+            eventIds: [event.eventId],
+            triggerKinds: event.kind === "canonical" ? ["canonical-event", ...event.effectTriggers.map((trigger) => trigger.kind)] : event.effectTriggers.map((trigger) => trigger.kind)
+          }
+        })
+      }),
+      createTimersBusConsumer({
+        events: new TimerEventService(timerDefinitionRepository, timerRuntimeCoordinator),
+        onError: (error, event) => runtimeLogger.error("Timer event handling failed", {
+          module: "timers", source: "timers.event-admission", correlationId: `event:${event.sourceKind}:${event.eventId}`,
+          processingId: null, metadata: { eventType: event.kind === "canonical" ? event.event.type : event.kind }
+        }, error)
+      }),
       { id: "twitch-data-sources", handle: async event => twitchDataSourceRef.current?.handleBusEvent(event) ?? "no-match" },
       createVideosBusConsumer({
         intake: videoRequestIntake,

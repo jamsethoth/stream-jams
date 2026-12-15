@@ -8,6 +8,8 @@ Manual simulation and targeted management sends use the [manual event API contra
 
 A consumer is an `EventBusConsumerRegistration` from `@stream-jams/core`. Runtime composition (`apps/server/src/runtime/runtime-composition.ts`) passes it to the `EventBus`.
 
+Each module keeps its consumer in its own folder: `alerts/alerts-bus-consumer.ts`, `screen-effects/screen-effects-bus-consumer.ts`, `timers/timers-bus-consumer.ts` and `videos/videos-bus-consumer.ts` under `apps/server/src/modules/`. `apps/server/src/runtime/runtime-event-consumers.test.ts` pins their names, order, outcomes and failure reports through the composed runtime.
+
 | Field | Meaning |
 | --- | --- |
 | `id` | Stable name of the consumer's persisted cursor. Renaming it loses the consumer's position. IDs must be unique. |

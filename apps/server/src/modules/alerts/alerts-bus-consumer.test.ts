@@ -17,29 +17,20 @@ import {
   type PlaybackQueueSnapshot
 } from "@stream-jams/core";
 import { describe, expect, it } from "vitest";
-import { EventPipeline } from "./event-pipeline.js";
+import { canonicalBusEvent } from "../../test-support/bus-event-fixtures.js";
+import { AlertsBusConsumer } from "./alerts-bus-consumer.js";
 import { PlaybackCoordinator, type PlaybackEnqueueResult } from "../playback/playback-coordinator.js";
 
-describe("EventPipeline", () => {
-  it("registers Alerts, Screen Effects, and Timers as single-attempt bus consumers", () => {
-    const pipeline = createPipeline({ diagnostics: new RecordingDiagnosticsRepository(), playback: new RecordingPlaybackCoordinator(queueResult(createFollowEvent())) });
-    expect(pipeline.consumers().map((consumer) => [consumer.id, consumer.maxAttempts])).toEqual([
-      ["alerts", 1], ["screen-effects", 1], ["timers", 1]
-    ]);
+describe("AlertsBusConsumer", () => {
+  it("registers as a single-attempt consumer under its persisted name", () => {
+    expect(createConsumer({ diagnostics: new RecordingDiagnosticsRepository(), playback: new RecordingPlaybackCoordinator(queueResult(createFollowEvent())) }))
+      .toMatchObject({ id: "alerts", maxAttempts: 1 });
   });
 
-  it("delivers external bus events to Alerts as allowlisted external alert events, Screen Effects and Timers", async () => {
+  it("delivers external bus events as allowlisted external alert events", async () => {
     const diagnostics = new RecordingDiagnosticsRepository();
     const playback = new RecordingPlaybackCoordinator(queueResult(createFollowEvent()));
-    const timerEvents: BusEvent[] = [];
-    const effectEvents: BusEvent[] = [];
-    const pipeline = new EventPipeline({
-      diagnosticsLogRepository: diagnostics,
-      playbackCoordinator: playback,
-      timerEventSink: { async handleEvent(event) { timerEvents.push(event); return true; } },
-      effectEventSink: { async handleEvent(event) { effectEvents.push(event); return { status: "no-matches", eventId: event.eventId, outcomes: [] }; } },
-      generateId: (kind) => `${kind}-1`
-    });
+    const consumer = createConsumer({ diagnostics, playback });
     const trigger: EffectTrigger = {
       kind: "streamerbot-event",
       eventId: "streamerbot:custom-1",
@@ -55,9 +46,8 @@ describe("EventPipeline", () => {
       sourceRegistrationId: null, receivedAt: "2026-05-30T12:00:00.000Z", correlationKey: null, effectTriggers: [trigger]
     };
 
-    for (const consumer of pipeline.consumers()) await consumer.handle(external, { checkpoint: () => {} });
+    await expect(consumer.handle(external)).resolves.toBe("admitted");
 
-    expect(effectEvents).toEqual([external]);
     expect(playback.events).toEqual([{
       id: "external:streamerbot:custom-1",
       type: "external_event",
@@ -72,32 +62,15 @@ describe("EventPipeline", () => {
       summary: "Custom",
       userName: "Viewer"
     }]);
-    expect(timerEvents).toEqual([external]);
     expect(diagnostics.eventLogs.map((log) => log.status)).toEqual(["received", "processed"]);
   });
 
-
-  it("delivers events to timers and diagnoses timer failures without blocking alert admission", async () => {
-    const diagnostics = new RecordingDiagnosticsRepository();
-    const playback = new RecordingPlaybackCoordinator(queueResult(createFollowEvent()));
-    const errors: unknown[] = [];
-    const received: BusEvent[] = [];
-    const failure = new Error("Timer persistence unavailable");
-    const pipeline = new EventPipeline({ playbackCoordinator: playback, diagnosticsLogRepository: diagnostics,
-      generateId: kind => `${kind}-test`, timerEventSink: { async handleEvent(event) { received.push(event); throw failure; } },
-      onTimerError: error => { errors.push(error); }
-    });
-    await deliver(pipeline, createFollowEvent());
-    expect(received).toEqual([busEventFor(createFollowEvent())]); expect(errors).toEqual([failure]);
-    expect(playback.events).toEqual([createFollowEvent()]);
-    expect(diagnostics.eventLogs.map(log => log.status)).toEqual(["received", "processed"]);
-  });
   it("logs received events, enqueues playback, and records alert match and playback outcomes", async () => {
     const diagnostics = new RecordingDiagnosticsRepository();
     const playback = new RecordingPlaybackCoordinator(queueResult(createFollowEvent()));
-    const pipeline = createPipeline({ diagnostics, playback });
+    const consumer = createConsumer({ diagnostics, playback });
 
-    await deliver(pipeline, createFollowEvent());
+    await deliver(consumer, createFollowEvent());
 
     expect(playback.events).toEqual([createFollowEvent()]);
     expect(diagnostics.eventLogs.map((log) => log.status)).toEqual(["received", "processed"]);
@@ -125,9 +98,9 @@ describe("EventPipeline", () => {
       rules: [createFollowRule()],
       deliveredInstructions
     });
-    const pipeline = createPipeline({ diagnostics, playback });
+    const consumer = createConsumer({ diagnostics, playback });
 
-    await deliver(pipeline, createFollowEvent());
+    await deliver(consumer, createFollowEvent());
 
     expect(deliveredInstructions.map((instruction) => instruction.scope)).toEqual(["module", "unified"]);
     expect(deliveredInstructions.map((instruction) => instruction.text?.text)).toEqual([
@@ -156,7 +129,7 @@ describe("EventPipeline", () => {
       rules: [createStreamOnlineRule(), createCommunityGiftRule()],
       deliveredInstructions: []
     });
-    const pipeline = createPipeline({ diagnostics, playback });
+    const consumer = createConsumer({ diagnostics, playback });
 
     for (const event of [
       createStreamOnlineEvent("twitch", "twitch-stream-online"),
@@ -164,7 +137,7 @@ describe("EventPipeline", () => {
       createCommunityGiftEvent("twitch", "twitch-community-gift"),
       createCommunityGiftEvent("streamerbot", "streamerbot-community-gift")
     ]) {
-      await deliver(pipeline, event);
+      await deliver(consumer, event);
     }
 
     expect(diagnostics.alertMatchLogs.map((log) => [log.sourceEventId, log.ruleId])).toEqual([
@@ -183,9 +156,9 @@ describe("EventPipeline", () => {
       enqueuedAlertIds: [],
       snapshot: emptySnapshot()
     });
-    const pipeline = createPipeline({ diagnostics, playback });
+    const consumer = createConsumer({ diagnostics, playback });
 
-    await deliver(pipeline, createFollowEvent());
+    await deliver(consumer, createFollowEvent());
 
     expect(diagnostics.eventLogs.map((log) => log.status)).toEqual(["received", "processed"]);
     expect(diagnostics.alertMatchLogs).toEqual([]);
@@ -199,9 +172,9 @@ describe("EventPipeline", () => {
         throw new Error("Playback unavailable");
       }
     };
-    const pipeline = createPipeline({ diagnostics, playback });
+    const consumer = createConsumer({ diagnostics, playback });
 
-    await expect(deliver(pipeline, createFollowEvent())).rejects.toThrow("Playback unavailable");
+    await expect(deliver(consumer, createFollowEvent())).rejects.toThrow("Playback unavailable");
 
     expect(diagnostics.eventLogs.map((log) => log.status)).toEqual(["received", "failed"]);
     expect(diagnostics.eventLogs.at(-1)).toMatchObject({
@@ -209,7 +182,7 @@ describe("EventPipeline", () => {
     });
   });
 
-  it("fans one accepted event out to Alerts and Screen Effects", async () => {
+  it("delivers a canonical event and its explicitly subscribed Streamer.bot identity", async () => {
     const diagnostics = new RecordingDiagnosticsRepository();
     const playback = new RecordingPlaybackCoordinator({
       status: "no-matches",
@@ -217,13 +190,7 @@ describe("EventPipeline", () => {
       enqueuedAlertIds: [],
       snapshot: emptySnapshot()
     });
-    const effectEvents: BusEvent[] = [];
-    const pipeline = new EventPipeline({
-      diagnosticsLogRepository: diagnostics,
-      playbackCoordinator: playback,
-      effectEventSink: { async handleEvent(event) { effectEvents.push(event); return { status: "no-matches", eventId: event.eventId, outcomes: [] }; } },
-      generateId: (kind) => `${kind}-1`
-    });
+    const consumer = createConsumer({ diagnostics, playback });
     const triggers: readonly EffectTrigger[] = [{
       kind: "streamerbot-event",
       eventId: "event-follow",
@@ -234,103 +201,27 @@ describe("EventPipeline", () => {
       summary: "Follow mirror"
     }];
 
-    await deliver(pipeline, createFollowEvent(), triggers);
+    await deliver(consumer, createFollowEvent(), triggers);
 
     // An explicitly subscribed Streamer.bot identity on a canonical event also reaches external alert rules.
     expect(playback.events.map((event) => [event.type, event.id])).toEqual([
       ["follow", "event-follow"],
       ["external_event", "external:event-follow"]
     ]);
-    expect(effectEvents).toEqual([busEventFor(createFollowEvent(), triggers)]);
     expect(diagnostics.eventLogs.map((entry) => entry.status)).toEqual(["received", "processed", "received", "processed"]);
-  });
-
-  it("keeps Alert processing successful when Screen Effects rejects a batch", async () => {
-    const diagnostics = new RecordingDiagnosticsRepository();
-    const playback = new RecordingPlaybackCoordinator({
-      status: "no-matches",
-      matchedRuleIds: [],
-      enqueuedAlertIds: [],
-      snapshot: emptySnapshot()
-    });
-    const errors: Error[] = [];
-    const failedEvents: BusEvent[] = [];
-    const pipeline = new EventPipeline({
-      diagnosticsLogRepository: diagnostics,
-      playbackCoordinator: playback,
-      effectEventSink: { async handleEvent() { throw new Error("Effect queue unavailable"); } },
-      onEffectError(error, event) { errors.push(error); failedEvents.push(event); },
-      generateId: (kind) => `${kind}-1`
-    });
-
-    await expect(deliver(pipeline, createFollowEvent(), [{
-      kind: "streamerbot-event",
-      eventId: "event-follow",
-      occurredAt: "2026-05-30T12:00:00.000Z",
-      providerId: "provider-streamerbot",
-      sourceKey: "Custom",
-      eventType: "FollowMirror",
-      summary: "Follow mirror"
-    }])).resolves.toBeUndefined();
-
-    expect(playback.events).toHaveLength(2);
-    expect(errors.map((error) => error.message)).toEqual(["Effect queue unavailable"]);
-    expect(failedEvents.map((event) => event.eventId)).toEqual(["event-follow"]);
-    expect(diagnostics.eventLogs.map((entry) => entry.status)).toEqual(["received", "processed", "received", "processed"]);
-  });
-
-  it("keeps a failing Screen Effects reporter out of the bus, and lets a failing Timers reporter reach it", async () => {
-    const reported: unknown[] = [];
-    const pipeline = new EventPipeline({
-      diagnosticsLogRepository: new RecordingDiagnosticsRepository(),
-      playbackCoordinator: new RecordingPlaybackCoordinator(queueResult(createFollowEvent())),
-      generateId: (kind) => kind,
-      effectEventSink: { handleEvent: () => Promise.reject("not an Error") },
-      onEffectError(error) { reported.push(error); throw new Error("Effects reporter unavailable"); },
-      timerEventSink: { handleEvent: () => Promise.reject(new Error("Timer storage unavailable")) },
-      onTimerError(error) { reported.push(error); throw new Error("Timers reporter unavailable"); }
-    });
-    const [, effects, timers] = pipeline.consumers();
-    const context = { checkpoint: () => {} };
-
-    await expect(effects!.handle(busEventFor(createFollowEvent()), context)).resolves.toBe("failed");
-    await expect(timers!.handle(busEventFor(createFollowEvent()), context)).rejects.toThrow("Timers reporter unavailable");
-    expect(reported).toEqual([
-      new Error("Screen Effects trigger handling failed", { cause: "not an Error" }),
-      new Error("Timer storage unavailable")
-    ]);
   });
 });
 
-/** Delivers one canonical bus event to every consumer, isolating failures as the bus does. */
-async function deliver(pipeline: EventPipeline, event: NormalizedStreamEvent, triggers: readonly EffectTrigger[] = []): Promise<void> {
-  const busEvent = busEventFor(event, triggers);
-  const results = await Promise.allSettled(pipeline.consumers().map((consumer) => consumer.handle(busEvent, { checkpoint: () => {} })));
-  const failure = results.find((result) => result.status === "rejected");
-  if (failure !== undefined) throw failure.reason;
+async function deliver(consumer: AlertsBusConsumer, event: NormalizedStreamEvent, triggers: readonly EffectTrigger[] = []): Promise<void> {
+  await consumer.handle(canonicalBusEvent(event, triggers));
 }
 
-function busEventFor(event: NormalizedStreamEvent, triggers: readonly EffectTrigger[] = []): BusEvent {
-  return {
-    kind: "canonical",
-    event,
-    sequence: 1,
-    busId: `bus-${event.id}`,
-    eventId: event.id,
-    sourceKind: event.ingestProvider,
-    sourceRegistrationId: null,
-    receivedAt: "2026-05-30T12:00:00.000Z",
-    correlationKey: null,
-    effectTriggers: triggers
-  };
-}
-
-function createPipeline(options: {
+function createConsumer(options: {
   readonly diagnostics: RecordingDiagnosticsRepository;
   readonly playback: { enqueueEvent(event: NormalizedStreamEvent): Promise<PlaybackEnqueueResult> };
 }) {
   let nextId = 1;
-  return new EventPipeline({
+  return new AlertsBusConsumer({
     diagnosticsLogRepository: options.diagnostics,
     playbackCoordinator: options.playback,
     generateId: (kind) => `${kind}-${nextId++}`,
