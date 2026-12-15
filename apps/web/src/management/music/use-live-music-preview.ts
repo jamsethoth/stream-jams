@@ -1,5 +1,6 @@
 import type { MusicSnapshot } from "@stream-jams/core";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { useStatusPoll } from "../foundation/use-status-poll.js";
 import type { MusicApi } from "./music-api.js";
 
 const pollIntervalMs = 1_000;
@@ -16,25 +17,16 @@ export function useLiveMusicPreview(api: Pick<MusicApi, "getMusicNowPlaying" | "
   const [snapshot, setSnapshot] = useState<MusicSnapshot | null>(null);
   const [artwork, setArtwork] = useState<{ readonly ref: string; readonly url: string } | null>(null);
 
-  useEffect(() => {
-    let live = true;
-    let timer: number | undefined;
-    const poll = async () => {
-      if (document.visibilityState !== "hidden") {
-        try {
-          const next = await api.getMusicNowPlaying();
-          if (live) setSnapshot(current => sameSnapshot(current, next.snapshot) ? current : next.snapshot?.track ? next.snapshot : null);
-        }
-        // error-provenance: allow expected -- the preview falls back to its sample track while live playback is unavailable
-        catch { if (live) setSnapshot(null); }
-      }
-      if (live) timer = window.setTimeout(() => void poll(), pollIntervalMs);
-    };
-    void poll();
-    return () => { live = false; window.clearTimeout(timer); };
-  }, [api]);
+  const load = useCallback(() => api.getMusicNowPlaying(), [api]);
+  const { error } = useStatusPoll(load, {
+    intervalMs: pollIntervalMs,
+    onValue: (next) => setSnapshot(current => sameSnapshot(current, next.snapshot) ? current : next.snapshot?.track ? next.snapshot : null),
+    // The preview falls back to its sample track while live playback is unavailable.
+    toError: () => true
+  });
+  const liveSnapshot = error === null ? snapshot : null;
 
-  const artworkRef = snapshot?.track?.artworkRef ?? null;
+  const artworkRef = liveSnapshot?.track?.artworkRef ?? null;
   useEffect(() => {
     if (artworkRef === null) { setArtwork(null); return; }
     let live = true;
@@ -50,7 +42,7 @@ export function useLiveMusicPreview(api: Pick<MusicApi, "getMusicNowPlaying" | "
     return () => { live = false; if (url !== null) URL.revokeObjectURL(url); };
   }, [api, artworkRef]);
 
-  return { snapshot, artworkUrl: artwork !== null && artwork.ref === artworkRef ? artwork.url : null };
+  return { snapshot: liveSnapshot, artworkUrl: artwork !== null && artwork.ref === artworkRef ? artwork.url : null };
 }
 
 function sameSnapshot(current: MusicSnapshot | null, next: MusicSnapshot | null): boolean {

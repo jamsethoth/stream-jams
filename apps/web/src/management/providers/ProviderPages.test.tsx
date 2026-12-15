@@ -620,6 +620,40 @@ describe("provider pages", () => {
 
     expect(screen.getByRole("row", { name: /Main Twitch/ })).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("Unable to refresh live status");
+    expect(screen.getByText("Showing the last known provider status; it may be stale.")).toBeInTheDocument();
+  });
+
+  it("discards a live-status poll that resolves after an activation reload", async () => {
+    vi.useFakeTimers();
+    const active = { ...inactiveStreamerBot, active: true, intakeState: "active" as const };
+    let finishPoll!: (providers: (typeof activeTwitch)[]) => void;
+    const listRegisteredProviders = vi
+      .fn<ProviderPageApi["listRegisteredProviders"]>()
+      .mockResolvedValueOnce([activeTwitch, inactiveStreamerBot])
+      .mockImplementationOnce(() => new Promise((resolve) => { finishPoll = resolve; }))
+      .mockResolvedValue([activeTwitch, active]);
+    const impact: ProviderActivationImpact = { matchedAlertCount: 0, unmatchedAlertCount: 0, blockers: [], warnings: [] };
+    const api = providerApi({
+      listRegisteredProviders,
+      getProvider: vi.fn(async (providerId) => detail(providerId === activeTwitch.id ? activeTwitch : active)),
+      getProviderActivationImpact: vi.fn(async () => impact),
+      activateProvider: vi.fn(async () => ({ provider: active, replacedProviderId: null, impact }))
+    });
+    const row = () => screen.getByRole("row", { name: /Local Streamer.bot/ });
+
+    render(<EventSourcesPage managementApi={api} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(listRegisteredProviders).toHaveBeenCalledTimes(2);
+    fireEvent.click(within(row()).getByRole("button", { name: "Activate Local Streamer.bot" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    fireEvent.click(screen.getByRole("button", { name: "Activate event source" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(within(row()).queryByText("Not in use")).not.toBeInTheDocument();
+
+    await act(async () => { finishPoll([activeTwitch, inactiveStreamerBot]); });
+
+    expect(within(row()).queryByText("Not in use")).not.toBeInTheDocument();
   });
 
   it("registers only after successful validation", async () => {

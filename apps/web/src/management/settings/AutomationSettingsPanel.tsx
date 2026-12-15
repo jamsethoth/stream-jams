@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ActionableManagementError } from "@stream-jams/core";
 import { ManagementErrorBanner } from "../foundation/ManagementErrorBanner.js";
 import { ManagementToast } from "../foundation/ManagementToast.js";
+import { useStatusPoll } from "../foundation/use-status-poll.js";
 import { defaultAutomationSettingsApi, type AutomationScope, type AutomationSettingsApi, type AutomationPairingView, type AutomationGrantView } from "./automation-api.js";
 import { SectionHeading } from "../foundation/ModulePageLayout.js";
 import "./automation-settings-panel.css";
@@ -12,35 +13,26 @@ export function AutomationSettingsPanel({ api = defaultAutomationSettingsApi }: 
   const [data, setData] = useState<{ pairings: readonly AutomationPairingView[]; grants: readonly AutomationGrantView[] } | null>(null);
   const [selections, setSelections] = useState<Record<string, readonly AutomationScope[]>>({});
   const selectionApi = useRef(api);
-  const [error, setError] = useState<ActionableManagementError | null>(null);
+  const [actionError, setActionError] = useState<ActionableManagementError | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const sequence = useRef(0);
-  const fetching = useRef<number | null>(null);
   const mounted = useRef(false);
-  const load = useCallback(async () => {
-    if (fetching.current !== null) return;
-    const request = ++sequence.current;
-    fetching.current = request;
-    try {
-      const [pairings, grants] = await Promise.all([api.listPairings(), api.listGrants()]);
-      if (mounted.current && request === sequence.current) { const reset = selectionApi.current !== api;
-        selectionApi.current = api;
-        setSelections(previous => Object.fromEntries(pairings.map(pairing => [pairing.id,
-          reset || previous[pairing.id] === undefined ? pairing.scopes : previous[pairing.id]!.filter(scope => pairing.scopes.includes(scope))])));
-        setData({ pairings, grants }); setError(null); }
-    } catch (cause) {
-      if (mounted.current && request === sequence.current) setError(actionableError(cause, "Automation status could not be refreshed", automationNextStep));
-    } finally { if (fetching.current === request) fetching.current = null; }
+  const loadStatus = useCallback(async () => {
+    const [pairings, grants] = await Promise.all([api.listPairings(), api.listGrants()]);
+    return { pairings, grants };
   }, [api]);
-  useEffect(() => {
-    mounted.current = true;
-    void load();
-    const refreshVisible = () => { if (document.visibilityState !== "hidden") void load(); };
-    const timer = window.setInterval(refreshVisible, 5000);
-    document.addEventListener("visibilitychange", refreshVisible);
-    return () => { mounted.current = false; sequence.current++; fetching.current = null; window.clearInterval(timer); document.removeEventListener("visibilitychange", refreshVisible); };
-  }, [load]);
+  const { error: refreshError, refresh, invalidate } = useStatusPoll(loadStatus, {
+    intervalMs: 5_000,
+    toError: (cause) => actionableError(cause, "Automation status could not be refreshed", automationNextStep),
+    onValue: ({ pairings, grants }) => {
+      const reset = selectionApi.current !== api;
+      selectionApi.current = api;
+      setSelections(previous => Object.fromEntries(pairings.map(pairing => [pairing.id,
+        reset || previous[pairing.id] === undefined ? pairing.scopes : previous[pairing.id]!.filter(scope => pairing.scopes.includes(scope))])));
+      setData({ pairings, grants }); setActionError(null);
+    }
+  });
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   function select(pairing: AutomationPairingView, scope: AutomationScope, checked: boolean) {
     setSelections(previous => {
       const selected = new Set(previous[pairing.id] ?? []);
@@ -50,13 +42,14 @@ export function AutomationSettingsPanel({ api = defaultAutomationSettingsApi }: 
     });
   }
   async function act(work: () => Promise<unknown>, message: string) {
-    setBusy(true); setNotice(null); sequence.current++;
-    try { await work(); if (mounted.current) { setNotice(message); setError(null); } }
-    catch (cause) { if (mounted.current) setError(actionableError(cause, "Automation action could not be confirmed", automationNextStep)); }
-    finally { if (mounted.current) { setBusy(false); fetching.current = null; void load(); } }
+    setBusy(true); setNotice(null); invalidate();
+    try { await work(); if (mounted.current) { setNotice(message); setActionError(null); } }
+    catch (cause) { if (mounted.current) setActionError(actionableError(cause, "Automation action could not be confirmed", automationNextStep)); }
+    finally { if (mounted.current) { setBusy(false); void refresh(); } }
   }
+  const error = actionError ?? refreshError;
   return <section aria-labelledby="automation-heading" className="automation-settings settings-page__section">
-    <SectionHeading level={3} id="automation-heading" title="Automation permissions" description="Approve local clients only after matching the comparison code shown in that client. Client names are self-reported." actions={<Button variant="default" disabled={busy} onClick={() => void load()} type="button">Refresh automation</Button>} />
+    <SectionHeading level={3} id="automation-heading" title="Automation permissions" description="Approve local clients only after matching the comparison code shown in that client. Client names are self-reported." actions={<Button variant="default" disabled={busy} onClick={() => void refresh()} type="button">Refresh automation</Button>} />
     {error === null ? null : <><ManagementErrorBanner error={error} />{data === null ? null : <p role="status">Last known automation status is stale. Refresh before making a decision.</p>}</>}
     {notice === null ? null : <ManagementToast notice={{ tone: "success", message: notice }} onDismiss={() => setNotice(null)} />}
     {data === null ? (error === null ? <p role="status">Loading automation permissions...</p> : null) : <>

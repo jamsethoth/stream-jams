@@ -149,14 +149,6 @@ it("shows a warning when settings save but desktop runtime remains failed", asyn
   await user.click(await screen.findByRole("checkbox", { name: "Enable desktop overlay" })); await user.click(screen.getByRole("button", { name: "Save Desktop overlay" }));
   expect(await screen.findByText("Desktop settings saved; output needs attention.")).toBeVisible(); expect(screen.getByText("Warning")).toBeVisible();
 });
-it("pauses polling while hidden, refreshes on visibility, and stops after unmount", async () => {
-  vi.useFakeTimers(); const { api } = harness(); const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
-  const mounted = render(<OverlaySurfacesPanel api={api} />); await act(async () => {}); expect(api.load).toHaveBeenCalledOnce();
-  visibility.mockReturnValue("hidden"); await act(() => vi.advanceTimersByTimeAsync(10000)); expect(api.load).toHaveBeenCalledOnce();
-  visibility.mockReturnValue("visible"); await act(async () => { document.dispatchEvent(new Event("visibilitychange")); }); expect(api.load).toHaveBeenCalledTimes(2);
-  mounted.unmount(); await act(() => vi.advanceTimersByTimeAsync(10000)); expect(api.load).toHaveBeenCalledTimes(2); expect(vi.getTimerCount()).toBe(0);
-});
-
 describe("retired output attempts", () => {
   const attempt = { kind: "unified" as const, lastSeenAt: "2026-10-11T12:00:00.000Z", count: 4 };
   const banner = () => screen.queryByRole("region", { name: "An old test or unified OBS source is still connecting." });

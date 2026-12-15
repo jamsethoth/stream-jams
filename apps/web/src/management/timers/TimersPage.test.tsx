@@ -292,6 +292,46 @@ it("polls runtime state without overwriting edits and retains stale state until 
   expect(api.listStates).toHaveBeenCalledTimes(polls);
 });
 
+it("keeps a regenerated browser-source URL when an older poll resolves late", async () => {
+  vi.useFakeTimers();
+  const { api } = renderPage();
+  await act(async () => {});
+  const before = await api.listBrowserSources();
+  const after = before.map(source => source.url === null ? source : { ...source, url: source.url.replace("secret", "rotated") });
+  let finishPoll!: (sources: typeof before) => void;
+  vi.mocked(api.listBrowserSources).mockImplementationOnce(() => new Promise(resolve => { finishPoll = resolve; })).mockResolvedValue(after);
+  await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+  fireEvent.click(screen.getByRole("button", { name: "Expand browser sources" }));
+  fireEvent.click(screen.getByRole("button", { name: "Regenerate Landscape URL" }));
+  fireEvent.click(screen.getByRole("button", { name: "Regenerate URL" }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(api.regenerateBrowserSource).toHaveBeenCalledTimes(1);
+  await act(async () => { finishPoll(before); });
+  const writeText = vi.fn(async () => {});
+  vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+  try {
+    fireEvent.click(screen.getByRole("button", { name: /Copy Landscape/ }));
+    await act(async () => {});
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining("rotated"));
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it("keeps the reloaded state after a save when an older poll resolves late", async () => {
+  vi.useFakeTimers();
+  const { api } = renderPage();
+  await act(async () => {});
+  const running: TimerRunState = { status: "running", definitionId: definition.id, generation: "older", snapshot: definition, startedAtEpochMs: 1000, endsAtEpochMs: 61_000 };
+  let finishPoll!: (states: readonly TimerRunState[]) => void;
+  vi.mocked(api.listStates).mockImplementationOnce(() => new Promise(resolve => { finishPoll = resolve; }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+  fireEvent.click(screen.getByRole("button", { name: /Wear oven mitts/ }));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /^Save/ }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(api.update).toHaveBeenCalledTimes(1);
+  await act(async () => { finishPoll([running]); });
+  expect(within(screen.getByRole("article", { name: "Wear oven mitts timer" })).getByText("Idle")).toBeInTheDocument();
+});
+
 it("presents profile-aware browser source setup in a collapsed output band", async () => {
   const user = userEvent.setup(); const { api } = renderPage();
   const sources = await screen.findByRole("region", { name: "Browser sources" });

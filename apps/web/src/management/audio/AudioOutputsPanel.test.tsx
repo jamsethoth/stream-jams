@@ -188,15 +188,20 @@ describe("AudioOutputsPanel", () => {
     });
   });
 
-  it("waits for a stale scan, refreshes again, and locks mutations during save", async () => {
+  it("locks mutations during save, then refreshes without waiting for a stale scan whose late result is discarded", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup();
     let finishStalePoll: ((value: AudioOutputStatus) => void) | undefined;
+    let finishSave: (() => void) | undefined;
     const getStatus = vi.fn()
       .mockResolvedValueOnce(status())
       .mockImplementationOnce(() => new Promise((resolve) => { finishStalePoll = resolve; }))
       .mockResolvedValueOnce(status({ routes: [{ route: { id: "route-a", name: "Private mix", deviceId: "endpoint-a", deviceLabel: "USB headphones", autoFollowDeviceName: false }, state: "ready", automaticBindingState: "not-needed" }] }));
-    const api = createApi({ getStatus });
+    const saved = createApi().updateRoute;
+    const updateRoute = vi.fn((id: string, input: Parameters<AudioApi["updateRoute"]>[1]) => new Promise<Awaited<ReturnType<AudioApi["updateRoute"]>>>((resolve) => {
+      finishSave = () => { void saved(id, input).then(resolve); };
+    }));
+    const api = createApi({ getStatus, updateRoute });
     render(<AudioOutputsPanel audioApi={api} />);
     const name = await screen.findByLabelText("Output name");
     await user.clear(name);
@@ -209,8 +214,10 @@ describe("AudioOutputsPanel", () => {
     expect(screen.getByLabelText("New output name")).toBeDisabled();
     expect(screen.getByRole("button", { name: "Delete Headphones" })).toBeDisabled();
 
-    await act(async () => { finishStalePoll?.(status()); });
+    await act(async () => { finishSave?.(); });
     await waitFor(() => expect(getStatus).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(screen.getByLabelText("New output name")).toBeEnabled());
+    await act(async () => { finishStalePoll?.(status()); });
     await waitFor(() => expect(name).toHaveValue("Private mix"));
   });
 

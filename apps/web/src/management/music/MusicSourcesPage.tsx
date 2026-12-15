@@ -5,6 +5,7 @@ import { pearConfigurationSchema, type ActionableManagementError, type MusicMana
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ManagementErrorBanner } from "../foundation/ManagementErrorBanner.js";
 import { ManagementToast, type ManagementToastNotice } from "../foundation/ManagementToast.js";
+import { useStatusPoll } from "../foundation/use-status-poll.js";
 import type { ManagementApi } from "../management-api.js";
 import { useDirtyNavigationSource } from "../navigation/dirty-navigation.js";
 import { PearCertificateDialog } from "./PearCertificateDialog.js";
@@ -29,7 +30,6 @@ export function MusicSourcesPage({ api, initialProviderId }: { readonly api: Mus
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ActionableManagementError | null>(null);
-  const [refreshError, setRefreshError] = useState<ActionableManagementError | null>(null);
   const [notice, setNotice] = useState<ManagementToastNotice | null>(null);
   const generation = useRef(0);
   const detailGeneration = useRef(0);
@@ -37,16 +37,27 @@ export function MusicSourcesPage({ api, initialProviderId }: { readonly api: Mus
   const mounted = useRef(true);
   const pairRef = useRef<string | null>(null);
 
+  // A poll that starts after a page refresh supersedes that refresh, whichever settles first.
+  const loadStatus = useCallback(() => { statusGeneration.current += 1; return api.getMusicStatus(); }, [api]);
+  const { error: refreshError, invalidate: invalidateStatusPoll, markFresh: markStatusFresh } = useStatusPoll(loadStatus, {
+    intervalMs: 4_000,
+    immediate: false,
+    onValue: setStatus,
+    toError: (cause) => actionableError(cause, "Music status is stale", "Check the local service, then reconnect the selected source if needed.")
+  });
+
   const refresh = useCallback(async () => {
     const request = generation.current;
     const statusRequest = ++statusGeneration.current;
+    invalidateStatusPoll();
     const [nextProviders, nextStatus] = await Promise.all([api.listRegisteredProviders("music-source"), api.getMusicStatus()]);
     if (!mounted.current || request !== generation.current || statusRequest !== statusGeneration.current) return;
     setProviders(nextProviders);
     setStatus(nextStatus);
+    markStatusFresh();
     setSelectedId(current => current !== null && nextProviders.some(provider => provider.id === current)
       ? current : nextProviders.find(provider => provider.active)?.id ?? nextProviders[0]?.id ?? null);
-  }, [api]);
+  }, [api, invalidateStatusPoll, markStatusFresh]);
 
   useEffect(() => {
     mounted.current = true;
@@ -65,20 +76,6 @@ export function MusicSourcesPage({ api, initialProviderId }: { readonly api: Mus
     ); };
   }, [api]);
 
-  useEffect(() => {
-    let live = true;
-    let timer: number;
-    const poll = async () => {
-      if (document.visibilityState !== "hidden") {
-        const request = ++statusGeneration.current;
-        try { const next = await api.getMusicStatus(); if (live && request === statusGeneration.current) { setStatus(next); setRefreshError(null); } }
-        catch (cause) { if (live && request === statusGeneration.current) setRefreshError(actionableError(cause, "Music status is stale", "Check the local service, then reconnect the selected source if needed.")); }
-      }
-      if (live) timer = window.setTimeout(() => void poll(), 4_000);
-    };
-    timer = window.setTimeout(() => void poll(), 4_000);
-    return () => { live = false; window.clearTimeout(timer); };
-  }, [api]);
 
   useEffect(() => {
     if (selectedId === null || adding) return;
@@ -117,6 +114,7 @@ export function MusicSourcesPage({ api, initialProviderId }: { readonly api: Mus
     generation.current += 1;
     detailGeneration.current += 1;
     statusGeneration.current += 1;
+    invalidateStatusPoll();
     setBusy(false);
     setPairing(null);
     setValidation(null);
@@ -179,6 +177,7 @@ export function MusicSourcesPage({ api, initialProviderId }: { readonly api: Mus
     if (pairing?.status !== "approved" || validation?.valid !== true) return;
     const request = generation.current;
     statusGeneration.current += 1;
+    invalidateStatusPoll();
     setBusy(true); setError(null);
     try {
       if (adding || selected === null) {
@@ -206,6 +205,7 @@ export function MusicSourcesPage({ api, initialProviderId }: { readonly api: Mus
   async function runAction(action: () => Promise<unknown>, success: string) {
     const request = generation.current;
     statusGeneration.current += 1;
+    invalidateStatusPoll();
     setBusy(true); setError(null);
     try { await action(); if (request !== generation.current || !mounted.current) return; await refresh(); if (request === generation.current && mounted.current) setNotice({ tone: "success", message: success }); }
     catch (cause) { if (request === generation.current && mounted.current) setError(actionableError(cause, "Unable to update Music source", "Check the local service and retry.")); }

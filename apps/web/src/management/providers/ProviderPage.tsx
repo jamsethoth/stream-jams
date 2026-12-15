@@ -23,6 +23,7 @@ import { DirtyNavigationDialog } from "../foundation/DirtyNavigationDialog.js";
 import { ManagementModalSurface as ModalSurface, ManagementModalTitle } from "../foundation/ManagementModalSurface.js";
 import { StatusBadge, type StatusBadgeTone } from "../foundation/StatusBadge.js";
 import { formatCount, formatDateTime } from "../foundation/formatters.js";
+import { useStatusPoll } from "../foundation/use-status-poll.js";
 import type { ManagementApi, TwitchConnectionStatusView } from "../management-api.js";
 import { useDirtyNavigationSource, type DirtyNavigationSaveResult } from "../navigation/dirty-navigation.js";
 import "./provider-pages.css";
@@ -96,7 +97,6 @@ export function ProviderPage({
   const [savedSafety, setSavedSafety] = useState<TtsProviderSafetySettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [pageError, setPageError] = useState<ActionableManagementError | null>(null);
-  const [refreshError, setRefreshError] = useState<ActionableManagementError | null>(null);
   const [operationError, setOperationError] = useState<ActionableManagementError | null>(null);
   const [notice, setNotice] = useState<ManagementToastNotice | null>(null);
   const [setupOpen, setSetupOpen] = useState(openSetupOnLoad);
@@ -109,8 +109,38 @@ export function ProviderPage({
   const safetySavePending = useRef(false);
   const [safetyBusy, setSafetyBusy] = useState(false);
 
+  const loadLiveStatus = useMemo(
+    () => capability === "event-source" ? () => managementApi.listRegisteredProviders("event-source") : null,
+    [capability, managementApi]
+  );
+  const { error: refreshError, markFresh: markLiveStatusFresh } = useStatusPoll(loadLiveStatus, {
+    intervalMs: 5_000,
+    immediate: false,
+    toError: (error) => actionableError(
+      error,
+      "Unable to refresh live status",
+      "Check the local service and Diagnostics. Live status will retry automatically."
+    ),
+    onValue: (loaded) => {
+      setProviders(loaded);
+      setSelectedProviderId((current) =>
+        loaded.find((provider) => provider.id === current)?.id
+          ?? loaded.find((provider) => provider.active)?.id
+          ?? loaded[0]?.id
+          ?? null
+      );
+      setDetail((current) => {
+        if (current === null) return null;
+        const provider = loaded.find((candidate) => candidate.id === current.provider.id);
+        return provider === undefined ? current : { ...current, provider };
+      });
+    }
+  });
+
   const loadProviders = useCallback(async (preferredProviderId?: string) => {
     const loaded = await managementApi.listRegisteredProviders(capability);
+    // A poll started before this reload must not restore older provider state.
+    markLiveStatusFresh();
     setProviders(loaded);
     setSelectedProviderId((current) => {
       const preferred = preferredProviderId ?? current;
@@ -118,7 +148,7 @@ export function ProviderPage({
     });
     setPageError(null);
     setLoading(false);
-  }, [capability, managementApi]);
+  }, [capability, managementApi, markLiveStatusFresh]);
 
   useEffect(() => {
     let cancelled = false;
@@ -147,48 +177,6 @@ export function ProviderPage({
       cancelled = true;
     };
   }, [capability, copy.title, initialProviderId, managementApi]);
-
-  useEffect(() => {
-    if (capability !== "event-source") return;
-    let cancelled = false;
-    let refreshing = false;
-    const refresh = async () => {
-      if (refreshing) return;
-      refreshing = true;
-      try {
-        const loaded = await managementApi.listRegisteredProviders("event-source");
-        if (cancelled) return;
-        setProviders(loaded);
-        setSelectedProviderId((current) =>
-          loaded.find((provider) => provider.id === current)?.id
-            ?? loaded.find((provider) => provider.active)?.id
-            ?? loaded[0]?.id
-            ?? null
-        );
-        setDetail((current) => {
-          if (current === null) return null;
-          const provider = loaded.find((candidate) => candidate.id === current.provider.id);
-          return provider === undefined ? current : { ...current, provider };
-        });
-        setRefreshError(null);
-      } catch (error) {
-        if (!cancelled) {
-          setRefreshError(actionableError(
-            error,
-            "Unable to refresh live status",
-            "Check the local service and Diagnostics. Live status will retry automatically."
-          ));
-        }
-      } finally {
-        refreshing = false;
-      }
-    };
-    const interval = window.setInterval(() => void refresh(), 5_000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(interval);
-    };
-  }, [capability, managementApi]);
 
   useEffect(() => {
     if (openSetupOnLoad) setSetupOpen(true);
@@ -388,7 +376,10 @@ export function ProviderPage({
       </Group>
 
       {pageError === null ? null : <ManagementErrorBanner error={pageError} />}
-      {refreshError === null ? null : <ManagementErrorBanner error={refreshError} />}
+      {refreshError === null ? null : <>
+        <ManagementErrorBanner error={refreshError} />
+        <p role="status">Showing the last known provider status; it may be stale.</p>
+      </>}
       {operationError === null ? null : <ManagementErrorToast error={operationError} onDismiss={() => setOperationError(null)} />}
       {notice === null ? null : <ManagementToast notice={notice} onDismiss={() => setNotice(null)} />}
 

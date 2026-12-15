@@ -6,6 +6,7 @@ import { RetiredOutputsBanner, retiredOutputBannerVisible, useRetiredOutputDismi
 import { ManagementErrorBanner } from "../foundation/ManagementErrorBanner.js";
 import { ManagementErrorToast, ManagementToast, type ManagementToastNotice } from "../foundation/ManagementToast.js";
 import { formatModuleLabel } from "../foundation/presentation-labels.js";
+import { useStatusPoll } from "../foundation/use-status-poll.js";
 import { useDirtyNavigationSource } from "../navigation/dirty-navigation.js";
 import { defaultSurfaceSettingsApi, type ManagementSurfaceSettingsView, type SurfaceSettingsApi } from "./overlay-surfaces-api.js";
 import { SectionHeading } from "../foundation/ModulePageLayout.js";
@@ -29,41 +30,24 @@ export const OverlaySurfacesPanel = forwardRef<OverlaySurfacesPanelHandle, Overl
   { api = defaultSurfaceSettingsApi, embedded = false, onDirtyChange, manageNavigation = true, onSummaryChange }, ref
 ) {
   const [model, setModel] = useState<Model>({ view: null, drafts: new Map() });
-  const [loading, setLoading] = useState(true);
-  const [reload, setReload] = useState(0);
-  const [refreshError, setRefreshError] = useState<ActionableManagementError | null>(null);
   const [actionError, setActionError] = useState<ActionableManagementError | null>(null);
   const [notice, setNotice] = useState<ManagementToastNotice | null>(null);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const mounted = useRef(false);
   const version = useRef(0);
-  const loaded = useRef(false);
   const navigationSavingRef = useRef(false);
   const surfaceHeadings = useRef(new Map<string, HTMLHeadingElement>());
   const navigationErrorRef = useRef<ActionableManagementError | null>(null);
 
-  useEffect(() => {
-    mounted.current = true;
-    let cancelled = false; let refreshing = false;
-    version.current++;
-    const refresh = async (initial = false) => {
-      if (refreshing || busyRef.current || (!initial && document.visibilityState === "hidden")) return;
-      refreshing = true; const requestVersion = version.current;
-      try {
-        const view = await api.load();
-        if (cancelled || requestVersion !== version.current) return;
-        setModel(current => mergeView(current, view)); loaded.current = true; setRefreshError(null);
-      } catch (cause) {
-        if (!cancelled && requestVersion === version.current) setRefreshError(actionableError(cause, loaded.current ? "Overlay status could not be refreshed" : "Overlay settings could not be loaded", "Check the local service and retry. The last known settings are retained."));
-      } finally { refreshing = false; if (!cancelled) setLoading(false); }
-    };
-    void refresh(true);
-    const timer = window.setInterval(() => void refresh(), 5000);
-    const visible = () => { if (document.visibilityState === "visible") void refresh(); };
-    document.addEventListener("visibilitychange", visible);
-    return () => { cancelled = true; mounted.current = false; window.clearInterval(timer); document.removeEventListener("visibilitychange", visible); };
-  }, [api, reload]);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const loadView = useCallback(() => api.load(), [api]);
+  const { loading, error: refreshError, refresh, invalidate, markFresh } = useStatusPoll(loadView, {
+    intervalMs: 5_000,
+    canPoll: () => !busyRef.current,
+    onValue: (view) => setModel(current => mergeView(current, view)),
+    toError: (cause, hasValue) => actionableError(cause, hasValue ? "Overlay status could not be refreshed" : "Overlay settings could not be loaded", "Check the local service and retry. The last known settings are retained.")
+  });
 
   const dirtyDrafts = [...model.drafts.values()].filter(draft => !same(draft, model.view?.surfaces.find(surface => surface.id === draft.id)));
   const dirty = dirtyDrafts.length > 0;
@@ -84,12 +68,12 @@ export const OverlaySurfacesPanel = forwardRef<OverlaySurfacesPanelHandle, Overl
     if (busyRef.current) return false;
     if (values.length === 0) return true;
     busyRef.current = true; setBusy(true); setActionError(null); setNotice(null);
-    const requestVersion = ++version.current;
+    const requestVersion = ++version.current; invalidate();
     try {
       for (const value of values) {
         const response = await api.save(toUpdate(value));
         if (!mounted.current || requestVersion !== version.current) return false;
-        setModel(current => mergeView(current, response, value.id)); setRefreshError(null);
+        setModel(current => mergeView(current, response, value.id)); markFresh();
         const warning = (response.desktop.state === "failed" || response.desktop.state === "unavailable");
         setNotice({ tone: warning ? "warning" : "success", message: warning ? "Desktop settings saved; output needs attention." : "Desktop overlay settings saved.", ...(warning && response.desktop.message !== null ? { detail: response.desktop.message } : {}) });
       }
@@ -100,7 +84,7 @@ export const OverlaySurfacesPanel = forwardRef<OverlaySurfacesPanelHandle, Overl
       if (mounted.current && !navigationSavingRef.current) setActionError(failure);
       return false;
     } finally { busyRef.current = false; if (mounted.current) setBusy(false); }
-  }, [api]);
+  }, [api, invalidate, markFresh]);
   const saveAll = useCallback(() => saveValues([...model.drafts.values()].filter(draft => !same(draft, model.view?.surfaces.find(surface => surface.id === draft.id)))), [model, saveValues]);
   const saveForNavigation = useCallback(async () => {
     navigationSavingRef.current = true; navigationErrorRef.current = null; setActionError(null);
@@ -123,11 +107,11 @@ export const OverlaySurfacesPanel = forwardRef<OverlaySurfacesPanelHandle, Overl
   }
   async function retry() {
     if (busyRef.current) return;
-    busyRef.current = true; setBusy(true); setActionError(null); setNotice(null); const requestVersion = ++version.current;
+    busyRef.current = true; setBusy(true); setActionError(null); setNotice(null); const requestVersion = ++version.current; invalidate();
     try {
       const response = await api.retry();
       if (!mounted.current || requestVersion !== version.current) return;
-      setModel(current => mergeView(current, response)); setRefreshError(null);
+      setModel(current => mergeView(current, response)); markFresh();
       setNotice({ tone: response.desktop.state === "ready" ? "success" : "warning", message: response.desktop.state === "ready" ? "Desktop output is ready for future alerts." : "Desktop output still needs attention.", detail: response.desktop.message ?? "Retry used the saved desktop settings." });
     } catch (cause) { if (mounted.current) setActionError(actionableError(cause, "Desktop output could not be retried", "Check the saved display binding and local service, then retry.")); }
     finally { busyRef.current = false; if (mounted.current) setBusy(false); }
@@ -137,7 +121,7 @@ export const OverlaySurfacesPanel = forwardRef<OverlaySurfacesPanelHandle, Overl
   return <section className="overlay-surfaces" id="overlay-surfaces" {...(embedded ? { "aria-label": "Overlay surfaces" } : { "aria-labelledby": "overlay-surfaces-heading" })}>
     {embedded ? <p className="module-section-description">Choose where modules appear and their order. Save each surface to apply changes.</p> : <SectionHeading level={3} id="overlay-surfaces-heading" title="Overlay surfaces" description="Choose where modules appear and their order. Save each surface to apply changes." />}
     {loading && view === null ? <p role="status">Loading overlay surfaces…</p> : null}
-    {refreshError === null ? null : <div><ManagementErrorBanner error={refreshError} /><Button type="button" disabled={busy} onClick={() => { setLoading(true); setReload(value => value + 1); }}>Refresh overlay settings</Button>{view === null ? null : <p>Showing last known status; it may be stale.</p>}</div>}
+    {refreshError === null ? null : <div><ManagementErrorBanner error={refreshError} /><Button type="button" disabled={busy} onClick={() => void refresh()}>Refresh overlay settings</Button>{view === null ? null : <p>Showing last known status; it may be stale.</p>}</div>}
     {view !== null && view.surfaces.length === 0 ? <p>No overlay surfaces are configured.</p> : null}
     {showRetiredBanner ? <RetiredOutputsBanner attempts={retiredAttempts} onDismiss={dismissRetired} /> : null}
     {view?.surfaces.map(saved => {

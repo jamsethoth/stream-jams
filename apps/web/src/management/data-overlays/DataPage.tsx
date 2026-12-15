@@ -1,10 +1,11 @@
 import { Button, Checkbox, Group, NativeSelect, Stack, Table, TextInput } from "@mantine/core";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { dataOverlayLimits, type ActionableManagementError, type DataGoal, type DataOverlayState, type DataValue } from "@stream-jams/core";
 import { defaultDataOverlaysApi, type DataOverlaysApi } from "./data-overlays-api.js";
 import { ModuleSection } from "../foundation/ModulePageLayout.js";
 import { ManagementErrorToast, ManagementToast, type ManagementToastNotice } from "../foundation/ManagementToast.js";
 import { actionableError } from "../foundation/actionable-error.js";
+import { useStatusPoll } from "../foundation/use-status-poll.js";
 import { ManagementModalSurface, ManagementModalTitle } from "../foundation/ManagementModalSurface.js";
 import { useDirtyNavigationSource } from "../navigation/dirty-navigation.js";
 import { ManagementHttpError } from "../management-http-client.js";
@@ -15,7 +16,6 @@ export function DataPage({ api = defaultDataOverlaysApi, twitchSourcesApi }: {
     readonly twitchSourcesApi?: TwitchDataSourcesApi | undefined;
 }) {
     const [state, setState] = useState<DataOverlayState | null>(null);
-    const [error, setError] = useState<string | null>(null);
     const [actionError, setActionError] = useState<ActionableManagementError | null>(null);
     const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
     const [notice, setNotice] = useState<ManagementToastNotice | null>(null);
@@ -43,50 +43,24 @@ export function DataPage({ api = defaultDataOverlaysApi, twitchSourcesApi }: {
     } | null>(null);
     const editingSource = editing?.type === "value" && state?.values.find(value => value.id === editing.id)?.source !== undefined;
     const editingNativeGoal = editing?.type === "goal" && state?.goals.find(goal => goal.id === editing.id)?.source !== undefined;
-    async function load() { try {
-        setState(await api.getState());
-        setError(null);
-    }
-    catch (cause) {
-        setError(message(cause));
-    } }
-    useEffect(() => {
-        let alive = true;
-        let refreshing = false;
-        async function refresh() {
-            if (refreshing || pending.current || document.visibilityState === "hidden")
-                return;
-            refreshing = true;
-            try {
-                const next = await api.getState();
-                if (alive) {
-                    setState(current => current !== null && current.revision > next.revision ? current : next);
-                    setError(null);
-                }
-            }
-            catch (cause) {
-                if (alive)
-                    setError(`Current content may be stale. ${message(cause)}`);
-            }
-            finally {
-                refreshing = false;
-            }
-        }
-        void refresh();
-        const interval = window.setInterval(() => void refresh(), 5000);
-        document.addEventListener("visibilitychange", refresh);
-        return () => { alive = false; window.clearInterval(interval); document.removeEventListener("visibilitychange", refresh); };
-    }, [api]);
+    const loadState = useCallback(() => api.getState(), [api]);
+    const { error, refresh, invalidate, markFresh } = useStatusPoll(loadState, {
+        intervalMs: 5_000,
+        canPoll: () => !pending.current,
+        onValue: next => setState(current => current !== null && current.revision > next.revision ? current : next),
+        toError: cause => `Current content may be stale. ${message(cause)}`
+    });
     const mutate = useCallback(async (work: () => Promise<DataOverlayState>, close = true, navigation = false) => {
         if (pending.current || sourcePending.current)
             return false;
         pending.current = true;
+        invalidate();
         setBusy(true);
-        setError(null);
         setActionError(null);
         setNotice(null);
         try {
             setState(await work());
+            markFresh();
             if (close) {
                 setEditing(null);
                 setDeleting(null);
@@ -104,7 +78,7 @@ export function DataPage({ api = defaultDataOverlaysApi, twitchSourcesApi }: {
             pending.current = false;
             setBusy(false);
         }
-    }, []);
+    }, [invalidate, markFresh]);
     const save = useCallback(async (navigation = false) => {
         if (editing === null)
             return true;
@@ -144,7 +118,6 @@ export function DataPage({ api = defaultDataOverlaysApi, twitchSourcesApi }: {
         id: string;
         name: string;
     }) {
-        setError(null);
         setActionError(null);
         setFieldErrors({});
         setEditing({ type, id: item?.id ?? null });
@@ -174,7 +147,7 @@ export function DataPage({ api = defaultDataOverlaysApi, twitchSourcesApi }: {
     }
     return <Stack className="data-management" gap="lg">
     <p>Manage reusable definitions here. Current content is read-only; change live content in <a href="/operator">Operator</a>.</p>
-    {error === null ? null : <div role="alert">{error}<Button variant="default" disabled={busy} onClick={() => void load()}>Reload Data</Button>
+    {error === null ? null : <div role="alert">{error}<Button variant="default" disabled={busy} onClick={() => void refresh()}>Reload Data</Button>
     </div>}
     {notice === null ? null : <ManagementToast notice={notice} onDismiss={() => setNotice(null)}/>}
     {actionError === null || deleting !== null ? null : <ManagementErrorToast error={actionError} onDismiss={() => setActionError(null)}/>}
@@ -208,7 +181,7 @@ export function DataPage({ api = defaultDataOverlaysApi, twitchSourcesApi }: {
             <Table.Td>
               <Group>
                 <Button variant="default" disabled={busy || editing !== null} onClick={() => edit("value", value)}>Edit {value.name}</Button>
-                <Button color="red" variant="light" disabled={busy || editing !== null} onClick={() => { setError(null); setDeleting({ type: "value", id: value.id, name: value.name }); }}>Delete {value.name}</Button>
+                <Button color="red" variant="light" disabled={busy || editing !== null} onClick={() => { setDeleting({ type: "value", id: value.id, name: value.name }); }}>Delete {value.name}</Button>
               </Group>
             </Table.Td>
           </Table.Tr>)}</Table.Tbody>
@@ -218,14 +191,14 @@ export function DataPage({ api = defaultDataOverlaysApi, twitchSourcesApi }: {
         {state.goals.length === 0 ? <p>No goals yet. Goals require an integer value.</p> : state.goals.map(goal => <Group key={goal.id}>
           <span>{goal.name} · {state.values.find(value => value.id === goal.valueId)?.name} · {goal.mode} · target {goal.mode === "fixed-target" ? goal.target : goal.baseline + goal.additionalAmount} · {definitionReferences(state, "goal", goal.id).join(", ") || "No references"}</span>
           <Button variant="default" disabled={busy || editing !== null} onClick={() => edit("goal", goal)}>Edit {goal.name}</Button>
-          <Button color="red" variant="light" disabled={busy || editing !== null} onClick={() => { setError(null); setDeleting({ type: "goal", id: goal.id, name: goal.name }); }}>Delete {goal.name}</Button>
+          <Button color="red" variant="light" disabled={busy || editing !== null} onClick={() => { setDeleting({ type: "goal", id: goal.id, name: goal.name }); }}>Delete {goal.name}</Button>
         </Group>)}
       </ModuleSection>
       <ModuleSection title="Reset groups" label="Reset groups" actions={<Button disabled={busy || editing !== null} onClick={() => edit("group")}>Add reset group</Button>}>
         {state.resetGroups.length === 0 ? <p>No reset groups yet.</p> : state.resetGroups.map(group => <Group key={group.id}>
           <span>{group.name} · {state.values.filter(value => value.resetGroupId === group.id).length} members</span>
           <Button variant="default" disabled={busy || editing !== null} onClick={() => edit("group", group)}>Edit {group.name}</Button>
-          <Button color="red" variant="light" disabled={busy || editing !== null} onClick={() => { setError(null); setDeleting({ type: "group", id: group.id, name: group.name }); }}>Delete {group.name}</Button>
+          <Button color="red" variant="light" disabled={busy || editing !== null} onClick={() => { setDeleting({ type: "group", id: group.id, name: group.name }); }}>Delete {group.name}</Button>
         </Group>)}
       </ModuleSection>
     </>}
