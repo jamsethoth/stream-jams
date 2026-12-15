@@ -48,18 +48,20 @@ The following table preserves the October 5 reconciliation and records current d
 
 The October 11, 2026 UTC reconciliation archived three completed changes with the `2026-10-11-` prefix. The Pear re-pair fix and the NSIS installer switch synchronized their deltas into [Music source providers](../openspec/specs/music-source-providers/spec.md) and [Windows desktop runtime](../openspec/specs/windows-desktop-runtime/spec.md). The browser/desktop output layouts change was archived without a spec update because its slices had already synchronized canonical requirements, and the canonical specs carry newer scenarios its deltas lack.
 
-Seven changes remain active:
+The Data overlay changes were archived on December 15, 2026: [canvases and shared values](../openspec/changes/archive/2026-12-15-add-custom-data-overlays/tasks.md), [Twitch data](../openspec/changes/archive/2026-12-15-add-twitch-overlay-data/tasks.md) and [templates](../openspec/changes/archive/2026-12-15-add-data-overlay-templates/tasks.md). Their canonical specs were already synchronized. Real Twitch, OBS and desktop-over-game acceptance is recorded in [live Creator Goals](verification/live-creator-goals.md#real-acceptance-2026-12-13-and-2026-12-14). Data event rules remain active.
+
+Eight changes remain active:
 
 | Change | Remaining work |
 | --- | --- |
 | [add-live-music-layout-preview](../openspec/changes/add-live-music-layout-preview/tasks.md) | Implemented (PR #180); only task 3.4, the maintainer's Windows check that the preview follows Pear playback, is open |
+| [add-timer-stack-direction](../openspec/changes/add-timer-stack-direction/tasks.md) | Implemented (PR #185); only task 3.4, the maintainer's OBS and desktop check of a bottom-to-top stack, is open |
+| [add-videos-shadow](../openspec/changes/add-videos-shadow/tasks.md) | Implemented (PR #188); only task 4.3, the maintainer's OBS and desktop check of the shadow and caption, is open |
+| [add-streamerbot-named-triggers](../openspec/changes/add-streamerbot-named-triggers/proposal.md) | Streamer.bot named triggers for alerts, effects and timers; spec only, not implemented |
 | [add-event-source-maintenance](../openspec/changes/add-event-source-maintenance/proposal.md) | Edit, replace and delete event sources (BL-067); spec only, awaiting review |
 | [add-discord-voice-overlay](../openspec/changes/add-discord-voice-overlay/proposal.md) | Discord voice overlay with a setup wizard for the streamer's own Discord application (BL-111); spec only, awaiting review |
 | [add-main-branch-changelog](../openspec/changes/add-main-branch-changelog/tasks.md) | Unimplemented proposal, 22 unchecked tasks; no root changelog or enforcing workflow |
-| [add-custom-data-overlays](../openspec/changes/add-custom-data-overlays/tasks.md) | Slice 1 implemented, canonical specs synchronized and automated gates passed; physical OBS/desktop acceptance unperformed |
 | [add-data-overlay-event-rules](../openspec/changes/add-data-overlay-event-rules/tasks.md) | Bus prerequisite available after October 11 main merge; rules ready for implementation, while Streamer.bot globals still need real fixtures |
-| [add-twitch-overlay-data](../openspec/changes/add-twitch-overlay-data/tasks.md) | Follower polling/hints and live Creator Goals implemented; [integration evidence](verification/live-creator-goals.md), [latest main reconciliation](verification/data-overlays-latest-main-merge.md); real-account acceptance pending |
-| [add-data-overlay-templates](../openspec/changes/add-data-overlay-templates/tasks.md) | Slice 4 implemented with starters, atomic mapping, saved templates, insertion and missing-image repair; canonical specs and automated verification complete |
 
 Persistent event timer recovery and correction requirements are now in [the canonical capability](../openspec/specs/persistent-event-timers/spec.md). The base Timer change is now [archived](../openspec/changes/archive/2026-10-05-add-timer-overlay-module/tasks.md) after the [focused packaged output/cue matrix](verification/timers.md#focused-packaged-timer-output-acceptance-2026-10-05) passed. Its base capabilities are synchronized into [Timer overlay](../openspec/specs/timer-overlay-module/spec.md) and [Timer automation](../openspec/specs/timer-automation-api/spec.md) specifications; the original idle-on-restart wording was reconciled with implemented paused recovery. Physical HTTP-button testing was user-confirmed, and Stream Deck plugin/profile certification remains outside Stream Jams scope.
 

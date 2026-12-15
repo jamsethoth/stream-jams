@@ -7,9 +7,9 @@ This change is the first of four reviewable slices of BL-055. It delivers a usab
 | Slice | Change | Adds |
 | --- | --- | --- |
 | 1 | `add-custom-data-overlays` (this change) | Values, goals, reset groups, canvases, outputs, Operator controls, backup |
-| 2 | [`add-data-overlay-event-rules`](../add-data-overlay-event-rules/proposal.md) | Rules that consume the central event bus (BL-025), plus Streamer.bot globals |
-| 3 | [`add-twitch-overlay-data`](../add-twitch-overlay-data/proposal.md) | Twitch follower total and Creator Goals |
-| 4 | [`add-data-overlay-templates`](../add-data-overlay-templates/proposal.md) | Bundled and saved canvas templates |
+| 2 | [`add-data-overlay-event-rules`](../../add-data-overlay-event-rules/proposal.md) | Rules that consume the central event bus (BL-025), plus Streamer.bot globals |
+| 3 | [`add-twitch-overlay-data`](../2026-12-15-add-twitch-overlay-data/proposal.md) | Twitch follower total and Creator Goals |
+| 4 | [`add-data-overlay-templates`](../2026-12-15-add-data-overlay-templates/proposal.md) | Bundled and saved canvas templates |
 
 Slices 2, 3 and 4 depend on this change and are independent of each other. Slice 2 also depends on the central event bus change: data overlays read events only from that bus and have no event intake of their own.
 

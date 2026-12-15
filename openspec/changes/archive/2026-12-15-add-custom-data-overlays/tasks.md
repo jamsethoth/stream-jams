@@ -35,7 +35,7 @@
 
 ## 7. Verification and handoff
 
-Final automated evidence is in the [scenario trace](../../../docs/verification/data-overlays-scenarios.md): full unit/script, strict type/build/lint, static Storybook and rebuilt disposable service/browser gates pass. Browser-hosted private renderer acceptance uses the actual built private bundle and real service projections. Physical OBS and Electron-window acceptance was not performed and is not inferred from these tests.
+Final automated evidence is in the [scenario trace](../../../../docs/verification/data-overlays-scenarios.md): full unit/script, strict type/build/lint, static Storybook and rebuilt disposable service/browser gates pass. Browser-hosted private renderer acceptance uses the actual built private bundle and real service projections. Physical OBS and Electron-window acceptance was not performed and is not inferred from these tests. Update: it was performed later, on [2026-12-13 and 2026-12-14](../../../../docs/verification/live-creator-goals.md#real-acceptance-2026-12-13-and-2026-12-14).
 
 - [x] 7.1 Add disposable-service Playwright acceptance for two canvases sharing a counter, Operator controls, group reset, preview isolation and reference-safe deletion.
 - [x] 7.2 Run lint, typecheck, tests, build, Storybook interaction and accessibility, Playwright and strict OpenSpec validation.

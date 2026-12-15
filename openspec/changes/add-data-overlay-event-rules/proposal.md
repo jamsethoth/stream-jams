@@ -1,6 +1,6 @@
 ## Why
 
-Slice 1 ([`add-custom-data-overlays`](../add-custom-data-overlays/proposal.md)) gives streamers shared values they change by hand. Most counters should move on their own: subs received, deaths in a game, a "latest supporter" label.
+Slice 1 ([`add-custom-data-overlays`](../archive/2026-12-15-add-custom-data-overlays/proposal.md)) gives streamers shared values they change by hand. Most counters should move on their own: subs received, deaths in a game, a "latest supporter" label.
 
 Jams decided on 2026-10-08:
 

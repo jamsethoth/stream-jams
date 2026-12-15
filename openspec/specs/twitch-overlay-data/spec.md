@@ -26,7 +26,7 @@ The system SHALL provide an explicitly configured read-only follower-total value
 - **THEN** the source schedules authoritative refresh subject to the ten-second throttle and provider rate deadlines
 
 ### Requirement: Rate-limit-aware follower polling
-Follower refresh SHALL back off exponentially on failed responses and honor Twitch's rate-limit reset or retry-after deadline. The nominal retry delay SHALL cap at five minutes, but a later provider deadline SHALL take precedence. A failure after successful validation SHALL mark the source stale until the next success; an initial validation failure SHALL keep it hidden.
+Follower refresh SHALL back off exponentially on failed responses and honor Twitch's rate-limit reset or retry-after deadline. The nominal retry delay SHALL cap at five minutes, but a later provider deadline SHALL take precedence. A failure after successful validation SHALL mark the source stale until the next success; an initial validation failure SHALL keep it hidden. A follower total or Creator Goal confirmed since startup SHALL stay stale, not invalid, while an EventSub interruption, a same-account reconnection or a newly added source makes it fetch again. Startup, an account change and a backup restore SHALL keep values hidden until their first successful fetch.
 
 #### Scenario: Rate limited
 - **WHEN** Twitch returns 429 with a reset 30 seconds away
@@ -35,6 +35,10 @@ Follower refresh SHALL back off exponentially on failed responses and honor Twit
 #### Scenario: Provider deadline exceeds the nominal cap
 - **WHEN** Twitch requires waiting longer than five minutes
 - **THEN** the next attempt honors that later deadline without scheduling an immediate timer loop
+
+#### Scenario: Short interruption
+- **WHEN** EventSub reconnects mid-stream after a Creator Goal value was confirmed
+- **THEN** the value stays visible as stale until the new snapshot completes
 
 ### Requirement: Goal scope does not affect alerts
 `channel:read:goals` SHALL be an optional capability scope. An account without it SHALL keep existing required-scope event intake, and goal readiness SHALL show reauthorization guidance. Optional goal subscription failures SHALL preserve alert intake. Temporary failures SHALL retry with bounded backoff; authorization failures SHALL require reauthorization.
