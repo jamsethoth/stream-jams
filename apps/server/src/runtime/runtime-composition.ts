@@ -190,7 +190,6 @@ import {
   type TwitchEventSubSocket
 } from "../modules/twitch/twitch-eventsub-client.js";
 import {
-  ingestTwitchEventSubNotification,
   TwitchEventSource,
   type TwitchEventSourceDiagnostic
 } from "../modules/twitch/twitch-event-source.js";
@@ -206,7 +205,12 @@ import { SqliteTwitchAccountRepository } from "../modules/twitch/sqlite-twitch-a
 import { NodePortAvailabilityChecker, type PortAvailabilityChecker } from "../server/port-availability.js";
 import { OverlayGateway } from "../websocket/overlay-gateway.js";
 import { syncEventSourceRuntimes } from "./event-source-runtime-coordinator.js";
-import type { EventSource, EventSourceState } from "../modules/events/event-source.js";
+import type {
+  EventSource,
+  EventSourceIntake,
+  EventSourceState,
+  EventSourceStatusReason
+} from "../modules/events/event-source.js";
 import { ModuleOutputSync, selectModuleOutputClients } from "./module-output-sync.js";
 import { onceAsync } from "./once-async.js";
 import { trackRuntimeTask } from "./tracked-runtime-task.js";
@@ -1098,6 +1102,9 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     generateReferenceId: generateEventSourceReferenceId,
     onDiagnostic: (entry) => writeEventSourceFailureDiagnostic(runtimeLogger, "events", "event-intake", entry)
   });
+  const eventSourceIntake: EventSourceIntake = {
+    run: (work) => maintenanceGate.runIntake(() => work(eventIntakeService))
+  };
   const streamerBotEventSource = new StreamerBotEventSource({
     repository: providerRegistrationRepository,
     secretStore,
@@ -1111,12 +1118,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
         now
       });
     },
-    intake: {
-      ingestNormalizedEvent: (event, effectTriggers) =>
-        maintenanceGate.runIntake(() => eventIntakeService.ingestNormalizedEvent(event, effectTriggers)),
-      ingestEffectTriggers: (eventId, triggers, payload) =>
-        maintenanceGate.runIntake(() => eventIntakeService.ingestEffectTriggers(eventId, triggers, payload))
-    },
+    intake: eventSourceIntake,
     generateReferenceId: generateEventSourceReferenceId,
     consumerExternalEvents: eventBus.externalPayloadIdentities(),
     onDiagnostic: (entry) => writeStreamerBotEventSourceDiagnostic(runtimeLogger, entry),
@@ -1126,13 +1128,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
   const twitchEventSubClient = new TwitchEventSubClient({
     apiClient: options.twitchEventSubApiClient ?? new DefaultTwitchEventSubApiClient(),
     socketFactory: options.twitchEventSubSocketFactory ?? createNodeWebSocket,
-    onNotification: async (message) => {
-      if (await providerRegistrationRepository.findActiveByKind("twitch") === null) {
-        return;
-      }
-      // The gate refuses intake during maintenance before the source sees the notification, so a refusal is not an intake outcome.
-      await maintenanceGate.runIntake(() => twitchEventSource.handleNotification(message));
-    },
+    onNotification: (message): Promise<void> => twitchEventSource.handleNotification(message),
     onStatusChanged: status => twitchDataSourceRef.current?.eventSubStatusChanged(status),
     onAuthorizationFailure: async () => {
       const authService = twitchAuthServiceRef.current;
@@ -1148,7 +1144,7 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     registrations: providerRegistrationRepository,
     clientId: twitchClientId,
     eventSubClient: twitchEventSubClient,
-    ingest: (message) => ingestTwitchEventSubNotification(eventIntakeService, message),
+    intake: eventSourceIntake,
     generateReferenceId: generateEventSourceReferenceId,
     onDiagnostic: (entry) => writeEventSourceFailureDiagnostic(runtimeLogger, "twitch", "twitch.runtime", entry),
     now,
@@ -1604,11 +1600,10 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
       const source = eventSources.find((candidate) => candidate.kind === provider.kind);
       if (source === undefined) return { liveStatus: "error", error: provider.error };
       const status = source.getStatus();
-      const warnings = source.getWarnings();
       return {
         liveStatus: toProviderLiveStatus(status.state),
         error: toEventSourceRuntimeError(provider.name, status),
-        warnings: { ...warnings, missingEventTypes: [...warnings.missingEventTypes] }
+        warnings: source.getWarnings()
       };
     },
     hasBrowserOutput: () => outputReadinessService.hasConfiguredAlertBrowserOutput(
@@ -2102,10 +2097,11 @@ export function toEventSourceRuntimeError(
     readonly message: string | null;
     readonly lastErrorAt: string | null;
     readonly referenceId: string | null;
+    readonly reason?: EventSourceStatusReason | undefined;
   }
 ): ActionableManagementError | null {
   if (toProviderLiveStatus(status.state) !== "error") return null;
-  const authorizationUpdateRequired = status.message === "Twitch authorization update required. Reconnect Twitch to grant the added event permissions.";
+  const authorizationUpdateRequired = status.reason === "authorization-update-required";
   return {
     summary: `${providerName} live status error`,
     cause: status.message ?? `${providerName} runtime reported an error.`,

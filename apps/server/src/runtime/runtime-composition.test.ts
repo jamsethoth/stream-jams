@@ -237,6 +237,7 @@ type RuntimeErrorConverter = (
     readonly message: string | null;
     readonly lastErrorAt: string | null;
     readonly referenceId: string | null;
+    readonly reason?: "authorization-update-required";
   }
 ) => ActionableManagementError | null;
 
@@ -271,6 +272,29 @@ describe("toEventSourceRuntimeError", () => {
         label: "Open diagnostics",
         route: "/manage/diagnostics?reference=ref-twitch-runtime"
       }
+    }));
+  });
+
+  it("asks for a Twitch reconnect when the status names an authorization update as the reason, not by its message", () => {
+    const message = "Twitch authorization update required. Reconnect Twitch to grant the added event permissions.";
+    expect(toEventSourceRuntimeError!("Main Twitch", {
+      state: "error",
+      message,
+      lastErrorAt: "2026-07-18T12:00:00.000Z",
+      referenceId: "ref-twitch-scopes",
+      reason: "authorization-update-required"
+    })).toEqual(expect.objectContaining({
+      cause: message,
+      nextStep: "Reconnect Twitch to grant the added event permissions."
+    }));
+
+    expect(toEventSourceRuntimeError!("Main Twitch", {
+      state: "error",
+      message,
+      lastErrorAt: "2026-07-18T12:00:00.000Z",
+      referenceId: "ref-twitch-scopes"
+    })).toEqual(expect.objectContaining({
+      nextStep: "Review the provider connection and reconnect it before retrying."
     }));
   });
 });
