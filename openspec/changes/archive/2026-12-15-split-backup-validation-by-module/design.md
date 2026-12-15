@@ -13,3 +13,9 @@ Validation runs on export, on the Settings summary, on preflight and before repl
 - **Parser errors are replaced by fixed text**, because the parser quotes the value it failed on.
 
 Rejected: a second hand-written rule set per module, which would still drift, and stopping at the first fault, which makes repairing an archive slow.
+
+## Restore order
+
+Restore inserts tables in the order of `backupParts`, so each part comes after the parts it refers to. Screen Effect sets come after the effects: the insert trigger puts a new effect in the active set, and during a restore there is none yet. A backup from before sets existed gets the Default set, and then every effect is added to it.
+
+Tables appear in the archive in this new order. The archive format doesn't depend on table order, and checksums sort the keys.

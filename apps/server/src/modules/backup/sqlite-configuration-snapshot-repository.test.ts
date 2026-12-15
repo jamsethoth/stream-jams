@@ -239,31 +239,31 @@ describe("SqliteConfigurationSnapshotRepository", () => {
     expect(Object.keys(snapshot.tables)).toEqual([
       "overlay_module_config",
       "overlay_surfaces",
+      "asset_metadata",
+      "asset_library_metadata",
+      "provider_registrations",
+      "audio_output_routes",
       "alert_collections",
       "alert_rules",
-      "asset_metadata",
-      "provider_registrations",
       "alert_rule_collections",
       "alert_rule_conditions",
       "alert_variants",
       "alert_set_metadata",
       "alert_rule_management_metadata",
-      "asset_library_metadata",
-      "audio_output_routes",
+      "alert_editor_documents",
       "timer_definitions",
       "timer_audio_routes",
-      "screen_effect_sets",
       "screen_effects",
-      "screen_effect_set_memberships",
       "screen_effect_variants",
       "screen_effect_bindings",
       "screen_effect_audio_routes",
       "module_playback_settings",
+      "screen_effect_sets",
+      "screen_effect_set_memberships",
       "event_bus_settings",
-      "alert_editor_documents",
+      "alert_moderation_settings",
       ...dataOverlayBackupTables,
-      "data_templates",
-      "alert_moderation_settings"
+      "data_templates"
     ]);
     expect(snapshot.tables.provider_registrations?.[0]).toMatchObject({
       id: "provider-twitch",
@@ -662,8 +662,9 @@ describe("SqliteConfigurationSnapshotRepository", () => {
     expect(repository.validate(configuration)).toEqual(expect.arrayContaining([
       expect.stringContaining("unsupported columns: credential"),
       expect.stringContaining("must contain exactly one row"),
-      expect.stringContaining("id must equal 1"),
-      expect.stringContaining("invalid moderation settings")
+      "alert_moderation_settings[0].id must equal 1.",
+      "alert_moderation_settings[0].rendered_strip_urls must be one of: 0, 1.",
+      "alert_moderation_settings[1].tts_max_length has the wrong value type."
     ]));
 
     const missing = {
@@ -932,7 +933,7 @@ describe("SqliteConfigurationSnapshotRepository", () => {
     const missingRoute = structuredClone(snapshot.tables);
     missingRoute.timer_audio_routes![0] = { ...missingRoute.timer_audio_routes![0]!, route_id: "missing-route" };
     expect(repository.validate({ appConfig: {}, ...snapshot, tables: missingRoute })).toContain(
-      'audio_output_routes does not contain route_id "missing-route" referenced by row 0.'
+      'timer_audio_routes[0].route_id references missing audio_output_routes "missing-route".'
     );
   });
 
@@ -1100,33 +1101,6 @@ describe("backup parts", () => {
     await sets.create({ id: "set-lower", name: "\u00e9t\u00e9" });
 
     expect(validateBackupTables(backupParts, new SqliteConfigurationSnapshotRepository(database.connection).snapshot().tables)).toEqual([]);
-  });
-
-  it("refuses every damaged archive that the hand-written checks refuse", { timeout: 120_000 }, () => {
-    const current = new SqliteConfigurationSnapshotRepository(database.connection);
-    const missed: string[] = [];
-    let refused = 0;
-    const compare = (name: string, damage: (candidate: Tables) => void) => {
-      const candidate = structuredClone(tables);
-      damage(candidate);
-      if (current.validate({ appConfig: {}, tables: candidate, providerReconnectMetadata: [], overlayOutputs: [] }).length === 0) return;
-      refused += 1;
-      if (validateBackupTables(backupParts, candidate).length === 0) missed.push(name);
-    };
-    for (const [table, rows] of Object.entries(tables)) {
-      compare(`${table} removed`, candidate => { delete candidate[table]; });
-      compare(`${table} emptied`, candidate => { candidate[table] = []; });
-      compare(`${table} first row repeated`, candidate => { candidate[table]!.push({ ...candidate[table]![0]! }); });
-      for (const [column, value] of Object.entries(rows[0]!)) {
-        compare(`${table}.${column} removed`, candidate => { delete candidate[table]![0]![column]; });
-        for (const broken of [null, "missing-id", -1, String(value)]) {
-          if (broken !== value) compare(`${table}.${column} = ${JSON.stringify(broken)}`, candidate => { candidate[table]![0]![column] = broken; });
-        }
-      }
-    }
-
-    expect(refused).toBeGreaterThan(400);
-    expect(missed).toEqual([]);
   });
 });
 

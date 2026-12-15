@@ -9,7 +9,7 @@ export const timerBackupPart: BackupPart = {
       columns: ["id", "label", "duration_ms", "icon_asset_id", "start_audio_asset_id", "end_audio_asset_id", "browser_source", "created_at", "updated_at", "event_rules_json"],
       json: ["event_rules_json"]
     },
-    { name: "timer_audio_routes", columns: ["timer_id", "route_id", "position"] }
+    { name: "timer_audio_routes", columns: ["timer_id", "route_id", "position"], orderBy: ["timer_id", "position", "route_id"] }
   ],
   check(scratch) {
     const timers = new SqliteTimerDefinitionRepository(scratch.database.connection);

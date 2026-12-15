@@ -13,6 +13,10 @@ export interface BackupTable {
   /** Written by hand, never read from the database, so a new column stays out of archives until someone decides. */
   readonly columns: readonly string[];
   readonly json?: readonly string[];
+  /** Row order in an archive. The first column, if left out. */
+  readonly orderBy?: readonly string[];
+  /** SQL that replaces a column's value on export, for values that mean nothing on another PC. */
+  readonly exported?: Readonly<Record<string, string>>;
   /** Archives may omit the table. The migrated database already holds its default rows. */
   readonly optional?: true;
   /** Columns that older archives of the current schema may omit. */

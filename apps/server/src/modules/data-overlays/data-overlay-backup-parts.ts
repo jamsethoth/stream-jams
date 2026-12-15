@@ -20,8 +20,8 @@ export const dataOverlayBackupPart: BackupPart = {
     { name: "data_values", columns: ["id", "name_key", "reset_group_id", "document"], json: ["document"], optional: true },
     { name: "data_goals", columns: ["id", "name_key", "value_id", "document"], json: ["document"], optional: true },
     { name: "data_canvases", columns: ["id", "name_key", "document"], json: ["document"], optional: true },
-    { name: "data_pins", columns: ["value_id", "position"], optional: true },
-    { name: "data_element_refs", columns: ["canvas_id", "element_id", "value_id", "goal_id", "asset_id"], optional: true }
+    { name: "data_pins", columns: ["value_id", "position"], orderBy: ["position"], optional: true },
+    { name: "data_element_refs", columns: ["canvas_id", "element_id", "value_id", "goal_id", "asset_id"], orderBy: ["canvas_id", "element_id"], optional: true }
   ],
   check(scratch) {
     const meta = scratch.tables.data_overlay_meta;
