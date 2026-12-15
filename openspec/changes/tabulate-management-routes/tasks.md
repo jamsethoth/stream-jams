@@ -19,4 +19,4 @@
 - [x] 3.1 Lint, typecheck, the web Vitest suite, and the build with the route bundle check.
 - [x] 3.2 Storybook gates and the Playwright navigation specs.
 - [x] 3.3 Live check on the dev instance with a throwaway home: every management section by navigation, and one deep link opened directly.
-- [x] 3.4 Raise the Operator bundle budget from 192 to 194 KiB gzip (main 189.35, this change 191.99; maintainer approved).
+- [x] 3.4 Raise the Operator bundle budget from 192 to 194 KiB gzip (main 189.35, this change 191.99) and the overlay budget from 151.75 to 153 KiB (main 151.38, this change 151.68); maintainer approved.
