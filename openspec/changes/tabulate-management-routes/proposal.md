@@ -20,7 +20,11 @@ Home, Alerts, Screen Effects, Alert safety and Diagnostics used to be in the mai
 
 The previous page now unmounts as soon as the user navigates. Before, opening a page whose chunk was still loading left the old page mounted but hidden.
 
+### Operator bundle budget
+
+The Operator budget moves from 192 to 194 KiB gzip (maintainer approved 2026-12-15). Operator loads the same modules as before, but separate page chunks split shared code into smaller chunks that compress less: 189.35 KiB on main, 191.99 KiB here.
+
 ## Left In Place
 
 - Paths, labels, titles, breadcrumbs, navigation order, deep links and the order of query params in built URLs.
-- Bundle budgets in `scripts/check-web-route-bundles.mjs`.
+- The overlay, bootstrap and management bundle budgets.
