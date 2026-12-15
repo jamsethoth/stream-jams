@@ -7,7 +7,7 @@
 - [x] 1.3 Test that every migrated table and column is listed or named as local.
 - [x] 1.4 Test that several faults in one row are all listed, also when a value is empty or unreadable.
 - [x] 1.5 Test that every damaged archive the hand-written checks refuse is refused by the parts.
-- [ ] 1.6 Lint, typecheck, test, build and an independent Codex review.
+- [x] 1.6 Lint, typecheck, test, build and an independent Codex review.
 
 ## 2. Switch over (second pull request)
 
