@@ -62,6 +62,7 @@
 - Keep a committed slice-specific implementation spec before or with implementation. Follow the matching OpenSpec workflow when `openspec/` is present.
 - Keep changes scoped; include positive, negative, edge, and failure tests. Add or update Playwright coverage for user-visible browser behavior.
 - Before PR creation, reconcile requirements against code/tests, close in-scope gaps, run required gates, and verify the rebuilt live workflow on the dev instance.
+- Before a PR is merged, validate its OpenSpec change, sync the specs and archive the change in the same PR. Only a change that intentionally spans several PRs stays active; its last PR archives it.
 
 ## Agent skills
 
