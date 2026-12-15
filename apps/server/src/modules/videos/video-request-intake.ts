@@ -16,6 +16,12 @@ export type VideoRequeueResult =
   | { readonly status: "accepted"; readonly item: VideoRequestItem }
   | { readonly status: "rejected"; readonly reason: Extract<VideoRequestRejection, "module-disabled" | "unsupported-source"> };
 
+/** The automation grant lacks the scope a video operation needs. */
+export class VideoScopeError extends Error {}
+
+/** The request names the retired Videos test queue. */
+export class RetiredVideoTestError extends Error {}
+
 export interface VideoRequestIntakeOptions {
   readonly admissions?: VideoBusAdmissionRepository;
   readonly queue: Pick<VideoQueueService, "submit" | "recentItem" | "requeue">;

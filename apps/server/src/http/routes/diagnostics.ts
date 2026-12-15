@@ -1,7 +1,7 @@
 import type { Logger } from "@stream-jams/core";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import type { DiagnosticsService } from "../../modules/diagnostics/diagnostics-service.js";
-import { DiagnosticsLimitError } from "../../modules/diagnostics/diagnostics-service.js";
+import { mapDomainErrors } from "../domain-error-table.js";
 import { sendHttpError } from "../errors.js";
 
 export interface DiagnosticsRouteDependencies {
@@ -14,7 +14,7 @@ export interface DiagnosticsRouteDependencies {
 export function registerDiagnosticsRoutes(app: FastifyInstance, dependencies: DiagnosticsRouteDependencies): void {
   const preHandler = [dependencies.managementRateLimitPreHandler, dependencies.managementAuthPreHandler];
 
-  app.get("/diagnostics", { preHandler }, async (request, reply) => {
+  app.get("/diagnostics", { preHandler }, mapDomainErrors("diagnostics", async (request, reply) => {
     const limit = parseLimit(request.query);
     if (limit === null) {
       return sendHttpError(reply, 400, {
@@ -23,21 +23,10 @@ export function registerDiagnosticsRoutes(app: FastifyInstance, dependencies: Di
       });
     }
 
-    try {
-      return await dependencies.diagnosticsService.getDiagnostics({ limit });
-    } catch (error) {
-      if (isDiagnosticsLimitError(error)) {
-        return sendHttpError(reply, 400, {
-          code: "INVALID_DIAGNOSTICS_LIMIT",
-          message: error.message
-        });
-      }
+    return await dependencies.diagnosticsService.getDiagnostics({ limit });
+  }));
 
-      throw error;
-    }
-  });
-
-  app.get("/diagnostics/export", { preHandler }, async (request, reply) => {
+  app.get("/diagnostics/export", { preHandler }, mapDomainErrors("diagnostics", async (request, reply) => {
     const limit = parseLimit(request.query);
     if (limit === null) {
       return sendHttpError(reply, 400, {
@@ -46,29 +35,18 @@ export function registerDiagnosticsRoutes(app: FastifyInstance, dependencies: Di
       });
     }
 
-    try {
-      reply.header("content-type", "application/json; charset=utf-8");
-      await dependencies.runtimeLogger?.info("Diagnostics export generated", {
-        module: "diagnostics",
-        source: "diagnostics.export",
-        correlationId: String(request.id),
-        processingId: null,
-        metadata: { debugExport: false, limit: limit ?? null }
-      });
-      return await dependencies.diagnosticsService.createExport({ limit });
-    } catch (error) {
-      if (isDiagnosticsLimitError(error)) {
-        return sendHttpError(reply, 400, {
-          code: "INVALID_DIAGNOSTICS_LIMIT",
-          message: error.message
-        });
-      }
+    reply.header("content-type", "application/json; charset=utf-8");
+    await dependencies.runtimeLogger?.info("Diagnostics export generated", {
+      module: "diagnostics",
+      source: "diagnostics.export",
+      correlationId: String(request.id),
+      processingId: null,
+      metadata: { debugExport: false, limit: limit ?? null }
+    });
+    return await dependencies.diagnosticsService.createExport({ limit });
+  }));
 
-      throw error;
-    }
-  });
-
-  app.post("/diagnostics/export/debug", { preHandler }, async (request, reply) => {
+  app.post("/diagnostics/export/debug", { preHandler }, mapDomainErrors("diagnostics", async (request, reply) => {
     const input = parseDebugExportInput(request.body);
     if (input === null) {
       return sendHttpError(reply, 400, {
@@ -77,32 +55,21 @@ export function registerDiagnosticsRoutes(app: FastifyInstance, dependencies: Di
       });
     }
 
-    try {
-      reply.header("content-type", "application/json; charset=utf-8");
-      await dependencies.runtimeLogger?.info("Diagnostics debug export generated", {
-        module: "diagnostics",
-        source: "diagnostics.export.debug",
-        correlationId: String(request.id),
-        processingId: null,
-        metadata: {
-          debugExport: true,
-          limit: input.limit ?? null,
-          runtimeLogLimit: input.runtimeLogLimit ?? null,
-          sinceHours: input.sinceHours ?? null
-        }
-      });
-      return await dependencies.diagnosticsService.createDebugExport(input);
-    } catch (error) {
-      if (isDiagnosticsLimitError(error)) {
-        return sendHttpError(reply, 400, {
-          code: "INVALID_DIAGNOSTICS_LIMIT",
-          message: error.message
-        });
+    reply.header("content-type", "application/json; charset=utf-8");
+    await dependencies.runtimeLogger?.info("Diagnostics debug export generated", {
+      module: "diagnostics",
+      source: "diagnostics.export.debug",
+      correlationId: String(request.id),
+      processingId: null,
+      metadata: {
+        debugExport: true,
+        limit: input.limit ?? null,
+        runtimeLogLimit: input.runtimeLogLimit ?? null,
+        sinceHours: input.sinceHours ?? null
       }
-
-      throw error;
-    }
-  });
+    });
+    return await dependencies.diagnosticsService.createDebugExport(input);
+  }));
 }
 
 function parseLimit(query: unknown): number | undefined | null {
@@ -120,10 +87,6 @@ function parseLimit(query: unknown): number | undefined | null {
   }
 
   return Number(limit);
-}
-
-export function isDiagnosticsLimitError(error: unknown): error is DiagnosticsLimitError {
-  return error instanceof DiagnosticsLimitError || (error instanceof Error && error.name === "DiagnosticsLimitError");
 }
 
 function parseDebugExportInput(body: unknown): {

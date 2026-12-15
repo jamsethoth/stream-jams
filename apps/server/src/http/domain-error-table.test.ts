@@ -1,14 +1,21 @@
 import { z } from "zod";
 import { describe, expect, it, vi } from "vitest";
 import {
+  DataOverlayError,
+  InvalidMediaImportError,
   InvalidModerationSettingsError,
   InvalidOverlayModuleConfigError,
   ScreenEffectSetError,
-  UnknownOverlayModuleError
+  TtsProviderFailureError,
+  UnknownOverlayModuleError,
+  UnknownTtsProviderError,
+  UnsupportedTtsOptionError
 } from "@stream-jams/core";
 import { createBaseServerApp } from "../app.js";
 import { domainErrorTable, mapDomainError, mapDomainErrors } from "./domain-error-table.js";
 import { HttpResponseError } from "./errors.js";
+import { DesktopConfigError } from "../config/desktop-config-service.js";
+import { PortUnavailableError, ServerConfigValidationError } from "../config/server-config-service.js";
 import { AlertAggregateConflictError } from "../modules/alerts/alert-aggregate-mutation-store.js";
 import {
   AlertManagedLiveImpactConfirmationRequiredError,
@@ -21,9 +28,19 @@ import {
   AlertVariationNameConflictError
 } from "../modules/alerts/alert-set-management-service.js";
 import { AssetLibraryInUseError, AssetLibraryNotFoundError } from "../modules/assets/asset-library-service.js";
+import {
+  AssetFileChangedError,
+  AssetFileNotFoundError,
+  AssetPathTraversalError,
+  AssetStreamCapacityError
+} from "../modules/assets/local-asset-store.js";
+import { MediaCapacityError, MediaUnavailableError } from "../modules/assets/local-media-service.js";
 import { AudioOutputError } from "../modules/audio/audio-output-error.js";
 import { AutomationControlError } from "../modules/automation/automation-control-service.js";
+import { AutomationCredentialError } from "../modules/automation/automation-credential-service.js";
 import { RuntimeMaintenanceUnavailableError } from "../modules/backup/runtime-maintenance-gate.js";
+import { DiagnosticsLimitError } from "../modules/diagnostics/diagnostics-service.js";
+import { EventBusInputRejectedError } from "../modules/events/event-bus.js";
 import { ManualSubmissionRejectedError } from "../modules/events/manual-event-service.js";
 import { MusicSourceNotFoundError } from "../modules/music/music-management-service.js";
 import { UnknownOverlayOutputError, UnrecoverableOverlayRouteKeyError } from "../modules/overlays/overlay-output-management-service.js";
@@ -45,6 +62,9 @@ import {
 import { ActiveTimerDefinitionError, TimerDefinitionNotFoundError } from "../modules/timers/timer-management-service.js";
 import { TimerGenerationConflictError } from "../modules/timers/timer-runtime-coordinator.js";
 import { TimerDefinitionReferenceError } from "../modules/timers/sqlite-timer-definition-repository.js";
+import { VideoQueueConflictError } from "../modules/videos/video-queue-repository.js";
+import { VideoQueueCommandError } from "../modules/videos/video-queue-service.js";
+import { RetiredVideoTestError, VideoScopeError } from "../modules/videos/video-request-intake.js";
 
 type Scope = keyof typeof domainErrorTable;
 
@@ -57,6 +77,11 @@ const zodError = (() => {
   return result.error;
 })();
 const providerMaintenance = '{"error":{"code":"PROVIDER_MAINTENANCE_ACTIVE","message":"Provider changes are unavailable during restore or shutdown. Wait for maintenance to finish, then retry."}}';
+const mediaCapacity = '{"error":{"code":"MEDIA_CAPACITY","message":"Media unavailable: capacity exhausted. Close unused previews or wait for playback to finish, then retry."}}';
+const mediaStreamCapacity = '{"error":{"code":"MEDIA_STREAM_CAPACITY","message":"Media stream capacity exhausted"}}';
+const assetFileNotFound = '{"error":{"code":"ASSET_FILE_NOT_FOUND","message":"Asset file not found"}}';
+const mediaUnavailable = '{"error":{"code":"MEDIA_UNAVAILABLE","message":"Media reference unavailable"}}';
+const overlayAssetNotFound = '{"error":{"code":"OVERLAY_ASSET_NOT_FOUND","message":"Overlay asset not found"}}';
 const providerNotFound = '{"error":{"code":"PROVIDER_REGISTRATION_NOT_FOUND","message":"The selected provider registration no longer exists. Refresh the provider list and try again."}}';
 
 // Each body is the exact JSON the route sent before the table existed, key order included.
@@ -99,6 +124,21 @@ const cases: readonly (readonly [Scope, unknown, number, string])[] = [
     409, '{"error":{"code":"ASSET_IN_USE","message":"This asset is still in use. Reassign the listed Alerts and Screen Effects before deleting it."},"impact":{"assetId":"asset-1","owners":[]}}'],
   ["asset-repair", new AssetLibraryNotFoundError("asset-1"), 404, '{"error":{"code":"ASSET_NOT_FOUND","message":"Asset \\"asset-1\\" was not found"}}'],
 
+  ["asset-file", new AssetFileChangedError(), 409, '{"error":{"code":"ASSET_FILE_CHANGED","message":"Asset file changed since import"}}'],
+  ["asset-file", new AssetStreamCapacityError(), 503, mediaStreamCapacity],
+  ["asset-file", new AssetPathTraversalError("../secret"), 400, '{"error":{"code":"ASSET_STORAGE_PATH_INVALID","message":"Asset storage path is invalid"}}'],
+  ["asset-file", new MediaCapacityError(), 503, mediaCapacity],
+  ["asset-file", new AssetFileNotFoundError("secret.png"), 404, assetFileNotFound],
+  ["asset-file", new MediaUnavailableError(), 404, assetFileNotFound],
+
+  ["asset-import", new InvalidMediaImportError("Unsupported media type"), 400, '{"error":{"code":"INVALID_ASSET_IMPORT","message":"Unsupported media type"}}'],
+
+  ["asset-preview", new MediaCapacityError(), 503, mediaCapacity],
+  ["asset-preview", new MediaUnavailableError(), 404, '{"error":{"code":"MEDIA_PREVIEW_UNAVAILABLE","message":"Preview unavailable. Reselect the asset and retry."}}'],
+
+  ["audio-outputs", new RuntimeMaintenanceUnavailableError("busy"),
+    409, '{"error":{"code":"AUDIO_MAINTENANCE_ACTIVE","message":"Audio changes and tests are temporarily unavailable during maintenance or shutdown.","nextStep":"Wait for maintenance to finish or restart the app, then retry.","routeIds":[],"references":[],"owners":[]}}'],
+
   ["automation", new AutomationControlError(403, "AUTOMATION_SCOPE_REQUIRED", "Missing scope."),
     403, '{"error":{"code":"AUTOMATION_SCOPE_REQUIRED","message":"Missing scope."}}'],
   ["automation", zodError,
@@ -110,6 +150,40 @@ const cases: readonly (readonly [Scope, unknown, number, string])[] = [
   ["automation", new RuntimeMaintenanceUnavailableError("busy"),
     409, '{"error":{"code":"AUTOMATION_MAINTENANCE_ACTIVE","message":"Configuration maintenance is active. Wait and refresh."}}'],
   ["automation", new UnknownPlaybackOwnerError("videos"), 404, '{"error":{"code":"AUTOMATION_MODULE_NOT_FOUND","message":"Playback module not found."}}'],
+
+  ["automation-pairing", new RuntimeMaintenanceUnavailableError("busy"),
+    409, '{"error":{"code":"AUTOMATION_MAINTENANCE_ACTIVE","message":"Configuration maintenance is active. Wait and refresh."}}'],
+  ["automation-pairing", new AutomationCredentialError(429, "AUTOMATION_PAIRING_LIMIT", "Too many pending pairing requests"),
+    429, '{"error":{"code":"AUTOMATION_PAIRING_LIMIT","message":"Too many pending pairing requests"}}'],
+  ["automation-pairing", zodError, 400, '{"error":{"code":"AUTOMATION_INVALID_INPUT","message":"Invalid automation input"}}'],
+
+  ["data-overlays", new DataOverlayError("NOT_FOUND", "Value not found"),
+    404, '{"error":{"code":"DATA_NOT_FOUND","message":"Value not found","references":[],"currentValue":null}}'],
+  ["data-overlays", new DataOverlayError("REFERENCED", "Value is in use", ["Canvas"], { id: "value-1" } as never),
+    409, '{"error":{"code":"DATA_REFERENCED","message":"Value is in use","references":["Canvas"],"currentValue":{"id":"value-1"}}}'],
+  ["data-overlays", new RuntimeMaintenanceUnavailableError("busy"),
+    409, '{"error":{"code":"DATA_MAINTENANCE_ACTIVE","message":"Data changes are unavailable during maintenance or shutdown."}}'],
+  ["data-overlays", new TypeError("Invalid value"), 400, '{"error":{"code":"INVALID_DATA_REQUEST","message":"Invalid data request"}}'],
+  ["data-overlays", zodError, 400, '{"error":{"code":"INVALID_DATA_REQUEST","message":"Invalid data request"}}'],
+
+  ["desktop-config", new DesktopConfigError(409, "DESKTOP_CONFIG_BUSY", "Try again."), 409, '{"error":{"code":"DESKTOP_CONFIG_BUSY","message":"Try again."}}'],
+
+  ["diagnostics", new DiagnosticsLimitError(500),
+    400, '{"error":{"code":"INVALID_DIAGNOSTICS_LIMIT","message":"Diagnostics limit must be a positive integer no greater than 500"}}'],
+  ["diagnostics", Object.assign(new Error("Too many"), { name: "DiagnosticsLimitError" }),
+    400, '{"error":{"code":"INVALID_DIAGNOSTICS_LIMIT","message":"Too many"}}'],
+
+  ["manual-events", new EventBusInputRejectedError("EVENT_RETIRED", "Retired.", "retired"), 410, '{"error":{"code":"EVENT_RETIRED","message":"Retired."}}'],
+  ["manual-events", new EventBusInputRejectedError("EVENT_INVALID", "Invalid."), 422, '{"error":{"code":"EVENT_INVALID","message":"Invalid."}}'],
+  ["manual-events", new ManualSubmissionRejectedError("forbidden", "ref_3"),
+    422, '{"error":{"code":"MANUAL_SIMULATION_REJECTED","message":"Manual submission was rejected. Review its action, permissions and references before submitting again. Reference ref_3."}}'],
+
+  ["media", new MediaCapacityError(), 503, mediaCapacity],
+  ["media", new AssetStreamCapacityError(), 503, mediaStreamCapacity],
+  ["media", new MediaUnavailableError(), 404, mediaUnavailable],
+  ["media", new AssetFileNotFoundError("secret.png"), 404, mediaUnavailable],
+  ["media", new AssetFileChangedError(), 404, mediaUnavailable],
+  ["media", new AssetPathTraversalError("../secret"), 404, mediaUnavailable],
 
   ["moderation", new InvalidModerationSettingsError(), 400, '{"error":{"code":"INVALID_MODERATION_SETTINGS","message":"Invalid moderation settings"}}'],
   ["moderation", new RuntimeMaintenanceUnavailableError("busy"),
@@ -123,6 +197,13 @@ const cases: readonly (readonly [Scope, unknown, number, string])[] = [
   ["music-credential", new ProviderRegistrationNotFoundError("provider-1"), 404, providerNotFound],
   ["music-credential", new ProviderActivationBlockedError(impact),
     409, '{"error":{"code":"PROVIDER_ACTIVATION_BLOCKED","message":"Provider activation is blocked by the active alert configuration"},"impact":{"marker":"impact"}}'],
+
+  ["overlay-assets", new MediaCapacityError(), 503, mediaCapacity],
+  ["overlay-assets", new AssetStreamCapacityError(), 503, mediaStreamCapacity],
+  ["overlay-assets", new MediaUnavailableError(), 404, overlayAssetNotFound],
+  ["overlay-assets", new AssetFileNotFoundError("secret.png"), 404, overlayAssetNotFound],
+  ["overlay-assets", new AssetFileChangedError(), 404, overlayAssetNotFound],
+  ["overlay-assets", new AssetPathTraversalError("../secret"), 404, overlayAssetNotFound],
 
   ["overlay-modules", new UnknownOverlayModuleError("alerts"),
     404, '{"error":{"code":"OVERLAY_MODULE_NOT_FOUND","message":"Unknown overlay module \\"alerts\\"","moduleId":"alerts"}}'],
@@ -161,6 +242,10 @@ const cases: readonly (readonly [Scope, unknown, number, string])[] = [
   ["screen-effects", new TypeError("Invalid Screen Effect ID"), 400, '{"error":{"code":"INVALID_SCREEN_EFFECT_REQUEST","message":"Invalid Screen Effect request"}}'],
   ["screen-effects", zodError, 400, '{"error":{"code":"INVALID_SCREEN_EFFECT_REQUEST","message":"Invalid Screen Effect request"}}'],
 
+  ["server-config", new ServerConfigValidationError([]), 400, '{"error":{"code":"INVALID_SERVER_CONFIG_UPDATE","message":"Invalid server config update"}}'],
+  ["server-config", new PortUnavailableError("127.0.0.1", 40000),
+    409, '{"error":{"code":"PORT_UNAVAILABLE","message":"Port 40000 is not available on 127.0.0.1","host":"127.0.0.1","port":40000}}'],
+
   ["timers", new RuntimeMaintenanceUnavailableError("busy"),
     409, '{"error":{"code":"TIMER_MAINTENANCE_ACTIVE","message":"Timer commands are unavailable during maintenance or shutdown. Wait for maintenance to finish or restart the app."}}'],
   ["timers", new TimerDefinitionNotFoundError("t-1"), 404, '{"error":{"code":"TIMER_NOT_FOUND","message":"Timer \\"t-1\\" was not found"}}'],
@@ -168,7 +253,27 @@ const cases: readonly (readonly [Scope, unknown, number, string])[] = [
   ["timers", new TimerDefinitionReferenceError("t-1", "icon", "asset-1", "Timer icon is unavailable"),
     409, '{"error":{"code":"TIMER_REFERENCE_UNAVAILABLE","message":"Timer icon is unavailable"}}'],
   ["timers", new TypeError("Invalid timer ID"), 400, '{"error":{"code":"INVALID_TIMER_REQUEST","message":"Invalid timer request"}}'],
-  ["timers", zodError, 400, '{"error":{"code":"INVALID_TIMER_REQUEST","message":"Invalid timer request"}}']
+  ["timers", zodError, 400, '{"error":{"code":"INVALID_TIMER_REQUEST","message":"Invalid timer request"}}'],
+
+  ["tts", new UnknownTtsProviderError("voice"), 400, '{"error":{"code":"UNKNOWN_TTS_PROVIDER","message":"Unknown TTS provider \\"voice\\""}}'],
+  ["tts", new UnsupportedTtsOptionError("voice", "rate", 2),
+    400, '{"error":{"code":"UNSUPPORTED_TTS_OPTION","message":"TTS provider \\"voice\\" does not support rate option \\"2\\""}}'],
+  ["tts", new TtsProviderFailureError("voice"),
+    502, '{"error":{"code":"TTS_PROVIDER_FAILURE","message":"TTS provider \\"voice\\" failed to create a playback instruction"}}'],
+
+  ["videos", new RetiredVideoTestError(),
+    410, '{"error":{"code":"VIDEO_TEST_RETIRED","message":"The isolated Videos test queue was retired. Refresh the live queue and use /videos/live; remove purpose selectors before submitting explicitly."}}'],
+  ["videos", new ManualSubmissionRejectedError("forbidden", "ref_4"),
+    403, '{"error":{"code":"MANUAL_SUBMISSION_REJECTED","message":"Manual submission was rejected. Review its action, permissions and references before submitting again.","referenceId":"ref_4"}}'],
+  ["videos", new ManualSubmissionRejectedError("invalid-action", "ref_5"),
+    422, '{"error":{"code":"MANUAL_SUBMISSION_REJECTED","message":"Manual submission was rejected. Review its action, permissions and references before submitting again.","referenceId":"ref_5"}}'],
+  ["videos", new VideoScopeError(), 403, '{"error":{"code":"AUTOMATION_SCOPE_REQUIRED","message":"This installation has not been granted this operation."}}'],
+  ["videos", zodError, 400, '{"error":{"code":"VIDEO_INVALID_INPUT","message":"Invalid video request. Refresh and try again."}}'],
+  ["videos", new VideoQueueConflictError(), 409, '{"error":{"code":"VIDEO_QUEUE_CONFLICT","message":"The video queue changed. Refresh before trying again."}}'],
+  ["videos", new VideoQueueCommandError("invalid-order", "Bad order"),
+    400, '{"error":{"code":"VIDEO_QUEUE_COMMAND_REJECTED","message":"Bad order","reason":"invalid-order"}}'],
+  ["videos", new VideoQueueCommandError("queue-full", "Full"), 429, '{"error":{"code":"VIDEO_QUEUE_COMMAND_REJECTED","message":"Full","reason":"queue-full"}}'],
+  ["videos", new VideoQueueCommandError("not-found", "Gone"), 409, '{"error":{"code":"VIDEO_QUEUE_COMMAND_REJECTED","message":"Gone","reason":"not-found"}}']
 ];
 
 describe("domain error table", () => {
