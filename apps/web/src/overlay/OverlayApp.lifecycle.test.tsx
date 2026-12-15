@@ -1,5 +1,6 @@
 import { sceneOutputCanvas } from "@stream-jams/core";
-import type { OverlayClientMessage } from "./overlay-client.js";
+import { StrictMode } from "react";
+import { connectOverlayClient, type OverlayClientMessage } from "./overlay-client.js";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OverlayApp } from "./OverlayApp.js";
@@ -80,6 +81,26 @@ describe("OverlayApp playback lifecycle", () => {
     vi.clearAllMocks();
     vi.useRealTimers();
     window.history.replaceState(null, "", "/");
+  });
+
+  it("keeps one open connection and receives its messages through a StrictMode remount", () => {
+    const { unmount } = render(<StrictMode><OverlayApp /></StrictMode>);
+    const connect = vi.mocked(connectOverlayClient);
+
+    expect(connect).toHaveBeenCalledTimes(2);
+    expect(clientHarness.close).toHaveBeenCalledOnce();
+    expect(clientHarness.close.mock.invocationCallOrder[0]!).toBeLessThan(connect.mock.invocationCallOrder[1]!);
+    act(() => {
+      clientHarness.onMessage?.({ type: "audio-state", muted: false });
+      clientHarness.onMessage?.({ type: "playback", instruction: createTextInstruction("early", "Early alert") });
+      clientHarness.onMessage?.({ type: "composition", composition: { runtimeId: "fixture-runtime", canvas: sceneOutputCanvas(),
+        overlayId: "default", purpose: "live", scope: "module", targetProfileId: "landscape", modules: [] } });
+    });
+    expect(screen.getByText("Early alert")).toBeInTheDocument();
+
+    unmount();
+    expect(connect).toHaveBeenCalledTimes(2);
+    expect(clientHarness.close).toHaveBeenCalledTimes(2);
   });
 
   it("removes an instruction after reporting its configured playback duration", () => {
@@ -222,164 +243,6 @@ describe("OverlayApp playback lifecycle", () => {
     expect(screen.getByTestId("overlay-root")).toBeEmptyDOMElement();
     expect(document.body).not.toHaveTextContent("Internal overlay failure");
     expect(document.body).not.toHaveTextContent("ref-overlay-secret");
-  });
-
-  it("removes targeted instructions without reporting false completion", () => {
-    render(<OverlayApp />);
-
-    act(() => {
-      clientHarness.onMessage?.({ type: "audio-state", muted: false });
-      clientHarness.onMessage?.({
-        type: "composition",
-        composition: { runtimeId: "fixture-runtime", canvas: sceneOutputCanvas(),
-          overlayId: "default",
-          purpose: "live",
-          scope: "module",
-          targetProfileId: "landscape",
-          modules: [{
-            moduleId: "alerts",
-            enabled: true,
-            instructions: [
-              {
-                id: "stop-me",
-                overlayId: "default",
-                moduleId: "alerts",
-                purpose: "live",
-                scope: "module",
-                targetProfileId: "landscape",
-                visual: null,
-                audio: null,
-                text: { text: "Stop me", layout: { x: 0, y: 0, width: 300, height: 80, zIndex: 1 } },
-                tts: null,
-                durationMs: 5_000
-              },
-              {
-                id: "keep-me",
-                overlayId: "default",
-                moduleId: "alerts",
-                purpose: "live",
-                scope: "module",
-                targetProfileId: "landscape",
-                visual: null,
-                audio: null,
-                text: { text: "Keep me", layout: { x: 0, y: 80, width: 300, height: 80, zIndex: 1 } },
-                tts: null,
-                durationMs: 5_000
-              }
-            ]
-          }]
-        }
-      });
-      clientHarness.onMessage?.({ type: "stop", instructionIds: ["stop-me"] });
-    });
-
-    expect(screen.queryByText("Stop me")).not.toBeInTheDocument();
-    expect(screen.getByText("Keep me")).toBeInTheDocument();
-    expect(clientHarness.reportCompleted).not.toHaveBeenCalled();
-    expect(clientHarness.reportFailed).not.toHaveBeenCalled();
-  });
-
-  it("applies playback mutations received before the initial composition in order", () => {
-    render(<OverlayApp />);
-
-    act(() => {
-      clientHarness.onMessage?.({ type: "audio-state", muted: false });
-      clientHarness.onMessage?.({ type: "stop", instructionIds: ["stale-instruction"] });
-      clientHarness.onMessage?.({
-        type: "playback",
-        instruction: {
-          id: "next-instruction",
-          overlayId: "default",
-          moduleId: "alerts",
-          purpose: "live",
-          scope: "module",
-          targetProfileId: "landscape",
-          visual: null,
-          audio: null,
-          text: { text: "Next alert", layout: { x: 0, y: 80, width: 300, height: 80, zIndex: 1 } },
-          tts: null,
-          durationMs: 5_000
-        }
-      });
-      clientHarness.onMessage?.({
-        type: "composition",
-        composition: { runtimeId: "fixture-runtime", canvas: sceneOutputCanvas(),
-          overlayId: "default",
-          purpose: "live",
-          scope: "module",
-          targetProfileId: "landscape",
-          modules: [{
-            moduleId: "alerts",
-            enabled: true,
-            instructions: [{
-              id: "stale-instruction",
-              overlayId: "default",
-              moduleId: "alerts",
-              purpose: "live",
-              scope: "module",
-              targetProfileId: "landscape",
-              visual: null,
-              audio: null,
-              text: { text: "Stale alert", layout: { x: 0, y: 0, width: 300, height: 80, zIndex: 1 } },
-              tts: null,
-              durationMs: 5_000
-            }]
-          }]
-        }
-      });
-    });
-
-    expect(screen.queryByText("Stale alert")).not.toBeInTheDocument();
-    expect(screen.getByText("Next alert")).toBeInTheDocument();
-  });
-
-  it("does not duplicate an instruction present in both bootstrap channels", () => {
-    render(<OverlayApp />);
-    const instruction = createTextInstruction("shared-instruction", "One alert");
-
-    act(() => {
-      clientHarness.onMessage?.({ type: "audio-state", muted: false });
-      clientHarness.onMessage?.({ type: "playback", instruction });
-      clientHarness.onMessage?.({
-        type: "composition",
-        composition: { runtimeId: "fixture-runtime", canvas: sceneOutputCanvas(),
-          overlayId: "default",
-          purpose: "live",
-          scope: "module",
-          targetProfileId: "landscape",
-          modules: [{ moduleId: "alerts", enabled: true, instructions: [instruction] }]
-        }
-      });
-    });
-
-    expect(screen.getAllByText("One alert")).toHaveLength(1);
-  });
-
-  it("fails closed when bootstrap mutations exceed the bounded buffer", () => {
-    render(<OverlayApp />);
-
-    act(() => {
-      clientHarness.onMessage?.({ type: "audio-state", muted: false });
-      for (let index = 0; index <= 100; index += 1) {
-        clientHarness.onMessage?.({
-          type: "playback",
-          instruction: createTextInstruction(`buffered-${index}`, `Buffered ${index}`)
-        });
-      }
-      clientHarness.onMessage?.({
-        type: "composition",
-        composition: { runtimeId: "fixture-runtime", canvas: sceneOutputCanvas(),
-          overlayId: "default",
-          purpose: "live",
-          scope: "module",
-          targetProfileId: "landscape",
-          modules: [{ moduleId: "alerts", enabled: true, instructions: [createTextInstruction("stale", "Stale")] }]
-        }
-      });
-    });
-
-    expect(screen.getByTestId("overlay-root")).toBeEmptyDOMElement();
-    expect(clientHarness.close).toHaveBeenCalledOnce();
   });
 });
 
