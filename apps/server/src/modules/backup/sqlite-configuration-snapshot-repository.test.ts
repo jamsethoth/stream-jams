@@ -126,6 +126,13 @@ describe("SqliteConfigurationSnapshotRepository", () => {
     }
   });
 
+  it("names the canvas and asset when a canvas image is not a still image", () => {
+    seedData(database);
+    database.connection.prepare("UPDATE asset_metadata SET media_type = 'gif' WHERE id = 'asset-follow'").run();
+    const repository = new SqliteConfigurationSnapshotRepository(database.connection);
+    expect(repository.validate({ ...repository.snapshot(), appConfig: {} })).toContain('Data Overlays canvas "Canvas" uses asset "asset-follow", which is missing or is not a still image.');
+  });
+
   it("rolls back an injected write failure without changing data canvas enablement, revisions or content", () => {
     const data = seedData(database);
     const before = data.read();

@@ -4,8 +4,9 @@
 
 - [x] 1.1 Count active event sources per kind in the backup check; keep one active provider for other capabilities.
 - [x] 1.2 Refuse replacing an asset used by a Data Overlays canvas with anything but a still image.
-- [x] 1.3 Name the canvas and asset in the backup blocker.
-- [x] 1.4 Create the starter alert set before export when no set exists.
+- [x] 1.3 Repeat that check where the asset record is saved, so a canvas saved during the replacement is covered (Codex review of #256).
+- [x] 1.4 Name the canvas and asset in the backup blocker.
+- [x] 1.5 Create the starter alert set before export when no set exists.
 
 ## 2. Tests
 

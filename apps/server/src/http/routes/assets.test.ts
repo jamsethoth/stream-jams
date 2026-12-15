@@ -251,6 +251,7 @@ describe("asset routes", () => {
     expect(response.statusCode, response.body).toBe(400);
     expect(response.json()).toMatchObject({ error: { code: "INVALID_ASSET_REPLACEMENT", message: expect.stringContaining("Data Overlays") } });
     expect(await repository.findById("asset_1")).toEqual(original);
+    expect((await app.inject({ method: "GET", url: "/assets/asset_1/file", headers: authHeaders })).rawPayload).toEqual(pngBytes);
     const compatible = await app.inject({ method: "POST", url: "/assets/asset_1/replace", headers, payload: replacementPngBytes });
     expect(compatible.statusCode, compatible.body).toBe(200);
   });
