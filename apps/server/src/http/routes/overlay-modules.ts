@@ -1,10 +1,6 @@
-import {
-  InvalidOverlayModuleConfigError,
-  UnknownOverlayModuleError,
-  type OverlayModuleConfigService,
-  type OverlayModuleRegistry
-} from "@stream-jams/core";
+import type { OverlayModuleConfigService, OverlayModuleRegistry } from "@stream-jams/core";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
+import { mapDomainErrors } from "../domain-error-table.js";
 import { sendHttpError } from "../errors.js";
 
 export interface OverlayModuleRouteDependencies {
@@ -24,15 +20,10 @@ export function registerOverlayModuleRoutes(app: FastifyInstance, dependencies: 
     dependencies.overlayModuleRegistry.listModules().map(serializeModuleDefinition)
   );
 
-  app.get("/overlay-modules/:moduleId/config", { preHandler }, async (request, reply) => {
-    try {
-      return await dependencies.overlayModuleConfigService.getModuleConfig(readModuleId(request.params));
-    } catch (error) {
-      return sendOverlayModuleError(reply, error);
-    }
-  });
+  app.get("/overlay-modules/:moduleId/config", { preHandler }, mapDomainErrors("overlay-modules", async (request) =>
+    await dependencies.overlayModuleConfigService.getModuleConfig(readModuleId(request.params))));
 
-  app.put("/overlay-modules/:moduleId/config", { preHandler }, async (request, reply) => {
+  app.put("/overlay-modules/:moduleId/config", { preHandler }, mapDomainErrors("overlay-modules", async (request, reply) => {
     const payload = parseConfigPayload(request.body);
     if (payload === null) {
       return sendHttpError(reply, 400, {
@@ -41,18 +32,14 @@ export function registerOverlayModuleRoutes(app: FastifyInstance, dependencies: 
       });
     }
 
-    try {
-      return await dependencies.overlayModuleConfigService.saveModuleConfig({
-        moduleId: readModuleId(request.params),
-        enabled: payload.enabled,
-        config: payload.config
-      });
-    } catch (error) {
-      return sendOverlayModuleError(reply, error);
-    }
-  });
+    return await dependencies.overlayModuleConfigService.saveModuleConfig({
+      moduleId: readModuleId(request.params),
+      enabled: payload.enabled,
+      config: payload.config
+    });
+  }));
 
-  app.patch("/overlay-modules/:moduleId/enabled", { preHandler }, async (request, reply) => {
+  app.patch("/overlay-modules/:moduleId/enabled", { preHandler }, mapDomainErrors("overlay-modules", async (request, reply) => {
     const payload = parseEnabledPayload(request.body);
     if (payload === null) {
       return sendHttpError(reply, 400, {
@@ -61,12 +48,8 @@ export function registerOverlayModuleRoutes(app: FastifyInstance, dependencies: 
       });
     }
 
-    try {
-      return await dependencies.overlayModuleConfigService.setModuleEnabled(readModuleId(request.params), payload.enabled);
-    } catch (error) {
-      return sendOverlayModuleError(reply, error);
-    }
-  });
+    return await dependencies.overlayModuleConfigService.setModuleEnabled(readModuleId(request.params), payload.enabled);
+  }));
 }
 
 function readModuleId(params: unknown): string {
@@ -102,26 +85,6 @@ function parseEnabledPayload(body: unknown): { readonly enabled: boolean } | nul
   return {
     enabled: candidate.enabled
   };
-}
-
-function sendOverlayModuleError(reply: Parameters<typeof sendHttpError>[0], error: unknown) {
-  if (error instanceof UnknownOverlayModuleError) {
-    return sendHttpError(reply, 404, {
-      code: "OVERLAY_MODULE_NOT_FOUND",
-      message: error.message,
-      moduleId: error.moduleId
-    });
-  }
-
-  if (error instanceof InvalidOverlayModuleConfigError) {
-    return sendHttpError(reply, 400, {
-      code: "INVALID_OVERLAY_MODULE_CONFIG",
-      message: error.message,
-      moduleId: error.moduleId
-    });
-  }
-
-  throw error;
 }
 
 function serializeModuleDefinition<TModule extends { readonly configSchema?: unknown }>(

@@ -1,9 +1,6 @@
 import type { MergedOperationsSnapshot } from "@stream-jams/core";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
-import {
-  PlaybackOperationsConflictError,
-  UnknownPlaybackOwnerError
-} from "../../modules/playback/playback-operations-service.js";
+import { mapDomainErrors } from "../domain-error-table.js";
 import { sendHttpError } from "../errors.js";
 
 export interface PlaybackOperationsRouteService {
@@ -29,42 +26,30 @@ export function registerPlaybackOperationsRoutes(
   app.get("/playback/operations", { preHandler }, async () => dependencies.playbackOperationsService.getSnapshot());
 
   for (const action of ["skip", "remove", "replay"] as const) {
-    app.post(`/playback/operations/:moduleId/:occurrenceId/${action}`, { preHandler }, async (request, reply) => {
+    app.post(`/playback/operations/:moduleId/:occurrenceId/${action}`, { preHandler }, mapDomainErrors("playback-operations", async (request, reply) => {
       const identifiers = readIdentifiers(request.params);
       if (identifiers === null) return invalidRequest(reply);
-      try {
-        return await dependencies.playbackOperationsService[action](identifiers.moduleId, identifiers.occurrenceId);
-      } catch (error) {
-        return sendOperationsError(reply, error);
-      }
-    });
+      return await dependencies.playbackOperationsService[action](identifiers.moduleId, identifiers.occurrenceId);
+    }));
   }
 
-  app.post("/playback/operations/:moduleId/clear", { preHandler }, async (request, reply) => {
+  app.post("/playback/operations/:moduleId/clear", { preHandler }, mapDomainErrors("playback-operations", async (request, reply) => {
     const moduleId = readModuleId(request.params);
     const payload = readClearPayload(request.body);
     if (moduleId === null || payload === null) return invalidRequest(reply);
-    try {
-      return await dependencies.playbackOperationsService.clear(
-        moduleId,
-        payload.expectedPendingCount,
-        payload.observedRevision
-      );
-    } catch (error) {
-      return sendOperationsError(reply, error);
-    }
-  });
+    return await dependencies.playbackOperationsService.clear(
+      moduleId,
+      payload.expectedPendingCount,
+      payload.observedRevision
+    );
+  }));
 
-  app.post("/playback/operations/:moduleId/pause", { preHandler }, async (request, reply) => {
+  app.post("/playback/operations/:moduleId/pause", { preHandler }, mapDomainErrors("playback-operations", async (request, reply) => {
     const moduleId = readModuleId(request.params);
     const paused = readPaused(request.body);
     if (moduleId === null || paused === null) return invalidRequest(reply);
-    try {
-      return await dependencies.playbackOperationsService.setModulePaused(moduleId, paused);
-    } catch (error) {
-      return sendOperationsError(reply, error);
-    }
-  });
+    return await dependencies.playbackOperationsService.setModulePaused(moduleId, paused);
+  }));
 }
 
 function readIdentifiers(params: unknown): { readonly moduleId: string; readonly occurrenceId: string } | null {
@@ -102,21 +87,4 @@ function invalidRequest(reply: Parameters<typeof sendHttpError>[0]) {
     code: "INVALID_PLAYBACK_OPERATION_REQUEST",
     message: "Invalid playback operation request"
   });
-}
-
-function sendOperationsError(reply: Parameters<typeof sendHttpError>[0], error: unknown) {
-  if (error instanceof UnknownPlaybackOwnerError) {
-    return sendHttpError(reply, 404, {
-      code: "PLAYBACK_MODULE_NOT_FOUND",
-      message: error.message,
-      moduleId: error.moduleId
-    });
-  }
-  if (error instanceof PlaybackOperationsConflictError) {
-    return reply.status(409).send({
-      error: { code: "PLAYBACK_OPERATION_CONFLICT", message: error.message },
-      snapshot: error.snapshot
-    });
-  }
-  throw error;
 }

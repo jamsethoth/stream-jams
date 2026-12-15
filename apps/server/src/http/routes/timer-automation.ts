@@ -1,8 +1,9 @@
 import type { TimerCommandResult, TimerRunState } from "@stream-jams/core";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
+import { mapDomainErrors } from "../domain-error-table.js";
 import type { TimerManagementService } from "../../modules/timers/timer-management-service.js";
 import type { TimerRuntimeCoordinator } from "../../modules/timers/timer-runtime-coordinator.js";
-import { readEmptyBody, readTimerId, sendTimerError } from "./timers.js";
+import { readEmptyBody, readTimerId } from "./timers.js";
 
 export interface TimerAutomationRouteDependencies {
   readonly timerManagementService: Pick<TimerManagementService, "listDefinitions" | "getDefinition">;
@@ -21,15 +22,13 @@ export function registerTimerAutomationRoutes(app: FastifyInstance, dependencies
     state: serializeAutomationState(dependencies.timerRuntimeCoordinator.getState(definition.id))
   })));
   for (const command of commands) {
-    app.post(`/automation/timers/:timerId/${command}`, { preHandler }, async (request, reply) => {
-      try {
-        readEmptyBody(request.body);
-        const timerId = readTimerId(request.params);
-        dependencies.timerManagementService.getDefinition(timerId);
-        const result: TimerCommandResult = await dependencies.timerRuntimeCoordinator[command](timerId);
-        return { changed: result.changed, state: serializeAutomationState(result.state) };
-      } catch (error) { return sendTimerError(reply, error); }
-    });
+    app.post(`/automation/timers/:timerId/${command}`, { preHandler }, mapDomainErrors("timers", async (request) => {
+      readEmptyBody(request.body);
+      const timerId = readTimerId(request.params);
+      dependencies.timerManagementService.getDefinition(timerId);
+      const result: TimerCommandResult = await dependencies.timerRuntimeCoordinator[command](timerId);
+      return { changed: result.changed, state: serializeAutomationState(result.state) };
+    }));
   }
 }
 
