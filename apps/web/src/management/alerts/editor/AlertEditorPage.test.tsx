@@ -19,20 +19,16 @@ import { ManagementHttpError } from "../../management-http-client.js";
 import { DirtyNavigationProvider, useManagementNavigation } from "../../navigation/dirty-navigation.js";
 import {
   AlertEditorPage as ProductionAlertEditorPage,
-  affectedProfileLabelsForEditor,
-  completeAlertEditorSave,
-  evaluateAlertEditorDraftSample,
-  priorityAssignmentsForEditor,
   type AlertEditorPageApi,
   type AlertEditorPageProps
 } from "./AlertEditorPage.js";
 import {
-  applyEditorUpdate,
-  applyPriorityGroupUpdate,
-  createEditorState,
-  isEditorDirty,
-  undoEditorUpdate
-} from "./editor-state.js";
+  alertSetDetail,
+  editorDocument,
+  raidVariationDocument,
+  variationCandidate,
+  variationContext
+} from "./alert-editor-fixtures.js";
 
 type TestAlertEditorPageProps = Omit<AlertEditorPageProps, "managementApi"> & {
   readonly managementApi: Omit<AlertEditorPageApi, "getAlertVariationAuthoringContext" | "getTwitchCustomRewards" | "previewModeration"> &
@@ -719,274 +715,6 @@ describe("AlertEditorPage", () => {
 
     expect(await screen.findByText("The alert editor could not be opened")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: document.name })).not.toBeInTheDocument();
-  });
-
-  it("builds complete assignments only for changed groups and maps editor IDs to resolver variant IDs", () => {
-    const selected: AlertEditorDocument = {
-      ...editorDocument(),
-      id: "variant-editor-high",
-      parentAlertId: "alert-raid",
-      kind: "variation",
-      eventType: "raid",
-      priority: 9
-    };
-    const context = variationContext(selected, [{
-      editorId: "variant-editor-low",
-      variantId: "variant-resolver-low",
-      kind: "variation",
-      name: "Low",
-      enabled: true,
-      conditions: [],
-      weight: 1,
-      priority: 3
-    }]);
-    const initialGroups = [
-      { variationIds: ["variant-editor-high"] },
-      { variationIds: ["variant-editor-low"] }
-    ] as const;
-    const initial = createEditorState(selected, initialGroups);
-
-    expect(priorityAssignmentsForEditor(initial, context)).toBeUndefined();
-
-    const changed = applyPriorityGroupUpdate(initial, (groups) => [groups[1]!, groups[0]!]);
-    expect(priorityAssignmentsForEditor(changed, context)).toEqual([
-      { variationId: "variant-resolver-low", priority: 2 },
-      { variationId: "variant-editor-high-resolver", priority: 1 }
-    ]);
-
-    const sameMembership = createEditorState(selected, [{
-      variationIds: ["variant-editor-high", "variant-editor-low"]
-    }]);
-    const reorderedMembership = applyPriorityGroupUpdate(sameMembership, () => [{
-      variationIds: ["variant-editor-low", "variant-editor-high"]
-    }]);
-    expect(reorderedMembership).toBe(sameMembership);
-    expect(priorityAssignmentsForEditor(reorderedMembership, context)).toBeUndefined();
-  });
-
-  it("excludes disabled sibling profiles from a group-only dirty draft impact", () => {
-    const selected: AlertEditorDocument = {
-      ...editorDocument(),
-      id: "variant-editor-high",
-      parentAlertId: "alert-raid",
-      kind: "variation",
-      eventType: "raid"
-    };
-    const context = variationContext(selected, [{
-      editorId: "variant-editor-low",
-      variantId: "variant-resolver-low",
-      kind: "variation",
-      name: "Low",
-      enabled: true,
-      conditions: [],
-      weight: 1,
-      priority: 3
-    }]);
-    const changed = applyPriorityGroupUpdate(
-      createEditorState(selected, [
-        { variationIds: ["variant-editor-high"] },
-        { variationIds: ["variant-editor-low"] }
-      ]),
-      (groups) => [groups[1]!, groups[0]!]
-    );
-    const detail = alertSetDetail(true);
-    const siblingDetail: AlertSetDetail = {
-      ...detail,
-      inventory: [
-        ...detail.inventory,
-        { id: "variant-editor-high", setId: "set-default", providerKind: "twitch", eventType: "raid", parentAlertId: "alert-raid", name: "High", kind: "variation", enabled: true, conditions: [], weight: 1, priority: 3, reviewState: "ready", targetProfileIds: ["landscape"], previewText: "High" },
-        { id: "variant-editor-low", setId: "set-default", providerKind: "twitch", eventType: "raid", parentAlertId: "alert-raid", name: "Low", kind: "variation", enabled: false, conditions: [], weight: 1, priority: 3, reviewState: "ready", targetProfileIds: ["vertical"], previewText: "Low" }
-      ]
-    };
-
-    expect(affectedProfileLabelsForEditor(changed, siblingDetail, context)).toEqual(["Landscape"]);
-
-    const disabledSelected = applyPriorityGroupUpdate(
-      createEditorState({ ...selected, enabled: false }, [
-        { variationIds: ["variant-editor-high"] },
-        { variationIds: ["variant-editor-low"] }
-      ]),
-      (groups) => [groups[1]!, groups[0]!]
-    );
-    const noEnabledCandidates: AlertSetDetail = {
-      ...detail,
-      inventory: [
-        { id: "alert-raid", setId: "set-default", providerKind: "twitch", eventType: "raid", parentAlertId: null, name: "Default", kind: "default", enabled: false, conditions: [], weight: 1, priority: null, reviewState: "ready", targetProfileIds: ["landscape"], previewText: "Default" },
-        { id: "variant-editor-high", setId: "set-default", providerKind: "twitch", eventType: "raid", parentAlertId: "alert-raid", name: "High", kind: "variation", enabled: true, conditions: [], weight: 1, priority: 3, reviewState: "ready", targetProfileIds: ["landscape"], previewText: "High" },
-        { id: "variant-editor-low", setId: "set-default", providerKind: "twitch", eventType: "raid", parentAlertId: "alert-raid", name: "Low", kind: "variation", enabled: false, conditions: [], weight: 1, priority: 3, reviewState: "ready", targetProfileIds: ["vertical"], previewText: "Low" }
-      ]
-    };
-    expect(affectedProfileLabelsForEditor(disabledSelected, noEnabledCandidates, context)).toEqual([]);
-  });
-
-  it("includes enabled sibling target profiles when a disabled variation changes shared rule settings", () => {
-    const selected = raidVariationDocument({
-      id: "variant-editor-disabled",
-      name: "Disabled variation",
-      enabled: false
-    });
-    const context = variationContext(selected, [
-      variationCandidate("variant-editor-vertical", "Vertical sibling")
-    ]);
-    const changed = applyEditorUpdate(
-      createEditorState(selected, [
-        { variationIds: ["variant-editor-disabled", "variant-editor-vertical"] }
-      ]),
-      (document) => ({ ...document, cooldownSeconds: 15 })
-    );
-    const detail: AlertSetDetail = {
-      ...alertSetDetail(true),
-      inventory: [
-        { id: "alert-raid", setId: "set-default", providerKind: "twitch", eventType: "raid", parentAlertId: null, name: "Default", kind: "default", enabled: true, conditions: [], weight: 1, priority: null, reviewState: "ready", targetProfileIds: ["landscape"], previewText: "Default" },
-        { id: "variant-editor-disabled", setId: "set-default", providerKind: "twitch", eventType: "raid", parentAlertId: "alert-raid", name: "Disabled variation", kind: "variation", enabled: false, conditions: [], weight: 1, priority: null, reviewState: "ready", targetProfileIds: ["landscape"], previewText: "Disabled" },
-        { id: "variant-editor-vertical", setId: "set-default", providerKind: "twitch", eventType: "raid", parentAlertId: "alert-raid", name: "Vertical sibling", kind: "variation", enabled: true, conditions: [], weight: 1, priority: null, reviewState: "ready", targetProfileIds: ["vertical"], previewText: "Vertical" }
-      ]
-    };
-
-    expect(affectedProfileLabelsForEditor(changed, detail, context)).toEqual(["Landscape", "Vertical"]);
-  });
-
-  it("preserves document and group edits made while an earlier save is pending", () => {
-    const selected = editorDocument();
-    const initialGroups = [
-      { variationIds: ["variant-high"] },
-      { variationIds: ["variant-low"] }
-    ] as const;
-    const submitted = applyPriorityGroupUpdate(
-      createEditorState(selected, initialGroups),
-      (groups) => [groups[1]!, groups[0]!]
-    );
-    const pending = applyPriorityGroupUpdate(
-      { ...submitted, document: { ...submitted.document, name: "Newer local edit" } },
-      (groups) => [{ variationIds: [...groups[0]!.variationIds, "variant-new"] }, groups[1]!]
-    );
-    const savedDocument = { ...selected, name: "Saved response" };
-
-    const completed = completeAlertEditorSave(
-      pending,
-      submitted.document,
-      submitted.priorityGroups,
-      savedDocument
-    );
-
-    expect(completed.document.name).toBe("Newer local edit");
-    expect(completed.priorityGroups[0]?.variationIds).toContain("variant-new");
-    expect(completed.savedDocument).toBe(savedDocument);
-    expect(completed.savedPriorityGroups).toBe(submitted.priorityGroups);
-  });
-
-  it("settles unchanged groups while preserving a document-only edit made during save", () => {
-    const selected = editorDocument();
-    const initial = createEditorState(selected, [{ variationIds: ["variant-high"] }]);
-    const submitted = applyEditorUpdate(initial, (document) => ({ ...document, name: "Submitted" }));
-    const pending = applyEditorUpdate(submitted, (document) => ({ ...document, name: "Newer local edit" }));
-    const savedDocument = { ...submitted.document, name: "Saved response" };
-
-    const completed = completeAlertEditorSave(
-      pending,
-      submitted.document,
-      submitted.priorityGroups,
-      savedDocument
-    );
-
-    expect(completed.document.name).toBe("Newer local edit");
-    expect(completed.savedDocument).toBe(savedDocument);
-    expect(completed.priorityGroups).toBe(submitted.priorityGroups);
-    expect(completed.savedPriorityGroups).toBe(submitted.priorityGroups);
-    expect(completed.past).toEqual([{ document: savedDocument, priorityGroups: submitted.priorityGroups }]);
-    expect(isEditorDirty(completed)).toBe(true);
-    expect(isEditorDirty(undoEditorUpdate(completed))).toBe(false);
-  });
-
-  it("settles the saved document while preserving a group-only edit made during save", () => {
-    const selected = editorDocument();
-    const initial = createEditorState(selected, [
-      { variationIds: ["variant-high"] },
-      { variationIds: ["variant-low"] }
-    ]);
-    const submitted = applyEditorUpdate(initial, (document) => ({ ...document, name: "Submitted" }));
-    const pending = applyPriorityGroupUpdate(submitted, (groups) => [groups[1]!, groups[0]!]);
-    const savedDocument = { ...submitted.document, name: "Saved response" };
-
-    const completed = completeAlertEditorSave(
-      pending,
-      submitted.document,
-      submitted.priorityGroups,
-      savedDocument
-    );
-
-    expect(completed.document).toBe(savedDocument);
-    expect(completed.savedDocument).toBe(savedDocument);
-    expect(completed.priorityGroups).toBe(pending.priorityGroups);
-    expect(completed.savedPriorityGroups).toBe(submitted.priorityGroups);
-    expect(completed.past).toEqual([{ document: savedDocument, priorityGroups: submitted.priorityGroups }]);
-    expect(isEditorDirty(completed)).toBe(true);
-    expect(isEditorDirty(undoEditorUpdate(completed))).toBe(false);
-  });
-
-  it("evaluates the current selected draft with normalized group assignments and resolver IDs", () => {
-    const selected: AlertEditorDocument = {
-      ...editorDocument(),
-      id: "variant-editor-high",
-      parentAlertId: "alert-raid",
-      kind: "variation",
-      eventType: "raid",
-      enabled: true,
-      variantConditions: [{ field: "raidViewers", operator: "min", value: 20 }],
-      weight: 4,
-      priority: 9
-    };
-    const context = variationContext(selected, [{
-      editorId: "variant-editor-low",
-      variantId: "variant-resolver-low",
-      kind: "variation",
-      name: "Low",
-      enabled: true,
-      conditions: [],
-      weight: 1,
-      priority: 3
-    }]);
-    const editor = applyPriorityGroupUpdate(
-      createEditorState(selected, [
-        { variationIds: ["variant-editor-high"] },
-        { variationIds: ["variant-editor-low"] }
-      ]),
-      (groups) => [groups[1]!, groups[0]!]
-    );
-
-    const evaluation = evaluateAlertEditorDraftSample(editor, context, {
-      userName: "Raider",
-      raidViewers: 25,
-      amount: 25
-    });
-
-    expect(evaluation).toMatchObject({
-      outcome: "weighted-candidates",
-      highestEligiblePriority: 2,
-      candidates: [
-        { id: "alert-raid-default-resolver", inHighestEligibleGroup: false },
-        { id: "variant-editor-high-resolver", conditionsMatch: true, inHighestEligibleGroup: false },
-        { id: "variant-resolver-low", conditionsMatch: true, inHighestEligibleGroup: true }
-      ]
-    });
-  });
-
-  it("uses the selected document provider when a built-in sample omits the event source", () => {
-    const selected = raidVariationDocument({
-      id: "variant-streamerbot",
-      name: "Streamer.bot raid",
-      providerKind: "streamerbot",
-      conditions: [{ field: "ingestProvider", operator: "equals", value: "streamerbot" }]
-    });
-
-    const evaluation = evaluateAlertEditorDraftSample(
-      createEditorState(selected, [{ variationIds: [selected.id] }]),
-      variationContext(selected),
-      { userName: "Raider", raidViewers: 50, amount: 50 }
-    );
-
-    expect(evaluation.ruleMatches).toBe(true);
-    expect(evaluation.outcome).toBe("weighted-candidates");
   });
 
   it("authors ordered priority groups without implying within-group order or mixing in the fallback", async () => {
@@ -4156,6 +3884,178 @@ describe("AlertEditorPage", () => {
       expect.objectContaining({ id: "vertical", enabled: true, reviewState: "ready" })
     ]);
   });
+  describe("save flow", () => {
+    const unresolvedLeaveMessage = "Unable to save changes before leaving. Resolve the validation errors or cancel to continue editing.";
+
+    function renderSaveFlow(overrides: Partial<AlertEditorPageApi> = {}) {
+      const saveAlertEditorDocument = vi.fn<AlertEditorPageApi["saveAlertEditorDocument"]>(async (_alertId, document) => document);
+      const getAlertSet = vi.fn<AlertEditorPageApi["getAlertSet"]>(async () => alertSetDetail(true));
+      window.history.replaceState(null, "", "/manage/modules/alerts/editor/alert-follow");
+      render(<DirtyNavigationProvider><AlertEditorPage alertId="alert-follow" assetApi={assetApi} managementApi={{
+        getAlertEditorDocument: vi.fn(async () => editorDocument()),
+        getAlertSet, listRegisteredProviders: vi.fn(async () => []), getAssetChangeImpact: vi.fn(), listAssetLibraryItems: vi.fn(async () => []),
+        deleteAsset: vi.fn(), updateAssetMetadata: vi.fn(), saveAlertEditorDocument, sendAlertEditorTest: vi.fn(), ...overrides
+      }} onBack={() => undefined} onOpenAlert={() => undefined} /><NavigationProbe /></DirtyNavigationProvider>);
+      return { saveAlertEditorDocument: (overrides.saveAlertEditorDocument ?? saveAlertEditorDocument) as typeof saveAlertEditorDocument, getAlertSet: (overrides.getAlertSet ?? getAlertSet) as typeof getAlertSet };
+    }
+
+    async function editTemplate(value: string) {
+      const template = await screen.findByRole("textbox", { name: "Message template" });
+      fireEvent.change(template, { target: { value } });
+      return template;
+    }
+
+    function saveAndLeave() {
+      fireEvent.click(screen.getByRole("button", { name: "Leave editor" }));
+      fireEvent.click(screen.getByRole("button", { name: "Save and leave" }));
+    }
+
+    it("sends nothing when the review is cancelled, and reviews again on the next Save", async () => {
+      const { saveAlertEditorDocument } = renderSaveFlow();
+      const template = await editTemplate("Cancelled review draft");
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      const review = await screen.findByRole("dialog", { name: "Save changes to active alert?" });
+      fireEvent.click(within(review).getByRole("button", { name: "Cancel" }));
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(saveAlertEditorDocument).not.toHaveBeenCalled();
+      expect(template).toHaveValue("Cancelled review draft");
+      expect(screen.getByText("Unsaved")).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      const second = await screen.findByRole("dialog", { name: "Save changes to active alert?" });
+      fireEvent.click(within(second).getByRole("button", { name: "Save changes" }));
+      await waitFor(() => expect(saveAlertEditorDocument).toHaveBeenCalledOnce());
+      expect(saveAlertEditorDocument.mock.calls[0]![2]).toBe(true);
+      expect(await screen.findByText("Alert saved.")).toBeInTheDocument();
+      expect(screen.getByText("Saved")).toBeInTheDocument();
+    });
+
+    it("stays on the page with the draft when the review is cancelled while leaving", async () => {
+      const { saveAlertEditorDocument } = renderSaveFlow();
+      const template = await editTemplate("Cancelled leave draft");
+      saveAndLeave();
+      const review = await screen.findByRole("dialog", { name: "Save changes to active alert?" });
+      fireEvent.click(within(review).getByRole("button", { name: "Cancel" }));
+
+      const guard = await screen.findByRole("dialog", { name: "Leave with unsaved changes?" });
+      expect(await within(guard).findByRole("alert")).toHaveTextContent(unresolvedLeaveMessage);
+      expect(screen.queryByRole("dialog", { name: "Save changes to active alert?" })).not.toBeInTheDocument();
+      expect(saveAlertEditorDocument).not.toHaveBeenCalled();
+      expect(window.location.pathname).toBe("/manage/modules/alerts/editor/alert-follow");
+      fireEvent.click(within(guard).getByRole("button", { name: "Cancel" }));
+      expect(template).toHaveValue("Cancelled leave draft");
+      expect(screen.getByText("Unsaved")).toBeInTheDocument();
+    });
+
+    it("ignores a second Save while one is running", async () => {
+      let finish!: (document: AlertEditorDocument) => void;
+      const saveAlertEditorDocument = vi.fn<AlertEditorPageApi["saveAlertEditorDocument"]>(() => new Promise((resolve) => { finish = resolve; }));
+      renderSaveFlow({ saveAlertEditorDocument, getAlertSet: vi.fn(async () => alertSetDetail(false)) });
+      await editTemplate("Saved once");
+      const save = screen.getByRole("button", { name: "Save" });
+      fireEvent.click(save);
+      fireEvent.click(save);
+      await waitFor(() => expect(saveAlertEditorDocument).toHaveBeenCalledOnce());
+      expect(save).toBeDisabled();
+      fireEvent.click(save);
+
+      await act(async () => finish(saveAlertEditorDocument.mock.calls[0]![1]));
+      expect(await screen.findByText("Alert saved.")).toBeInTheDocument();
+      expect(saveAlertEditorDocument).toHaveBeenCalledOnce();
+      expect(saveAlertEditorDocument.mock.calls[0]![2]).toBe(false);
+    });
+
+    it("refuses Save and leave while a save is running, and stays on the page", async () => {
+      let finish!: (document: AlertEditorDocument) => void;
+      const saveAlertEditorDocument = vi.fn<AlertEditorPageApi["saveAlertEditorDocument"]>(() => new Promise((resolve) => { finish = resolve; }));
+      renderSaveFlow({ saveAlertEditorDocument, getAlertSet: vi.fn(async () => alertSetDetail(false)) });
+      await editTemplate("Still saving");
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(saveAlertEditorDocument).toHaveBeenCalledOnce());
+      saveAndLeave();
+
+      const guard = await screen.findByRole("dialog", { name: "Leave with unsaved changes?" });
+      expect(await within(guard).findByRole("alert")).toHaveTextContent(unresolvedLeaveMessage);
+      expect(saveAlertEditorDocument).toHaveBeenCalledOnce();
+      expect(window.location.pathname).toBe("/manage/modules/alerts/editor/alert-follow");
+      await act(async () => finish(saveAlertEditorDocument.mock.calls[0]![1]));
+    });
+
+    it("sends nothing and keeps the draft when the live status cannot be checked", async () => {
+      const getAlertSet = vi.fn<AlertEditorPageApi["getAlertSet"]>()
+        .mockResolvedValueOnce(alertSetDetail(true))
+        .mockRejectedValueOnce(new Error("Status storage failed."))
+        .mockResolvedValue(alertSetDetail(true));
+      const { saveAlertEditorDocument } = renderSaveFlow({ getAlertSet });
+      const template = await editTemplate("Unchecked draft");
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      const failure = await screen.findByRole("alert");
+      expect(failure).toHaveTextContent("The alert set status could not be checked");
+      expect(failure).toHaveTextContent("Confirm the local service is running, then try saving again.");
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(saveAlertEditorDocument).not.toHaveBeenCalled();
+      expect(template).toHaveValue("Unchecked draft");
+
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      expect(await screen.findByRole("dialog", { name: "Save changes to active alert?" })).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it("keeps the draft after a failed save and sends it again on retry", async () => {
+      const saveAlertEditorDocument = vi.fn<AlertEditorPageApi["saveAlertEditorDocument"]>()
+        .mockRejectedValueOnce(new Error("Disposable storage failed."))
+        .mockImplementation(async (_alertId, document) => document);
+      renderSaveFlow({ saveAlertEditorDocument, getAlertSet: vi.fn(async () => alertSetDetail(false)) });
+      const template = await editTemplate("Retried draft");
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      const failure = await screen.findByRole("alert");
+      expect(failure).toHaveTextContent("The alert was not saved");
+      expect(failure).toHaveTextContent("Review the selected profile and highlighted fields, then try again.");
+      expect(template).toHaveValue("Retried draft");
+      expect(screen.getByText("Unsaved")).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      expect(await screen.findByText("Alert saved.")).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(saveAlertEditorDocument).toHaveBeenCalledTimes(2);
+      expect(saveAlertEditorDocument.mock.calls[1]![1]).toBe(saveAlertEditorDocument.mock.calls[0]![1]);
+      expect(saveAlertEditorDocument.mock.calls[1]![2]).toBe(false);
+    });
+
+    it("saves once without a review and leaves when the set is not live", async () => {
+      const { saveAlertEditorDocument } = renderSaveFlow({ getAlertSet: vi.fn(async () => alertSetDetail(false)) });
+      await editTemplate("Leaving draft");
+      saveAndLeave();
+
+      await waitFor(() => expect(window.location.pathname).toBe("/manage/modules/alerts"));
+      expect(saveAlertEditorDocument).toHaveBeenCalledOnce();
+      expect(saveAlertEditorDocument.mock.calls[0]![2]).toBe(false);
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    it("reviews with the server's message when a leaving save needs confirmation, then leaves", async () => {
+      const saveAlertEditorDocument = vi.fn<AlertEditorPageApi["saveAlertEditorDocument"]>()
+        .mockRejectedValueOnce(new ManagementHttpError("Saving can change active live output for Stream mix.", "ALERT_EDITOR_LIVE_IMPACT_CONFIRMATION_REQUIRED", null))
+        .mockImplementation(async (_alertId, document) => document);
+      renderSaveFlow({ saveAlertEditorDocument, getAlertSet: vi.fn(async () => alertSetDetail(false)) });
+      await editTemplate("Server review draft");
+      saveAndLeave();
+
+      const review = await screen.findByRole("dialog", { name: "Save changes to active alert?" });
+      expect(review).toHaveTextContent("Stream mix");
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(window.location.pathname).toBe("/manage/modules/alerts/editor/alert-follow");
+      fireEvent.click(within(review).getByRole("button", { name: "Save changes" }));
+
+      await waitFor(() => expect(window.location.pathname).toBe("/manage/modules/alerts"));
+      expect(saveAlertEditorDocument).toHaveBeenCalledTimes(2);
+      expect(saveAlertEditorDocument.mock.calls.map((call) => call[2])).toEqual([false, true]);
+    });
+  });
 });
 
 function routedEditorDocument(): AlertEditorDocument {
@@ -4350,97 +4250,6 @@ const assetApi: AssetApi = {
   replaceAsset: vi.fn()
 };
 
-function editorDocument(): AlertEditorDocument {
-  return { schemaVersion: 1,
-    id: "alert-follow",
-    setId: "set-default",
-    providerKind: "twitch",
-    eventType: "follow",
-    kind: "default",
-    parentAlertId: null,
-    name: "New follower",
-    enabled: true,
-    conditions: [],
-    variantConditions: [],
-    weight: 1,
-    priority: null,
-    cooldownSeconds: 0,
-    rulePriority: 0,
-    durationMs: 5_000,
-    outputs: { browserSource: true, deviceRouteIds: [] },
-    layers: [
-      {
-        id: "layer-text",
-        name: "Message",
-        type: "text",
-        visible: true,
-        order: 0,
-        template: "Thanks, {userName}!",
-        textStyle: structuredClone(compatibilityAlertTextStyle),
-        boxStyle: structuredClone(compatibilityAlertTextBoxStyle),
-        animation: { mode: "preset", entrance: "fade", exit: "fade", durationMs: 300, delayMs: 0, easing: "ease-out" }
-      },
-      {
-        id: "layer-image",
-        name: "Celebration",
-        type: "image",
-        visible: true,
-        order: 1,
-        assetId: "asset-celebration",
-        animation: { mode: "preset", entrance: "scale", exit: "fade", durationMs: 300, delayMs: 0, easing: "ease-out" }
-      }
-    ],
-    targetProfiles: [
-      {
-        id: "landscape",
-        enabled: true,
-        reviewState: "ready",
-        layerLayouts: [
-          { layerId: "layer-text", x: 610, y: 720, width: 700, height: 160, zIndex: 0 },
-          { layerId: "layer-image", x: 710, y: 220, width: 500, height: 420, zIndex: 1 }
-        ]
-      },
-      {
-        id: "vertical",
-        enabled: false,
-        reviewState: "needs-review",
-        layerLayouts: [
-          { layerId: "layer-text", x: 190, y: 1180, width: 700, height: 160, zIndex: 0 },
-          { layerId: "layer-image", x: 290, y: 520, width: 500, height: 420, zIndex: 1 }
-        ]
-      }
-    ],
-    samplePayloads: [
-      { id: "normal", label: "Normal example", kind: "built-in", payload: { userName: "James" } },
-      { id: "edge", label: "Long-content example", kind: "built-in", payload: { userName: "A-Very-Long-Display-Name" } }
-    ]
-  };
-}
-
-function alertSetDetail(active = true): AlertSetDetail {
-  return {
-    overview: {
-      id: "set-default",
-      name: "Everyday alerts",
-      active,
-      starter: false,
-      starterReviewState: "complete",
-      enabledAlertCount: 2,
-      profileUsage: [
-        { id: "landscape", enabledAlertCount: 2, playableAlertCount: 2, blockerCount: 0, warningCount: 0 },
-        { id: "vertical", enabledAlertCount: 0, playableAlertCount: 0, blockerCount: 0, warningCount: 1 }
-      ],
-      validationIssues: [],
-      outputs: []
-    },
-    inventory: [
-      { id: "alert-follow", setId: "set-default", providerKind: "twitch", eventType: "follow", parentAlertId: null, name: "New follower", kind: "default", enabled: true, conditions: [], weight: 1, priority: null, reviewState: "ready", targetProfileIds: ["landscape"], previewText: "Follow preview" },
-      { id: "alert-raid", setId: "set-default", providerKind: "twitch", eventType: "raid", parentAlertId: null, name: "New raid", kind: "default", enabled: true, conditions: [], weight: 1, priority: null, reviewState: "ready", targetProfileIds: ["landscape"], previewText: "Raid preview" }
-    ],
-    browserSources: []
-  };
-}
-
 function channelPointDocument(overrides: Partial<AlertEditorDocument> = {}): AlertEditorDocument {
   return {
     ...editorDocument(),
@@ -4554,47 +4363,6 @@ function customReward(
   };
 }
 
-function raidVariationDocument(
-  overrides: Partial<AlertEditorDocument> & Pick<AlertEditorDocument, "id" | "name">
-): AlertEditorDocument {
-  return {
-    ...editorDocument(),
-    eventType: "raid",
-    kind: "variation",
-    parentAlertId: "alert-raid",
-    enabled: true,
-    conditions: [],
-    variantConditions: [],
-    weight: 1,
-    priority: 5,
-    samplePayloads: [{
-      id: "normal",
-      label: "Normal raid",
-      kind: "built-in",
-      payload: { userName: "Raider", raidViewers: 50, amount: 50 }
-    }],
-    ...overrides
-  };
-}
-
-function variationCandidate(
-  editorId: string,
-  name: string,
-  overrides: Partial<AlertVariationAuthoringContext["candidates"][number]> = {}
-): AlertVariationAuthoringContext["candidates"][number] {
-  return {
-    editorId,
-    variantId: `${editorId}-resolver`,
-    kind: "variation",
-    name,
-    enabled: true,
-    conditions: [],
-    weight: 1,
-    priority: 5,
-    ...overrides
-  };
-}
-
 function renderVariationSelectionEditor(
   document: AlertEditorDocument,
   siblings: readonly AlertVariationAuthoringContext["candidates"][number][],
@@ -4638,36 +4406,4 @@ function renderVariationSelectionEditor(
       />
     </DirtyNavigationProvider>
   );
-}
-
-function variationContext(
-  document: AlertEditorDocument,
-  siblings: readonly AlertVariationAuthoringContext["candidates"][number][] = []
-): AlertVariationAuthoringContext {
-  const ruleId = document.kind === "default" ? document.id : document.parentAlertId!;
-  const defaultCandidate = {
-    editorId: ruleId,
-    variantId: `${ruleId}-default-resolver`,
-    kind: "default" as const,
-    name: document.kind === "default" ? document.name : "Default",
-    enabled: document.kind === "default" ? document.enabled : true,
-    conditions: [],
-    weight: document.kind === "default" ? document.weight : 1,
-    priority: document.kind === "default" ? document.priority : null
-  };
-  const selectedCandidate = document.kind === "default" ? [] : [{
-    editorId: document.id,
-    variantId: `${document.id}-resolver`,
-    kind: "variation" as const,
-    name: document.name,
-    enabled: document.enabled,
-    conditions: document.variantConditions,
-    weight: document.weight,
-    priority: document.priority
-  }];
-  return {
-    ruleId,
-    eventType: document.eventType,
-    candidates: [defaultCandidate, ...selectedCandidate, ...siblings]
-  };
 }
