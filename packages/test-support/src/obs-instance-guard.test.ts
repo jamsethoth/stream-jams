@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { assertObsRequestAllowed, assertPortableMarkerTarget, cameraCheckObsRefusal, connectGuardedObs, devObsInstanceFromEnvironment, ObsGuardError, type ObsRequest } from "./obs-instance-guard.js";
+import { assertObsRequestAllowed, assertPortableMarkerTarget, cameraCheckObsRefusal, connectGuardedObs, devObsInstanceFromEnvironment, ObsGuardError, windowsObsProcessPaths, type ObsRequest } from "./obs-instance-guard.js";
 
 let root: string;
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), "stream-jams-obs-guard-")); });
@@ -97,6 +97,12 @@ describe("assertPortableMarkerTarget", () => {
     expect(() => assertPortableMarkerTarget(join(root, "run", "obs"), [install], [join(root, "run")])).not.toThrow();
     expect(() => assertPortableMarkerTarget(install, [install], [root])).toThrow(/OBS install/u);
     expect(() => assertPortableMarkerTarget(join(root, "elsewhere"), [install], [join(root, "run")])).toThrow(/outside an owned OBS copy/u);
+  });
+});
+
+describe("windowsObsProcessPaths", () => {
+  it.runIf(process.platform === "win32")("lists the running OBS processes without failing when there are none", async () => {
+    expect(await windowsObsProcessPaths()).toBeInstanceOf(Array);
   });
 });
 
