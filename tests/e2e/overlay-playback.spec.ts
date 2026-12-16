@@ -63,7 +63,8 @@ test("live module overlay renders a synthetic follow playback event", async ({ p
   await expect(styledText).toBeVisible();
   await expect(styledText).toHaveCSS("font-family", /Georgia/u);
   await expect(styledText).toHaveCSS("font-size", "44px");
-  await expect(styledText).toHaveCSS("justify-content", "flex-end");
+  // Chromium 160 reports flex-end as flow-end; the layout is the same.
+  await expect(styledText).toHaveCSS("justify-content", "flow-end");
   await expect(styledText).toHaveCSS("padding", "12px");
   await expect(styledText).toHaveCSS("border-radius", "18px");
   await expect(page.getByText("Live follow from Viewer")).toHaveCount(0);
