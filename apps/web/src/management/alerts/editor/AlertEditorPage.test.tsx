@@ -4027,10 +4027,15 @@ describe("AlertEditorPage", () => {
     });
 
     it("saves once without a review and leaves when the set is not live", async () => {
-      const { saveAlertEditorDocument } = renderSaveFlow({ getAlertSet: vi.fn(async () => alertSetDetail(false)) });
+      let finish!: (document: AlertEditorDocument) => void;
+      const saveAlertEditorDocument = vi.fn<AlertEditorPageApi["saveAlertEditorDocument"]>(() => new Promise((resolve) => { finish = resolve; }));
+      renderSaveFlow({ saveAlertEditorDocument, getAlertSet: vi.fn(async () => alertSetDetail(false)) });
       await editTemplate("Leaving draft");
       saveAndLeave();
 
+      await waitFor(() => expect(saveAlertEditorDocument).toHaveBeenCalledOnce());
+      expect(window.location.pathname).toBe("/manage/modules/alerts/editor/alert-follow");
+      await act(async () => finish(saveAlertEditorDocument.mock.calls[0]![1]));
       await waitFor(() => expect(window.location.pathname).toBe("/manage/modules/alerts"));
       expect(saveAlertEditorDocument).toHaveBeenCalledOnce();
       expect(saveAlertEditorDocument.mock.calls[0]![2]).toBe(false);
@@ -4054,6 +4059,8 @@ describe("AlertEditorPage", () => {
       await waitFor(() => expect(window.location.pathname).toBe("/manage/modules/alerts"));
       expect(saveAlertEditorDocument).toHaveBeenCalledTimes(2);
       expect(saveAlertEditorDocument.mock.calls.map((call) => call[2])).toEqual([false, true]);
+      expect(saveAlertEditorDocument.mock.calls[1]![1]).toBe(saveAlertEditorDocument.mock.calls[0]![1]);
+      expect(saveAlertEditorDocument.mock.calls[1]![1].layers).toContainEqual(expect.objectContaining({ template: "Server review draft" }));
     });
   });
 });
