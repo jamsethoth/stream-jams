@@ -5,9 +5,8 @@ import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { timersOverlayModuleConfigSchema } from "../../packages/core/dist/index.js";
 import { InMemorySecretStore } from "../../packages/test-support/dist/index.js";
-import { createDefaultAppConfig } from "../../apps/server/dist/config/default-config.js";
 import { FileConfigStore } from "../../apps/server/dist/config/file-config-store.js";
-import { startLocalRuntime, type StartedLocalRuntime } from "../../apps/server/dist/runtime/start-local-runtime.js";
+import { createTestConfig, startTestRuntime, type StartedTestRuntime } from "../../apps/server/dist/test-support/runtime-fixture.js";
 
 test("retains a subathon paused and applies saved event rules and live manual corrections", async ({ page }, testInfo) => {
   test.setTimeout(90_000);
@@ -18,9 +17,9 @@ test("retains a subathon paused and applies saved event rules and live manual co
   if (address === null || typeof address === "string") throw new Error("Expected isolated port");
   const port = address.port;
   await new Promise<void>((done, reject) => listener.close(error => error ? reject(error) : done()));
-  const config = { ...createDefaultAppConfig(root), server: { host: "127.0.0.1" as const, port } };
-  const options = { homeDirectory: root, webBuildDirectory: resolve("apps/web/dist"), configStore: new FileConfigStore({ configFilePath: join(root, "config.json"), defaultConfig: config }), environment: {}, secretStore: new InMemorySecretStore() };
-  let runtime: StartedLocalRuntime | undefined;
+  const config = createTestConfig(root, { server: { host: "127.0.0.1", port } });
+  const options = { homeDirectory: root, webBuildDirectory: resolve("apps/web/dist"), configStore: new FileConfigStore({ configFilePath: join(root, "config.json"), defaultConfig: config }), secretStore: new InMemorySecretStore() };
+  let runtime: StartedTestRuntime | undefined;
   const readAppearance = async () => {
     const auth = await page.request.post(`${runtime!.url}/auth/management/sessions`);
     expect(auth.ok()).toBe(true);
@@ -30,7 +29,7 @@ test("retains a subathon paused and applies saved event rules and live manual co
     return timersOverlayModuleConfigSchema.parse((await result.json()).config);
   };
   try {
-    runtime = await startLocalRuntime(options);
+    runtime = await startTestRuntime(options);
     await page.goto(`${runtime.url}/manage/modules/timers`);
     await page.getByRole("button", { name: "Enable Timers module" }).click();
     await page.getByRole("dialog", { name: "Enable Timers module?" }).getByRole("button", { name: "Confirm change" }).click();
@@ -99,7 +98,7 @@ test("retains a subathon paused and applies saved event rules and live manual co
     await page.screenshot({ path: testInfo.outputPath("timer-editor.png") });
     await runtime.composition.timerRuntimeCoordinator.resume(definition.id);
     await runtime.close();
-    runtime = await startLocalRuntime(options);
+    runtime = await startTestRuntime(options);
     expect(await readAppearance()).toEqual(appearanceBeforeRestart);
     const recovered = runtime.composition.timerRuntimeCoordinator.getState(definition.id);
     expect(recovered?.status).toBe("paused");
@@ -142,7 +141,7 @@ test("retains a subathon paused and applies saved event rules and live manual co
     await runtime.composition.eventIntakeService.ingestNormalizedEvent({ ...redemption, rewardId: "cat-paws", id: "cat-reward-again" });
     expect(runtime.composition.timerRuntimeCoordinator.getState(cat.id)).toEqual(catRun);
     await runtime.composition.timerRuntimeCoordinator.stop(cat.id);
-    await runtime.close(); runtime = await startLocalRuntime(options);
+    await runtime.close(); runtime = await startTestRuntime(options);
     expect(runtime.composition.timerRuntimeCoordinator.listStates()).toEqual([]);
   } finally {
     await runtime?.close();

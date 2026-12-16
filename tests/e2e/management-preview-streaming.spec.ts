@@ -6,17 +6,16 @@ import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { MediaPreviewDescriptor } from "@stream-jams/core";
 import { InMemorySecretStore } from "../../packages/test-support/dist/index.js";
-import { createDefaultAppConfig } from "../../apps/server/dist/config/default-config.js";
 import { FileConfigStore } from "../../apps/server/dist/config/file-config-store.js";
 import { SqliteAssetRepository } from "../../apps/server/dist/modules/assets/sqlite-asset-repository.js";
 import { SqliteAssetLibraryMetadataRepository } from "../../apps/server/dist/modules/assets/sqlite-asset-library-metadata-repository.js";
-import { startLocalRuntime } from "../../apps/server/dist/runtime/start-local-runtime.js";
+import { createTestConfig, startTestRuntime } from "../../apps/server/dist/test-support/runtime-fixture.js";
 
 test("rebuilt management preview keeps its native source through renewal and replacement, then releases on navigation", async ({ page }) => {
   const root = await mkdtemp(join(tmpdir(), "stream-jams-preview-stream-"));
-  const config = { ...createDefaultAppConfig(root), server: { host: "127.0.0.1" as const, port: await unusedPort() } };
-  const runtime = await startLocalRuntime({ homeDirectory: root, webBuildDirectory: resolve("apps/web/dist"),
-    configStore: new FileConfigStore({ configFilePath: join(root, "config.json"), defaultConfig: config }), environment: {}, secretStore: new InMemorySecretStore() });
+  const config = createTestConfig(root, { server: { host: "127.0.0.1", port: await unusedPort() } });
+  const runtime = await startTestRuntime({ homeDirectory: root, webBuildDirectory: resolve("apps/web/dist"),
+    configStore: new FileConfigStore({ configFilePath: join(root, "config.json"), defaultConfig: config }), secretStore: new InMemorySecretStore() });
   try {
     const original = await readFile(resolve("tests/fixtures/media/neutral-trackless.mp4"));
     const replacement = await readFile(resolve("tests/fixtures/media/neutral-with-audio.mp4"));
@@ -99,9 +98,9 @@ async function unusedPort(): Promise<number> {
 for (const mediaType of ["image", "audio", "video"] as const) {
   test(`management ${mediaType} preview reports a native read failure after successful grant acquisition`, async ({ page }) => {
     const root = await mkdtemp(join(tmpdir(), "stream-jams-preview-read-failure-"));
-    const config = { ...createDefaultAppConfig(root), server: { host: "127.0.0.1" as const, port: await unusedPort() } };
-    const runtime = await startLocalRuntime({ homeDirectory: root, webBuildDirectory: resolve("apps/web/dist"),
-      configStore: new FileConfigStore({ configFilePath: join(root, "config.json"), defaultConfig: config }), environment: {}, secretStore: new InMemorySecretStore() });
+    const config = createTestConfig(root, { server: { host: "127.0.0.1", port: await unusedPort() } });
+    const runtime = await startTestRuntime({ homeDirectory: root, webBuildDirectory: resolve("apps/web/dist"),
+      configStore: new FileConfigStore({ configFilePath: join(root, "config.json"), defaultConfig: config }), secretStore: new InMemorySecretStore() });
     try {
       const fileName = mediaType === "image" ? "tiny-image.png" : mediaType === "audio" ? "tiny-audio.wav" : "tiny-video.mp4";
       const mimeType = mediaType === "image" ? "image/png" : mediaType === "audio" ? "audio/wav" : "video/mp4";

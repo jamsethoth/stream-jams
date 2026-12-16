@@ -5,9 +5,8 @@ import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { compatibilityAlertTextBoxStyle as boxStyle, compatibilityAlertTextStyle as textStyle } from "../../packages/core/dist/index.js";
 import { InMemorySecretStore } from "../../packages/test-support/dist/index.js";
-import { createDefaultAppConfig } from "../../apps/server/dist/config/default-config.js";
 import { FileConfigStore } from "../../apps/server/dist/config/file-config-store.js";
-import { startLocalRuntime, type StartedLocalRuntime } from "../../apps/server/dist/runtime/start-local-runtime.js";
+import { createTestConfig, startTestRuntime, type StartedTestRuntime } from "../../apps/server/dist/test-support/runtime-fixture.js";
 
 test("authors a Streamer.bot event alert that plays only allowlisted, moderated text for its exact identity", async ({ page, request }) => {
   test.setTimeout(90_000);
@@ -17,10 +16,10 @@ test("authors a Streamer.bot event alert that plays only allowlisted, moderated 
   const address = listener.address();
   if (address === null || typeof address === "string") throw new Error("Expected isolated port");
   await new Promise<void>((done, reject) => listener.close(error => error ? reject(error) : done()));
-  const config = { ...createDefaultAppConfig(root), server: { host: "127.0.0.1" as const, port: address.port } };
-  let runtime: StartedLocalRuntime | undefined;
+  const config = createTestConfig(root, { server: { host: "127.0.0.1", port: address.port } });
+  let runtime: StartedTestRuntime | undefined;
   try {
-    runtime = await startLocalRuntime({ homeDirectory: root, webBuildDirectory: resolve("apps/web/dist"), configStore: new FileConfigStore({ configFilePath: join(root, "config.json"), defaultConfig: config }), environment: {}, secretStore: new InMemorySecretStore() });
+    runtime = await startTestRuntime({ homeDirectory: root, webBuildDirectory: resolve("apps/web/dist"), configStore: new FileConfigStore({ configFilePath: join(root, "config.json"), defaultConfig: config }), secretStore: new InMemorySecretStore() });
     const url = runtime.url;
     const session = await (await request.post(`${url}/auth/management/sessions`)).json() as { id: string; csrfToken: string };
     const headers = { authorization: `Bearer ${session.id}`, "x-stream-jams-csrf": session.csrfToken };

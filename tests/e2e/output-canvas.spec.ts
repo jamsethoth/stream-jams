@@ -12,8 +12,8 @@ test("saved canvas refresh is authoritative while empty/disabled and reconnect u
     using old = createPreMigrationDatabase("047-retire-public-overlays");
     const rawKey = "ovl_historical_canvas_fixture";
     old.connection.prepare("INSERT INTO overlay_keys (id,overlay_id,module_id,purpose,scope,key_hash,created_at) VALUES ('legacy-canvas','default','alerts','live','module',?,'2026-10-11T00:00:00Z')").run(`sha256:${createHash("sha256").update(rawKey).digest("hex")}`);
-    await mkdir(join(fixture.homeDirectory, ".stream-jams", "data"), { recursive: true });
-    old.connection.prepare("VACUUM INTO ?").run(join(fixture.homeDirectory, ".stream-jams", "data", "stream-jams.sqlite"));
+    await mkdir(join(fixture.homeDirectory, "data"), { recursive: true });
+    old.connection.prepare("VACUUM INTO ?").run(join(fixture.homeDirectory, "data", "stream-jams.sqlite"));
     await fixture.start();
     const url = `${fixture.runtime.url}/overlay/modules/alerts/live/${rawKey}`;
     const frames: unknown[] = [];

@@ -1,7 +1,7 @@
 import type { SecretRef } from "@stream-jams/core";
 import { InMemorySecretStore } from "@stream-jams/test-support";
 import { describe, expect, it } from "vitest";
-import type { OsCredentialAdapter } from "./os-secret-store.js";
+import { FailingCredentialAdapter, RecordingCredentialAdapter } from "../../test-support/runtime-fakes.js";
 import {
   createRuntimeSecretStore,
   runtimeSecretStoreUnavailableMessage,
@@ -77,37 +77,3 @@ describe("createRuntimeSecretStore", () => {
     expect(() => selection.assertAvailable()).not.toThrow();
   });
 });
-
-class RecordingCredentialAdapter implements OsCredentialAdapter {
-  readonly values = new Map<string, string>();
-
-  async setPassword(service: string, account: string, password: string): Promise<void> {
-    this.values.set(credentialKey(service, account), password);
-  }
-
-  async getPassword(service: string, account: string): Promise<string | null> {
-    return this.values.get(credentialKey(service, account)) ?? null;
-  }
-
-  async deletePassword(service: string, account: string): Promise<boolean> {
-    return this.values.delete(credentialKey(service, account));
-  }
-}
-
-class FailingCredentialAdapter implements OsCredentialAdapter {
-  async setPassword(): Promise<void> {
-    throw new Error("secret service unavailable");
-  }
-
-  async getPassword(): Promise<string | null> {
-    throw new Error("secret service unavailable");
-  }
-
-  async deletePassword(): Promise<boolean> {
-    throw new Error("secret service unavailable");
-  }
-}
-
-function credentialKey(service: string, account: string): string {
-  return `${service}:${account}`;
-}

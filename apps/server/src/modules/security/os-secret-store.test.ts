@@ -1,6 +1,7 @@
 import type { SecretRef } from "@stream-jams/core";
 import { describe, expect, it } from "vitest";
-import { OsSecretStore, type OsCredentialAdapter } from "./os-secret-store.js";
+import { RecordingCredentialAdapter } from "../../test-support/runtime-fakes.js";
+import { OsSecretStore } from "./os-secret-store.js";
 
 const twitchTokenRef: SecretRef = {
   namespace: "twitch",
@@ -14,26 +15,9 @@ const streamerBotTokenRef: SecretRef = {
   name: "websocket-token"
 };
 
-/** OS secret-store test adapter that records credential calls in memory. */
-class FakeCredentialAdapter implements OsCredentialAdapter {
-  readonly values = new Map<string, string>();
-
-  async setPassword(service: string, account: string, password: string): Promise<void> {
-    this.values.set(`${service}:${account}`, password);
-  }
-
-  async getPassword(service: string, account: string): Promise<string | null> {
-    return this.values.get(`${service}:${account}`) ?? null;
-  }
-
-  async deletePassword(service: string, account: string): Promise<boolean> {
-    return this.values.delete(`${service}:${account}`);
-  }
-}
-
 describe("OsSecretStore", () => {
   it("stores, reads, and deletes secrets through an injected credential adapter", async () => {
-    const credentials = new FakeCredentialAdapter();
+    const credentials = new RecordingCredentialAdapter();
     const store = new OsSecretStore({ credentials, servicePrefix: "stream-jams-test" });
 
     await store.setSecret(twitchTokenRef, "token-value");
@@ -45,7 +29,7 @@ describe("OsSecretStore", () => {
   });
 
   it("stores Streamer.bot secrets under a distinct service namespace", async () => {
-    const credentials = new FakeCredentialAdapter();
+    const credentials = new RecordingCredentialAdapter();
     const store = new OsSecretStore({ credentials, servicePrefix: "stream-jams-test" });
 
     await store.setSecret(streamerBotTokenRef, "streamerbot-secret");
@@ -55,7 +39,7 @@ describe("OsSecretStore", () => {
   });
 
   it("validates SecretRef values before reaching the credential adapter", async () => {
-    const credentials = new FakeCredentialAdapter();
+    const credentials = new RecordingCredentialAdapter();
     const store = new OsSecretStore({ credentials });
     const invalidRef = { ...twitchTokenRef, accountId: " " } as SecretRef;
 

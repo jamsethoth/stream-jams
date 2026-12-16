@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -12,16 +12,12 @@ import {
   type AlertInventoryRow,
   type AlertSetDetail,
   type AlertSetOverview,
-  type AppConfig,
-  type AppConfigUpdate,
   type AudioPlaybackSink,
-  type ConfigStore,
-  type PlaybackSafetyState,
   type OverlayInstruction,
   type PlaybackQueueSnapshot
 } from "@stream-jams/core";
-import { createSequence, InMemorySecretStore } from "@stream-jams/test-support";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { createSequence } from "@stream-jams/test-support";
+import { describe, expect, it, vi } from "vitest";
 import type {
   TwitchApiClient,
   TwitchCurrentUser,
@@ -37,9 +33,6 @@ import {
   type TwitchEventSubCreateSubscriptionResult,
   type TwitchEventSubSocket
 } from "../modules/twitch/twitch-eventsub-client.js";
-import type {
-  OsCredentialAdapter
-} from "../modules/security/os-secret-store.js";
 import { runtimeSecretStoreUnavailableMessage } from "../modules/security/runtime-secret-store.js";
 import type { StreamerBotSocket } from "../modules/streamerbot/streamerbot-client.js";
 import type { SpeakerBotSocket } from "../modules/tts/speakerbot-client.js";
@@ -47,11 +40,12 @@ import { SqliteAlertRepository } from "../modules/alerts/sqlite-alert-repository
 import { SqliteAssetRepository } from "../modules/assets/sqlite-asset-repository.js";
 import { SqliteEffectRepository } from "../modules/screen-effects/sqlite-effect-repository.js";
 import { SqliteEventBusJournalRepository } from "../modules/events/sqlite-event-bus-journal-repository.js";
-import { createRuntimeAppComposition, type RuntimeAppComposition } from "./runtime-composition.js";
+import { managementHeaders } from "../test-support/runtime-fixture.js";
+import { FailingCredentialAdapter, RecordingCredentialAdapter } from "../test-support/runtime-fakes.js";
+import { composeTestRuntime, useRuntimeFixture } from "../test-support/use-runtime-fixture.js";
+import type { RuntimeAppComposition } from "./runtime-composition.js";
 import { ingestTwitchEventSubNotification } from "../modules/twitch/twitch-event-source.js";
 
-const temporaryDirectories: string[] = [];
-const runtimeCompositions: RuntimeAppComposition[] = [];
 const testLayerAnimation = {
   mode: "preset" as const,
   entrance: "none",
@@ -75,25 +69,9 @@ function testTextLayer(id: string, template: string) {
   };
 }
 
-afterEach(async () => {
-  await Promise.all(runtimeCompositions.splice(0).map((composition) => composition.close()));
-  await Promise.all(temporaryDirectories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })));
-});
-
 describe("runtime app composition smoke", () => {
   it("enforces module enablement and real output readiness for Screen Effect tests", async () => {
-    const testRoot = await createTemporaryDirectory();
-    const composition = await createRuntimeAppComposition({
-      homeDirectory: testRoot,
-      webBuildDirectory: await createWebBuildFixture(testRoot),
-      configStore: new StaticConfigStore(createConfig(testRoot)),
-      environment: { TWITCH_CLIENT_ID: "test-client" },
-      secretStore: new InMemorySecretStore(),
-      twitchApiClient: new ThrowingTwitchApiClient(),
-      twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket
-    });
-    runtimeCompositions.push(composition);
+    const composition = await composeTestRuntime();
     await new SqliteAssetRepository(composition.database.connection).save({
       id: "asset-screen-effect-test",
       originalFileName: "effect.gif",
@@ -122,8 +100,7 @@ describe("runtime app composition smoke", () => {
         visualOutputs: { browserSource: true, desktop: false }
       }]
     });
-    const session = await composition.app.inject({ method: "POST", url: "/auth/management/sessions" });
-    const headers = managementAuthHeaders(session);
+    const headers = await managementHeaders(composition.app);
     const testUrl = "/screen-effects/effect-runtime-test/test";
     const payload = { variantId: "variant-runtime-test", confirmLiveImpact: true };
 
@@ -154,18 +131,7 @@ describe("runtime app composition smoke", () => {
   });
 
   it("reports Screen Effect owners through the live asset-management composition", async () => {
-    const testRoot = await createTemporaryDirectory();
-    const composition = await createRuntimeAppComposition({
-      homeDirectory: testRoot,
-      webBuildDirectory: await createWebBuildFixture(testRoot),
-      configStore: new StaticConfigStore(createConfig(testRoot)),
-      environment: { TWITCH_CLIENT_ID: "test-client" },
-      secretStore: new InMemorySecretStore(),
-      twitchApiClient: new ThrowingTwitchApiClient(),
-      twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket
-    });
-    runtimeCompositions.push(composition);
+    const composition = await composeTestRuntime();
     const asset = {
       id: "asset-screen-effect",
       originalFileName: "effect.png",
@@ -194,11 +160,10 @@ describe("runtime app composition smoke", () => {
         visualOutputs: { browserSource: true, desktop: false }
       }]
     });
-    const session = await composition.app.inject({ method: "POST", url: "/auth/management/sessions" });
     const response = await composition.app.inject({
       method: "GET",
       url: `/management/assets/${asset.id}/change-impact`,
-      headers: managementAuthHeaders(session)
+      headers: await managementHeaders(composition.app)
     });
 
     expect(response.statusCode, response.body).toBe(200);
@@ -214,21 +179,9 @@ describe("runtime app composition smoke", () => {
   });
 
   it("restores the saved moderation policy before event intake synchronization can begin", async () => {
-    const testRoot = await createTemporaryDirectory();
-    const configStore = new StaticConfigStore(createConfig(testRoot));
-    const firstComposition = await createRuntimeAppComposition({
-      homeDirectory: testRoot,
-      webBuildDirectory: await createWebBuildFixture(testRoot),
-      configStore,
-      environment: { TWITCH_CLIENT_ID: "test-client" },
-      secretStore: new InMemorySecretStore(),
-      twitchApiClient: new ThrowingTwitchApiClient(),
-      twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket
-    });
-    runtimeCompositions.push(firstComposition);
-    const firstSession = await firstComposition.app.inject({ method: "POST", url: "/auth/management/sessions" });
-    const firstHeaders = managementAuthHeaders(firstSession);
+    const fixture = await useRuntimeFixture();
+    const firstComposition = await fixture.compose();
+    const firstHeaders = await managementHeaders(firstComposition.app);
     const saved = await firstComposition.app.inject({
       method: "PATCH",
       url: "/moderation/settings",
@@ -240,24 +193,12 @@ describe("runtime app composition smoke", () => {
     });
     expect(saved.statusCode, saved.body).toBe(200);
     await firstComposition.close();
-    runtimeCompositions.splice(runtimeCompositions.indexOf(firstComposition), 1);
 
-    const secondComposition = await createRuntimeAppComposition({
-      homeDirectory: testRoot,
-      webBuildDirectory: await createWebBuildFixture(testRoot),
-      configStore,
-      environment: { TWITCH_CLIENT_ID: "test-client" },
-      secretStore: new InMemorySecretStore(),
-      twitchApiClient: new ThrowingTwitchApiClient(),
-      twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket
-    });
-    runtimeCompositions.push(secondComposition);
-    const secondSession = await secondComposition.app.inject({ method: "POST", url: "/auth/management/sessions" });
+    const secondComposition = await fixture.compose();
     const restored = await secondComposition.app.inject({
       method: "GET",
       url: "/moderation/settings",
-      headers: managementAuthHeaders(secondSession)
+      headers: await managementHeaders(secondComposition.app)
     });
 
     expect(restored.statusCode, restored.body).toBe(200);
@@ -266,7 +207,6 @@ describe("runtime app composition smoke", () => {
   });
 
   it("reloads restored moderation and desktop preferences without restarting the runtime", async () => {
-    const testRoot = await createTemporaryDirectory();
     const desktopChanges: boolean[] = [];
     const sinkMuteChanges: boolean[] = [];
     const audioPlaybackSink: AudioPlaybackSink = {
@@ -276,26 +216,15 @@ describe("runtime app composition smoke", () => {
       setModuleMutes: async state => { sinkMuteChanges.push(state.alerts); },
       close: async () => {}
     };
-    const config = createConfig(testRoot);
-    const composition = await createRuntimeAppComposition({
-      homeDirectory: testRoot,
-      webBuildDirectory: await createWebBuildFixture(testRoot),
-      configStore: new StaticConfigStore({
-        ...config,
+    const composition = await composeTestRuntime({
+      config: {
         desktop: { closeToTray: false, gpuAcceleration: true },
-        playback: { ...config.playback, muted: true, moduleMutes: { alerts: true, "screen-effects": true } }
-      }),
+        playback: { paused: false, muted: true, doNotDisturb: false, moduleMutes: { alerts: true, "screen-effects": true } }
+      },
       desktopHost: { onConfigChanged: ({ closeToTray }) => { desktopChanges.push(closeToTray); }, onPlaybackStateChanged: () => {} },
-      audioPlaybackSink,
-      environment: { TWITCH_CLIENT_ID: "test-client" },
-      secretStore: new InMemorySecretStore(),
-      twitchApiClient: new ThrowingTwitchApiClient(),
-      twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket
+      audioPlaybackSink
     });
-    runtimeCompositions.push(composition);
-    const session = await composition.app.inject({ method: "POST", url: "/auth/management/sessions" });
-    const headers = managementAuthHeaders(session);
+    const headers = await managementHeaders(composition.app);
     // Creating a set is this profile's first Alert call; the starter must still exist so backup finds one active set.
     const collection = await composition.app.inject({
       method: "POST",
@@ -349,20 +278,8 @@ describe("runtime app composition smoke", () => {
   });
 
   it("answers the retired legacy Alert write routes with the normal 404 and changes nothing", async () => {
-    const testRoot = await createTemporaryDirectory();
-    const composition = await createRuntimeAppComposition({
-      homeDirectory: testRoot,
-      webBuildDirectory: await createWebBuildFixture(testRoot),
-      configStore: new StaticConfigStore(createConfig(testRoot)),
-      environment: { TWITCH_CLIENT_ID: "test-client" },
-      secretStore: new InMemorySecretStore(),
-      twitchApiClient: new ThrowingTwitchApiClient(),
-      twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket
-    });
-    runtimeCompositions.push(composition);
-    const session = await composition.app.inject({ method: "POST", url: "/auth/management/sessions" });
-    const headers = managementAuthHeaders(session);
+    const composition = await composeTestRuntime();
+    const headers = await managementHeaders(composition.app);
     await composition.app.inject({ method: "GET", url: "/management/home", headers });
     const followAlert = await starterFollowAlert(composition, headers);
     const repository = new SqliteAlertRepository(composition.database.connection);
@@ -402,20 +319,8 @@ describe("runtime app composition smoke", () => {
   });
 
   it("wires the authenticated variation sibling context through the real runtime", async () => {
-    const testRoot = await createTemporaryDirectory();
-    const composition = await createRuntimeAppComposition({
-      homeDirectory: testRoot,
-      webBuildDirectory: await createWebBuildFixture(testRoot),
-      configStore: new StaticConfigStore(createConfig(testRoot)),
-      environment: { TWITCH_CLIENT_ID: "test-client" },
-      secretStore: new InMemorySecretStore(),
-      twitchApiClient: new ThrowingTwitchApiClient(),
-      twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket
-    });
-    runtimeCompositions.push(composition);
-    const session = await composition.app.inject({ method: "POST", url: "/auth/management/sessions" });
-    const authHeaders = managementAuthHeaders(session);
+    const composition = await composeTestRuntime();
+    const authHeaders = await managementHeaders(composition.app);
     await composition.app.inject({ method: "GET", url: "/management/home", headers: authHeaders });
     const followAlert = await starterFollowAlert(composition, authHeaders);
     const followRule = (await new SqliteAlertRepository(composition.database.connection).findRuleById(followAlert.id))!;
@@ -446,26 +351,10 @@ describe("runtime app composition smoke", () => {
   });
 
   it("restores playback protections before serving commands and persists later changes", async () => {
-    const testRoot = await createTemporaryDirectory();
-    const configStore = new StaticConfigStore(createConfig(testRoot, {
-      paused: true,
-      muted: true,
-      moduleMutes: { alerts: true, "screen-effects": true },
-      doNotDisturb: true
-    }));
-    const composition = await createRuntimeAppComposition({
-      homeDirectory: testRoot,
-      webBuildDirectory: await createWebBuildFixture(testRoot),
-      configStore,
-      environment: { TWITCH_CLIENT_ID: "test-client" },
-      secretStore: new InMemorySecretStore(),
-      twitchApiClient: new ThrowingTwitchApiClient(),
-      twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket
+    const composition = await composeTestRuntime({
+      config: { playback: { paused: true, muted: true, moduleMutes: { alerts: true, "screen-effects": true }, doNotDisturb: true } }
     });
-    runtimeCompositions.push(composition);
-    const session = await composition.app.inject({ method: "POST", url: "/auth/management/sessions" });
-    const authHeaders = managementAuthHeaders(session);
+    const authHeaders = await managementHeaders(composition.app);
 
     expect((await composition.app.inject({ method: "GET", url: "/playback", headers: authHeaders })).json()).toMatchObject({
       paused: true,
@@ -475,25 +364,16 @@ describe("runtime app composition smoke", () => {
     expect((await composition.app.inject({ method: "POST", url: "/playback/unmute", headers: authHeaders })).json()).toMatchObject({
       muted: false
     });
-    await expect(configStore.readConfig()).resolves.toMatchObject({ playback: { muted: false } });
+    await expect(composition.configStore.readConfig()).resolves.toMatchObject({ playback: { muted: false } });
   });
 
   it("replays an event journaled before shutdown within the replay age under global pause, and expires older ones", async () => {
-    const testRoot = await createTemporaryDirectory();
-    const options = {
-      homeDirectory: testRoot,
-      webBuildDirectory: await createWebBuildFixture(testRoot),
-      configStore: new StaticConfigStore(createConfig(testRoot, { paused: true, muted: false, doNotDisturb: false })),
-      environment: { TWITCH_CLIENT_ID: "test-client" },
-      secretStore: new InMemorySecretStore(),
-      twitchApiClient: new ThrowingTwitchApiClient(),
-      twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket,
+    const fixture = await useRuntimeFixture({
+      config: { playback: { paused: true, muted: false, doNotDisturb: false } },
       eventReplayDelayMs: 0
-    };
-    const first = await createRuntimeAppComposition(options);
-    const session = await first.app.inject({ method: "POST", url: "/auth/management/sessions" });
-    const authHeaders = managementAuthHeaders(session);
+    });
+    const first = await fixture.compose();
+    const authHeaders = await managementHeaders(first.app);
     await first.app.inject({ method: "GET", url: "/management/home", headers: authHeaders });
     const followRule = await starterFollowAlert(first, authHeaders);
     const document = (await first.app.inject({ method: "GET", url: `/management/alerts/${followRule.id}/editor`, headers: authHeaders })).json() as AlertEditorDocument;
@@ -530,8 +410,7 @@ describe("runtime app composition smoke", () => {
     }
     await first.close();
 
-    const second = await createRuntimeAppComposition(options);
-    runtimeCompositions.push(second);
+    const second = await fixture.compose();
     expect(second.playbackCoordinator.getSnapshot().queued).toEqual([]);
     second.scheduleEventReplay();
     await waitUntil(() => second.playbackCoordinator.getSnapshot().queued.length === 1);
@@ -548,30 +427,20 @@ describe("runtime app composition smoke", () => {
       ["follow-stale", "alerts", "expired"], ["follow-stale", "screen-effects", "expired"],
       ["follow-pending", "alerts", "admitted"], ["follow-pending", "screen-effects", "no-match"]
     ]);
-    const activity = await second.app.inject({ method: "GET", url: "/management/diagnostics/event-bus", headers: managementAuthHeaders(await second.app.inject({ method: "POST", url: "/auth/management/sessions" })) });
+    const activity = await second.app.inject({ method: "GET", url: "/management/diagnostics/event-bus", headers: await managementHeaders(second.app) });
     expect(activity.statusCode).toBe(200);
   });
 
   it("indexes server failures by the public error ID returned to the browser", async () => {
-    const testRoot = await createTemporaryDirectory();
-    const composition = await createRuntimeAppComposition({
-      homeDirectory: testRoot,
-      webBuildDirectory: join(testRoot, "missing-web-dist"),
-      configStore: new StaticConfigStore(createConfig(testRoot)),
-      environment: { TWITCH_CLIENT_ID: "test-client" },
-      secretStore: new InMemorySecretStore(),
-      twitchApiClient: new ThrowingTwitchApiClient(),
-      twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket,
+    const composition = await composeTestRuntime({
+      webBuildDirectory: join(tmpdir(), "stream-jams-missing-web-dist"),
       now: () => new Date("2026-07-20T01:00:00.000Z")
     });
-    runtimeCompositions.push(composition);
     const routeFailure = new Error("unexpected route failure");
     composition.app.get("/__test/unexpected", async () => { throw routeFailure; });
     const failed = await composition.app.inject({ method: "GET", url: "/__test/unexpected?token=secret-value" });
     const errorId = (failed.json() as { readonly error: { readonly id: string } }).error.id;
-    const session = await composition.app.inject({ method: "POST", url: "/auth/management/sessions" });
-    const authHeaders = managementAuthHeaders(session);
+    const authHeaders = await managementHeaders(composition.app);
 
     expect(failed.statusCode).toBe(500);
     await waitFor(async () => {
@@ -601,21 +470,10 @@ describe("runtime app composition smoke", () => {
   });
 
   it("records authenticated management browser exceptions in Raw logs by their client reference", async () => {
-    const testRoot = await createTemporaryDirectory();
-    const composition = await createRuntimeAppComposition({
-      homeDirectory: testRoot,
-      webBuildDirectory: await createWebBuildFixture(testRoot),
-      configStore: new StaticConfigStore(createConfig(testRoot)),
-      environment: { TWITCH_CLIENT_ID: "test-client" },
-      secretStore: new InMemorySecretStore(),
-      twitchApiClient: new ThrowingTwitchApiClient(),
-      twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket,
+    const composition = await composeTestRuntime({
       now: () => new Date("2026-09-28T04:00:00.000Z")
     });
-    runtimeCompositions.push(composition);
-    const session = await composition.app.inject({ method: "POST", url: "/auth/management/sessions" });
-    const authHeaders = managementAuthHeaders(session);
+    const authHeaders = await managementHeaders(composition.app);
     const report = await composition.app.inject({
       method: "POST",
       url: "/management/diagnostics/client-errors",
@@ -666,21 +524,10 @@ describe("runtime app composition smoke", () => {
   });
 
   it("records a blocked alert test before returning its public error ID", async () => {
-    const testRoot = await createTemporaryDirectory();
-    const composition = await createRuntimeAppComposition({
-      homeDirectory: testRoot,
-      webBuildDirectory: await createWebBuildFixture(testRoot),
-      configStore: new StaticConfigStore(createConfig(testRoot)),
-      environment: { TWITCH_CLIENT_ID: "test-client" },
-      secretStore: new InMemorySecretStore(),
-      twitchApiClient: new ThrowingTwitchApiClient(),
-      twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket,
+    const composition = await composeTestRuntime({
       now: () => new Date("2026-07-20T02:00:00.000Z")
     });
-    runtimeCompositions.push(composition);
-    const session = await composition.app.inject({ method: "POST", url: "/auth/management/sessions" });
-    const authHeaders = managementAuthHeaders(session);
+    const authHeaders = await managementHeaders(composition.app);
     await composition.app.inject({ method: "GET", url: "/management/home", headers: authHeaders });
     const followRule = await starterFollowAlert(composition, authHeaders);
     const document = (await composition.app.inject({
@@ -732,21 +579,10 @@ describe("runtime app composition smoke", () => {
   });
 
   it("projects overlay playback failures into operator diagnostics", async () => {
-    const testRoot = await createTemporaryDirectory();
-    const composition = await createRuntimeAppComposition({
-      homeDirectory: testRoot,
-      webBuildDirectory: await createWebBuildFixture(testRoot),
-      configStore: new StaticConfigStore(createConfig(testRoot)),
-      environment: { TWITCH_CLIENT_ID: "test-client" },
-      secretStore: new InMemorySecretStore(),
-      twitchApiClient: new ThrowingTwitchApiClient(),
-      twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket,
+    const composition = await composeTestRuntime({
       now: () => new Date("2026-07-18T01:45:00.000Z")
     });
-    runtimeCompositions.push(composition);
-    const session = await composition.app.inject({ method: "POST", url: "/auth/management/sessions" });
-    const authHeaders = managementAuthHeaders(session);
+    const authHeaders = await managementHeaders(composition.app);
     const profileKey = await composition.overlayAccessService.createKey({
       overlayId: "default",
       moduleId: "alerts",
@@ -833,19 +669,10 @@ describe("runtime app composition smoke", () => {
   });
 
   it("writes Twitch ingestion failures with the same source reference exposed by runtime status", async () => {
-    const testRoot = await createTemporaryDirectory();
-    const composition = await createRuntimeAppComposition({
-      homeDirectory: testRoot,
-      webBuildDirectory: await createWebBuildFixture(testRoot),
-      configStore: new StaticConfigStore(createConfig(testRoot)),
-      environment: { TWITCH_CLIENT_ID: "test-client" },
-      secretStore: new InMemorySecretStore(),
-      twitchApiClient: new ThrowingTwitchApiClient(),
-      twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket,
+    const fixture = await useRuntimeFixture({
       now: () => new Date("2026-07-17T12:00:00.000Z")
     });
-    runtimeCompositions.push(composition);
+    const composition = await fixture.compose();
 
     const status = await ingestTwitchEventSubNotification(composition.eventIntakeService, {
       metadata: {
@@ -855,8 +682,8 @@ describe("runtime app composition smoke", () => {
       secret: "must-not-be-logged"
     });
     if (status.status !== "rejected") throw new Error("Expected the malformed notification to be rejected");
-    const logFiles = await readdir(join(testRoot, "data", "logs"));
-    const log = await readFile(join(testRoot, "data", "logs", logFiles[0] ?? "missing"), "utf8");
+    const logFiles = await readdir(join(fixture.homeDirectory, "data", "logs"));
+    const log = await readFile(join(fixture.homeDirectory, "data", "logs", logFiles[0] ?? "missing"), "utf8");
     const entry = JSON.parse(log.trim()) as {
       readonly correlationId: string;
       readonly details: {
@@ -883,17 +710,8 @@ describe("runtime app composition smoke", () => {
   });
 
   it("merges the same lifecycle and gift events from direct Twitch and Streamer.bot while keeping intake running after malformed input", async () => {
-    const testRoot = await createTemporaryDirectory();
     const streamerBotSockets: ControlledStreamerBotSocket[] = [];
-    const composition = await createRuntimeAppComposition({
-      homeDirectory: testRoot,
-      webBuildDirectory: await createWebBuildFixture(testRoot),
-      configStore: new StaticConfigStore(createConfig(testRoot)),
-      environment: { TWITCH_CLIENT_ID: "test-client" },
-      secretStore: new InMemorySecretStore(),
-      twitchApiClient: new ThrowingTwitchApiClient(),
-      twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket,
+    const fixture = await useRuntimeFixture({
       streamerBotSocketFactory: () => {
         const socket = new ControlledStreamerBotSocket();
         streamerBotSockets.push(socket);
@@ -901,9 +719,8 @@ describe("runtime app composition smoke", () => {
       },
       now: () => new Date("2026-07-18T02:00:00.000Z")
     });
-    runtimeCompositions.push(composition);
-    const session = await composition.app.inject({ method: "POST", url: "/auth/management/sessions" });
-    const authHeaders = managementAuthHeaders(session);
+    const composition = await fixture.compose();
+    const authHeaders = await managementHeaders(composition.app);
     const registration = await composition.app.inject({
       method: "POST",
       url: "/management/providers",
@@ -996,8 +813,8 @@ describe("runtime app composition smoke", () => {
     });
     const malformedStatus = composition.streamerBotEventSource.getStatus();
     const malformedReference = composition.streamerBotEventSource.getWarnings().lastRejectionReferenceId;
-    const logFiles = await readdir(join(testRoot, "data", "logs"));
-    const entries = (await readFile(join(testRoot, "data", "logs", logFiles[0] ?? "missing"), "utf8"))
+    const logFiles = await readdir(join(fixture.homeDirectory, "data", "logs"));
+    const entries = (await readFile(join(fixture.homeDirectory, "data", "logs", logFiles[0] ?? "missing"), "utf8"))
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line) as { readonly correlationId: string; readonly details?: Record<string, unknown> });
@@ -1088,7 +905,7 @@ describe("runtime app composition smoke", () => {
     expect(alertMatchLogs.map((log) => log.sourceEventId)).not.toEqual(expect.arrayContaining(["twitch-stream-online"]));
     expect(alertMatchLogs.map((log) => log.sourceEventId)).not.toEqual(expect.arrayContaining(["twitch-community-gift"]));
 
-    const journal = new DatabaseSync(join(testRoot, "data", "stream-jams.sqlite"), { readOnly: true });
+    const journal = new DatabaseSync(join(fixture.homeDirectory, "data", "stream-jams.sqlite"), { readOnly: true });
     try {
       const journaled = journal.prepare("SELECT event_id, source_kind FROM event_bus_journal ORDER BY sequence").all()
         .map((row) => [String(row.event_id), String(row.source_kind)]);
@@ -1116,18 +933,7 @@ describe("runtime app composition smoke", () => {
   });
 
   it("exposes synchronized Twitch and Streamer.bot event-source runtimes", async () => {
-    const testRoot = await createTemporaryDirectory();
-    const composition = await createRuntimeAppComposition({
-      homeDirectory: testRoot,
-      webBuildDirectory: await createWebBuildFixture(testRoot),
-      configStore: new StaticConfigStore(createConfig(testRoot)),
-      environment: { TWITCH_CLIENT_ID: "test-client" },
-      secretStore: new InMemorySecretStore(),
-      twitchApiClient: new ThrowingTwitchApiClient(),
-      twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket
-    });
-    runtimeCompositions.push(composition);
+    const composition = await composeTestRuntime();
 
     await composition.syncEventSourceRuntime();
 
@@ -1140,7 +946,6 @@ describe("runtime app composition smoke", () => {
   }, 30_000);
 
   it("queues Streamer.bot and management video requests and plays them on the module browser source only when started", async () => {
-    const testRoot = await createTemporaryDirectory();
     const streamerBotSockets: ControlledStreamerBotSocket[] = [];
     // Video details come from a local stand-in; nothing reaches YouTube or Twitch.
     const metadataRequests: string[] = [];
@@ -1148,17 +953,9 @@ describe("runtime app composition smoke", () => {
       metadataRequests.push(String(input));
       return new Response(JSON.stringify({ title: "Never Gonna Give You Up", author_name: "Rick Astley" }), { status: 200, headers: { "content-type": "application/json" } });
     }) as typeof fetch;
-    const composition = await createRuntimeAppComposition({
-      homeDirectory: testRoot,
-      webBuildDirectory: await createWebBuildFixture(testRoot),
-      configStore: new StaticConfigStore(createConfig(testRoot)),
-      environment: { TWITCH_CLIENT_ID: "test-client" },
-      secretStore: new InMemorySecretStore(),
+    const fixture = await useRuntimeFixture({
       videoMetadataFetch,
-      // Any Twitch API or EventSub use fails these doubles: Streamer.bot owns clip lookup.
-      twitchApiClient: new ThrowingTwitchApiClient(),
-      twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket,
+      // The fixture's Twitch doubles fail any API or EventSub use: Streamer.bot owns clip lookup.
       streamerBotSocketFactory: () => {
         const socket = new ControlledStreamerBotSocket();
         streamerBotSockets.push(socket);
@@ -1166,9 +963,8 @@ describe("runtime app composition smoke", () => {
       },
       now: () => new Date("2026-10-07T12:00:00.000Z")
     });
-    runtimeCompositions.push(composition);
-    const session = await composition.app.inject({ method: "POST", url: "/auth/management/sessions" });
-    const authHeaders = managementAuthHeaders(session);
+    const composition = await fixture.compose();
+    const authHeaders = await managementHeaders(composition.app);
     const registration = await composition.app.inject({
       method: "POST",
       url: "/management/providers",
@@ -1244,7 +1040,7 @@ describe("runtime app composition smoke", () => {
     // Play next consumes one item and stops; the YouTube request is still waiting.
     expect((await readQueue()).items.find(item => item.submittedVia === "operator")?.status).toBe("queued");
 
-    const logDirectory = join(testRoot, "data", "logs");
+    const logDirectory = join(fixture.homeDirectory, "data", "logs");
     const log = (await Promise.all((await readdir(logDirectory)).map(file => readFile(join(logDirectory, file), "utf8")))).join("\n");
     expect(log).toContain("Streamer.bot video request was rejected and not queued.");
     expect(log).toContain("Streamer.bot video request was queued.");
@@ -1253,7 +1049,6 @@ describe("runtime app composition smoke", () => {
   }, 30_000);
 
   it("runs Twitch and Streamer.bot together and resumes Twitch without reauthorization", async () => {
-    const testRoot = await createTemporaryDirectory();
     const credentials = new RecordingCredentialAdapter();
     let currentTime = new Date("2026-07-17T12:00:00.000Z");
     const twitchSockets: ControlledTwitchSocket[] = [];
@@ -1263,10 +1058,7 @@ describe("runtime app composition smoke", () => {
     const twitchApiClient = new RecordingTwitchApiClient();
     const recurringCallbacks: (() => void)[] = [];
     const recurringDelays: number[] = [];
-    const composition = await createRuntimeAppComposition({
-      homeDirectory: testRoot,
-      webBuildDirectory: await createWebBuildFixture(testRoot),
-      configStore: new StaticConfigStore(createConfig(testRoot)),
+    const composition = await composeTestRuntime({
       credentialAdapter: credentials,
       environment: { TWITCH_CLIENT_ID: "test-client" },
       twitchApiClient,
@@ -1289,10 +1081,8 @@ describe("runtime app composition smoke", () => {
       cancelRecurring() {},
       now: () => currentTime
     });
-    runtimeCompositions.push(composition);
 
-    const session = await composition.app.inject({ method: "POST", url: "/auth/management/sessions" });
-    const authHeaders = managementAuthHeaders(session);
+    const authHeaders = await managementHeaders(composition.app);
     const start = await composition.app.inject({ method: "POST", url: "/twitch/auth/start", headers: authHeaders });
     currentTime = new Date("2026-07-17T12:00:05.000Z");
     const poll = await composition.app.inject({
@@ -1440,8 +1230,8 @@ describe("runtime app composition smoke", () => {
       connected: true,
       account: { accountId: "141981764" }
     });
-    expect(credentials.values.get("stream-jams:twitch:access_token:141981764")).toBe("access-token-2");
-    expect(credentials.values.get("stream-jams:twitch:refresh_token:141981764")).toBe("refresh-token-2");
+    expect(credentials.values.get(`${process.env.STREAM_JAMS_KEYRING_PREFIX}:twitch:access_token:141981764`)).toBe("access-token-2");
+    expect(credentials.values.get(`${process.env.STREAM_JAMS_KEYRING_PREFIX}:twitch:refresh_token:141981764`)).toBe("refresh-token-2");
 
     const twitchReactivation = await composition.app.inject({
       method: "POST",
@@ -1469,31 +1259,16 @@ describe("runtime app composition smoke", () => {
   });
 
   it("serves local runtime surfaces and representative adapters from one composition factory", async () => {
-    const testRoot = await createTemporaryDirectory();
-    const webBuildDirectory = await createWebBuildFixture(testRoot);
-    const composition = await createRuntimeAppComposition({
-      homeDirectory: testRoot,
-      webBuildDirectory,
-      configStore: new StaticConfigStore(createConfig(testRoot)),
-      environment: { TWITCH_CLIENT_ID: "test-client" },
-      secretStore: new InMemorySecretStore(),
-      twitchApiClient: new ThrowingTwitchApiClient(),
-      twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket,
+    const composition = await composeTestRuntime({
       now: () => new Date("2026-06-16T12:00:00.000Z"),
       generateManagementSessionId: () => "mgmt_smoke-session",
       generateOverlayAccessKeyId: createSequence("overlay-key-smoke"),
       generateRawOverlayRouteKey: createSequence("ovl_smoke"),
       generateOverlayClientId: () => "overlay-client-smoke"
     });
-    runtimeCompositions.push(composition);
 
     const app = composition.app;
-    const session = await app.inject({
-      method: "POST",
-      url: "/auth/management/sessions"
-    });
-    const authHeaders = managementAuthHeaders(session);
+    const authHeaders = await managementHeaders(app);
     const moduleKey = await composition.overlayAccessService.createKey({ overlayId: "default", moduleId: "alerts", purpose: "live", scope: "module", targetProfileId: "landscape" });
     const retiredRaw = "ovl_historical_unified";
     composition.database.connection.prepare("INSERT INTO overlay_keys (id, overlay_id, module_id, purpose, scope, key_hash, created_at) VALUES ('historical-unified', 'default', NULL, 'live', 'unified', ?, '2026-05-30T12:00:00Z')").run(`sha256:${createHash("sha256").update(retiredRaw).digest("hex")}`);
@@ -1569,7 +1344,6 @@ describe("runtime app composition smoke", () => {
       headers: authHeaders
     });
 
-    expect(session.statusCode).toBe(201);
     expect(health.statusCode).toBe(200);
     expect(health.json()).toEqual({
       status: "ok",
@@ -1718,25 +1492,14 @@ describe("runtime app composition smoke", () => {
   });
 
   it("delivers saved editor layers from a real event to the matching live profile client", async () => {
-    const testRoot = await createTemporaryDirectory();
-    const composition = await createRuntimeAppComposition({
-      homeDirectory: testRoot,
-      webBuildDirectory: await createWebBuildFixture(testRoot),
-      configStore: new StaticConfigStore(createConfig(testRoot)),
-      environment: { TWITCH_CLIENT_ID: "test-client" },
-      secretStore: new InMemorySecretStore(),
-      twitchApiClient: new ThrowingTwitchApiClient(),
-      twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket,
+    const composition = await composeTestRuntime({
       now: () => new Date("2026-07-16T12:00:00.000Z"),
       generateManagementSessionId: () => "mgmt_live-editor",
       generateOverlayAccessKeyId: () => "overlay-key-live-editor",
       generateRawOverlayRouteKey: () => "ovl_live-editor",
       generateOverlayClientId: createSequence("overlay-client-live-editor")
     });
-    runtimeCompositions.push(composition);
-    const session = await composition.app.inject({ method: "POST", url: "/auth/management/sessions" });
-    const authHeaders = managementAuthHeaders(session);
+    const authHeaders = await managementHeaders(composition.app);
     await composition.app.inject({ method: "GET", url: "/management/home", headers: authHeaders });
     const followRule = await starterFollowAlert(composition, authHeaders);
     const document = (await composition.app.inject({
@@ -1868,21 +1631,11 @@ describe("runtime app composition smoke", () => {
   });
 
   it("stops alerts and keeps them stopped while the Alerts module is disabled", async () => {
-    const testRoot = await createTemporaryDirectory();
-    const composition = await createRuntimeAppComposition({
-      homeDirectory: testRoot,
-      webBuildDirectory: await createWebBuildFixture(testRoot),
-      configStore: new StaticConfigStore(createConfig(testRoot)),
-      environment: { TWITCH_CLIENT_ID: "test-client" },
-      secretStore: new InMemorySecretStore(),
-      twitchApiClient: new ThrowingTwitchApiClient(),
-      twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket,
+    const composition = await composeTestRuntime({
       now: () => new Date("2026-07-16T12:00:00.000Z")
     });
-    runtimeCompositions.push(composition);
     const { app } = composition;
-    const headers = managementAuthHeaders(await app.inject({ method: "POST", url: "/auth/management/sessions" }));
+    const headers = await managementHeaders(app);
     await app.inject({ method: "GET", url: "/management/home", headers });
     const { id } = await starterFollowAlert(composition, headers);
     const document = (await app.inject({ method: "GET", url: `/management/alerts/${id}/editor`, headers })).json() as AlertEditorDocument;
@@ -1933,23 +1686,12 @@ describe("runtime app composition smoke", () => {
   });
 
   it("sends one Speaker.bot request for an alert enabled on both target profiles", async () => {
-    const testRoot = await createTemporaryDirectory();
     const speakerBotRequests: Record<string, unknown>[] = [];
-    const composition = await createRuntimeAppComposition({
-      homeDirectory: testRoot,
-      webBuildDirectory: await createWebBuildFixture(testRoot),
-      configStore: new StaticConfigStore(createConfig(testRoot)),
-      environment: { TWITCH_CLIENT_ID: "test-client" },
-      secretStore: new InMemorySecretStore(),
-      twitchApiClient: new ThrowingTwitchApiClient(),
-      twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket,
+    const composition = await composeTestRuntime({
       speakerBotSocketFactory: (url) => new RecordingSpeakerBotSocket(url, speakerBotRequests),
       now: () => new Date("2026-07-18T12:00:00.000Z")
     });
-    runtimeCompositions.push(composition);
-    const session = await composition.app.inject({ method: "POST", url: "/auth/management/sessions" });
-    const authHeaders = managementAuthHeaders(session);
+    const authHeaders = await managementHeaders(composition.app);
 
     const registration = await composition.app.inject({
       method: "POST",
@@ -2044,44 +1786,25 @@ describe("runtime app composition smoke", () => {
   });
 
   it("uses the exact default Twitch Client ID or a trimmed override without a client secret", async () => {
-    const defaultRoot = await createTemporaryDirectory();
     const defaultClient = new RecordingTwitchApiClient();
-    const defaultComposition = await createRuntimeAppComposition({
-      homeDirectory: defaultRoot,
-      webBuildDirectory: await createWebBuildFixture(defaultRoot),
-      configStore: new StaticConfigStore(createConfig(defaultRoot)),
-      environment: {},
-      secretStore: new InMemorySecretStore(),
-      twitchApiClient: defaultClient,
-      twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket
+    const defaultComposition = await composeTestRuntime({
+      twitchApiClient: defaultClient
     });
-    runtimeCompositions.push(defaultComposition);
-    const defaultSession = await defaultComposition.app.inject({ method: "POST", url: "/auth/management/sessions" });
     const defaultStart = await defaultComposition.app.inject({
       method: "POST",
       url: "/twitch/auth/start",
-      headers: managementAuthHeaders(defaultSession)
+      headers: await managementHeaders(defaultComposition.app)
     });
 
-    const overrideRoot = await createTemporaryDirectory();
     const overrideClient = new RecordingTwitchApiClient();
-    const overrideComposition = await createRuntimeAppComposition({
-      homeDirectory: overrideRoot,
-      webBuildDirectory: await createWebBuildFixture(overrideRoot),
-      configStore: new StaticConfigStore(createConfig(overrideRoot)),
+    const overrideComposition = await composeTestRuntime({
       environment: { TWITCH_CLIENT_ID: "  override-client-id  " },
-      secretStore: new InMemorySecretStore(),
-      twitchApiClient: overrideClient,
-      twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket
+      twitchApiClient: overrideClient
     });
-    runtimeCompositions.push(overrideComposition);
-    const overrideSession = await overrideComposition.app.inject({ method: "POST", url: "/auth/management/sessions" });
     const overrideStart = await overrideComposition.app.inject({
       method: "POST",
       url: "/twitch/auth/start",
-      headers: managementAuthHeaders(overrideSession)
+      headers: await managementHeaders(overrideComposition.app)
     });
 
     expect(defaultStart.statusCode).toBe(200);
@@ -2091,26 +1814,13 @@ describe("runtime app composition smoke", () => {
   });
 
   it("persists overlay module config across runtime restart", async () => {
-    const testRoot = await createTemporaryDirectory();
-    const firstComposition = await createRuntimeAppComposition({
-      homeDirectory: testRoot,
-      webBuildDirectory: await createWebBuildFixture(testRoot),
-      configStore: new StaticConfigStore(createConfig(testRoot)),
-      environment: { TWITCH_CLIENT_ID: "test-client" },
-      secretStore: new InMemorySecretStore(),
-      twitchApiClient: new ThrowingTwitchApiClient(),
-      twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket,
+    const fixture = await useRuntimeFixture();
+    const firstComposition = await fixture.compose({
       now: () => new Date("2026-06-16T12:00:00.000Z"),
       generateManagementSessionId: () => "mgmt_module-config-restart"
     });
-    runtimeCompositions.push(firstComposition);
 
-    const session = await firstComposition.app.inject({
-      method: "POST",
-      url: "/auth/management/sessions"
-    });
-    const authHeaders = managementAuthHeaders(session);
+    const authHeaders = await managementHeaders(firstComposition.app);
     const saved = await firstComposition.app.inject({
       method: "PUT",
       url: "/overlay-modules/alerts/config",
@@ -2128,27 +1838,13 @@ describe("runtime app composition smoke", () => {
 
     expect(saved.statusCode).toBe(200);
     await firstComposition.close();
-    runtimeCompositions.splice(runtimeCompositions.indexOf(firstComposition), 1);
 
-    const secondComposition = await createRuntimeAppComposition({
-      homeDirectory: testRoot,
-      webBuildDirectory: await createWebBuildFixture(testRoot),
-      configStore: new StaticConfigStore(createConfig(testRoot)),
-      environment: { TWITCH_CLIENT_ID: "test-client" },
-      secretStore: new InMemorySecretStore(),
-      twitchApiClient: new ThrowingTwitchApiClient(),
-      twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket,
+    const secondComposition = await fixture.compose({
       now: () => new Date("2026-06-16T12:05:00.000Z"),
       generateManagementSessionId: () => "mgmt_module-config-restarted"
     });
-    runtimeCompositions.push(secondComposition);
 
-    const restartedSession = await secondComposition.app.inject({
-      method: "POST",
-      url: "/auth/management/sessions"
-    });
-    const restartedAuthHeaders = managementAuthHeaders(restartedSession);
+    const restartedAuthHeaders = await managementHeaders(secondComposition.app);
     const restored = await secondComposition.app.inject({
       method: "GET",
       url: "/overlay-modules/alerts/config",
@@ -2170,20 +1866,12 @@ describe("runtime app composition smoke", () => {
 
   it("uses the durable credential adapter path for normal development and production runtimes", async () => {
     for (const nodeEnv of ["development", "production"] as const) {
-      const testRoot = await createTemporaryDirectory();
       const credentials = new RecordingCredentialAdapter();
-      const composition = await createRuntimeAppComposition({
-        homeDirectory: testRoot,
-        webBuildDirectory: await createWebBuildFixture(testRoot),
-        configStore: new StaticConfigStore(createConfig(testRoot)),
+      const composition = await composeTestRuntime({
         credentialAdapter: credentials,
         environment: { NODE_ENV: nodeEnv, TWITCH_CLIENT_ID: "test-client" },
-        twitchApiClient: new ThrowingTwitchApiClient(),
-        twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-        twitchEventSubSocketFactory: createForbiddenTwitchSocket,
         now: () => new Date("2026-06-16T12:00:00.000Z")
       });
-      runtimeCompositions.push(composition);
 
       expect(composition.runtimeSecretStoreStatus.state).toBe("ready");
       expect(credentials.operations.map((operation) => operation.kind)).toEqual(["set", "get", "delete"]);
@@ -2191,27 +1879,14 @@ describe("runtime app composition smoke", () => {
   });
 
   it("keeps the app available but fails Twitch OAuth closed when credential storage is unavailable", async () => {
-    const testRoot = await createTemporaryDirectory();
-    const composition = await createRuntimeAppComposition({
-      homeDirectory: testRoot,
-      webBuildDirectory: await createWebBuildFixture(testRoot),
-      configStore: new StaticConfigStore(createConfig(testRoot)),
+    const composition = await composeTestRuntime({
       credentialAdapter: new FailingCredentialAdapter(),
-      environment: { TWITCH_CLIENT_ID: "test-client" },
-      twitchApiClient: new ThrowingTwitchApiClient(),
-      twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket,
       now: () => new Date("2026-06-16T12:00:00.000Z"),
       generateManagementSessionId: () => "mgmt_unavailable-secret-store"
     });
-    runtimeCompositions.push(composition);
 
     const app = composition.app;
-    const session = await app.inject({
-      method: "POST",
-      url: "/auth/management/sessions"
-    });
-    const authHeaders = managementAuthHeaders(session);
+    const authHeaders = await managementHeaders(app);
     const diagnostics = await app.inject({
       method: "GET",
       url: "/diagnostics?limit=5",
@@ -2244,18 +1919,16 @@ describe("runtime app composition smoke", () => {
   });
 
   it("persists device-authorized Twitch tokens and keeps the EventSub connection callback", async () => {
-    const testRoot = await createTemporaryDirectory();
     const credentials = new RecordingCredentialAdapter();
     let currentTime = new Date("2026-06-16T12:00:00.000Z");
     const firstEventSubApiClient = new RecordingTwitchEventSubApiClient();
     const firstSockets: ControlledTwitchSocket[] = [];
-    const firstComposition = await createRuntimeAppComposition({
-      homeDirectory: testRoot,
-      webBuildDirectory: await createWebBuildFixture(testRoot),
-      configStore: new StaticConfigStore(createConfig(testRoot)),
+    const fixture = await useRuntimeFixture({
       credentialAdapter: credentials,
       environment: { TWITCH_CLIENT_ID: "  test-client  " },
-      twitchApiClient: new RecordingTwitchApiClient(),
+      twitchApiClient: new RecordingTwitchApiClient()
+    });
+    const firstComposition = await fixture.compose({
       twitchEventSubApiClient: firstEventSubApiClient,
       twitchEventSubSocketFactory: () => {
         const socket = new ControlledTwitchSocket();
@@ -2265,14 +1938,9 @@ describe("runtime app composition smoke", () => {
       now: () => currentTime,
       generateManagementSessionId: () => "mgmt_restart-secret-store"
     });
-    runtimeCompositions.push(firstComposition);
 
     const firstApp = firstComposition.app;
-    const session = await firstApp.inject({
-      method: "POST",
-      url: "/auth/management/sessions"
-    });
-    const authHeaders = managementAuthHeaders(session);
+    const authHeaders = await managementHeaders(firstApp);
     const start = await firstApp.inject({ method: "POST", url: "/twitch/auth/start", headers: authHeaders });
     currentTime = new Date("2026-06-16T12:00:05.000Z");
     const poll = await firstApp.inject({
@@ -2305,8 +1973,8 @@ describe("runtime app composition smoke", () => {
       status: "connected",
       connection: { authorizationState: "ready", missingScopes: [] }
     });
-    expect(credentials.values.get("stream-jams:twitch:access_token:141981764")).toBe("access-token-1");
-    expect(credentials.values.get("stream-jams:twitch:refresh_token:141981764")).toBe("refresh-token-1");
+    expect(credentials.values.get(`${process.env.STREAM_JAMS_KEYRING_PREFIX}:twitch:access_token:141981764`)).toBe("access-token-1");
+    expect(credentials.values.get(`${process.env.STREAM_JAMS_KEYRING_PREFIX}:twitch:refresh_token:141981764`)).toBe("refresh-token-1");
     expect(JSON.stringify(diagnosticsExport.json())).not.toContain("access-token-1");
     expect(JSON.stringify(diagnosticsExport.json())).not.toContain("refresh-token-1");
     const registration = await firstApp.inject({
@@ -2350,17 +2018,10 @@ describe("runtime app composition smoke", () => {
     expect(firstComposition.twitchEventSource.getStatus().acceptedCount).toBe(0);
 
     await firstComposition.close();
-    runtimeCompositions.splice(runtimeCompositions.indexOf(firstComposition), 1);
 
     const eventSubApiClient = new RecordingTwitchEventSubApiClient();
     const sockets: ControlledTwitchSocket[] = [];
-    const secondComposition = await createRuntimeAppComposition({
-      homeDirectory: testRoot,
-      webBuildDirectory: await createWebBuildFixture(testRoot),
-      configStore: new StaticConfigStore(createConfig(testRoot)),
-      credentialAdapter: credentials,
-      environment: { TWITCH_CLIENT_ID: "test-client" },
-      twitchApiClient: new RecordingTwitchApiClient(),
+    const secondComposition = await fixture.compose({
       twitchEventSubApiClient: eventSubApiClient,
       twitchEventSubSocketFactory: () => {
         const socket = new ControlledTwitchSocket();
@@ -2369,7 +2030,6 @@ describe("runtime app composition smoke", () => {
       },
       now: () => new Date("2026-06-16T12:05:00.000Z")
     });
-    runtimeCompositions.push(secondComposition);
 
     await secondComposition.twitchEventSource.connectStoredAccount();
     sockets[0]?.emitWelcome();
@@ -2379,165 +2039,14 @@ describe("runtime app composition smoke", () => {
   });
 });
 
-async function createWebBuildFixture(testRoot: string): Promise<string> {
-  const webBuildDirectory = join(testRoot, "web-dist");
-  await mkdir(join(webBuildDirectory, ".vite"), { recursive: true });
-  await mkdir(join(webBuildDirectory, "assets"), { recursive: true });
-  await writeFile(join(webBuildDirectory, "assets", "index-smoke.js"), "console.log('runtime smoke');", "utf8");
-  await writeFile(join(webBuildDirectory, "assets", "index-smoke.css"), "body { color: black; }", "utf8");
-  await writeFile(join(webBuildDirectory, "assets", "management-smoke.js"), "export {};", "utf8");
-  await writeFile(join(webBuildDirectory, "assets", "operator-smoke.js"), "export {};", "utf8");
-  await writeFile(join(webBuildDirectory, "assets", "overlay-smoke.js"), "export {};", "utf8");
-  await writeFile(
-    join(webBuildDirectory, ".vite", "manifest.json"),
-    JSON.stringify({
-      "index.html": {
-        file: "assets/index-smoke.js",
-        isEntry: true,
-        css: ["assets/index-smoke.css"],
-        dynamicImports: ["src/App.tsx", "src/operator/OperatorApp.tsx", "src/overlay/OverlayApp.tsx"]
-      },
-      "src/App.tsx": {
-        file: "assets/management-smoke.js",
-        src: "src/App.tsx",
-        isDynamicEntry: true,
-        imports: ["index.html"]
-      },
-      "src/operator/OperatorApp.tsx": {
-        file: "assets/operator-smoke.js",
-        src: "src/operator/OperatorApp.tsx",
-        isDynamicEntry: true,
-        imports: ["index.html"]
-      },
-      "src/overlay/OverlayApp.tsx": {
-        file: "assets/overlay-smoke.js",
-        src: "src/overlay/OverlayApp.tsx",
-        isDynamicEntry: true,
-        imports: ["index.html"]
-      }
-    }),
-    "utf8"
-  );
-
-  return webBuildDirectory;
-}
-
-async function createTemporaryDirectory(): Promise<string> {
-  const directory = await mkdtemp(join(tmpdir(), "stream-jams-runtime-smoke-"));
-  temporaryDirectories.push(directory);
-  return directory;
-}
-
 /** The starter set's default Follow alert, found through the management API. */
 async function starterFollowAlert(
   composition: RuntimeAppComposition,
-  headers: ReturnType<typeof managementAuthHeaders>
+  headers: Awaited<ReturnType<typeof managementHeaders>>
 ): Promise<AlertInventoryRow> {
   const [starter] = (await composition.app.inject({ method: "GET", url: "/management/alert-sets", headers })).json() as AlertSetOverview[];
   const detail = (await composition.app.inject({ method: "GET", url: `/management/alert-sets/${starter!.id}`, headers })).json() as AlertSetDetail;
   return detail.inventory.find((row) => row.eventType === "follow" && row.kind === "default")!;
-}
-
-function managementAuthHeaders(sessionResponse: { json(): unknown }): {
-  readonly authorization: string;
-  readonly "x-stream-jams-csrf": string;
-} {
-  const session = sessionResponse.json() as { readonly id: string; readonly csrfToken: string };
-  return {
-    authorization: `Bearer ${session.id}`,
-    "x-stream-jams-csrf": session.csrfToken
-  };
-}
-
-function createConfig(
-  testRoot: string,
-  playback: PlaybackSafetyState = { paused: false, muted: false, doNotDisturb: false }
-): AppConfig {
-  return {
-    desktop: { closeToTray: true, gpuAcceleration: true },
-    server: {
-      host: "127.0.0.1",
-      port: 39187
-    },
-    storage: {
-      dataDirectory: join(testRoot, "data"),
-      assetDirectory: join(testRoot, "assets")
-    },
-    logging: {
-      level: "INFO",
-      rollover: "hourly",
-      retentionHours: 48
-    },
-    playback
-  };
-}
-
-class StaticConfigStore implements ConfigStore {
-  constructor(private config: AppConfig) {}
-
-  async readConfig(): Promise<AppConfig> {
-    return this.config;
-  }
-
-  async updateConfig(patch: AppConfigUpdate): Promise<AppConfig> {
-    this.config = {
-      desktop: { ...this.config.desktop, ...patch.desktop },
-      server: {
-        host: patch.server?.host ?? this.config.server.host,
-        port: patch.server?.port ?? this.config.server.port
-      },
-      storage: {
-        dataDirectory: patch.storage?.dataDirectory ?? this.config.storage.dataDirectory,
-        assetDirectory: patch.storage?.assetDirectory ?? this.config.storage.assetDirectory
-      },
-      logging: {
-        level: patch.logging?.level ?? this.config.logging.level,
-        rollover: patch.logging?.rollover ?? this.config.logging.rollover,
-        retentionHours: patch.logging?.retentionHours ?? this.config.logging.retentionHours
-      },
-      playback: {
-        ...(patch.playback?.moduleMutes === undefined && this.config.playback.moduleMutes === undefined ? {} : { moduleMutes: patch.playback?.moduleMutes ?? this.config.playback.moduleMutes! }),
-        paused: patch.playback?.paused ?? this.config.playback.paused,
-        muted: patch.playback?.muted ?? this.config.playback.muted,
-        doNotDisturb: patch.playback?.doNotDisturb ?? this.config.playback.doNotDisturb
-      }
-    };
-    return this.config;
-  }
-}
-
-class RecordingCredentialAdapter implements OsCredentialAdapter {
-  readonly operations: { readonly kind: "set" | "get" | "delete"; readonly service: string; readonly account: string }[] = [];
-  readonly values = new Map<string, string>();
-
-  async setPassword(service: string, account: string, password: string): Promise<void> {
-    this.operations.push({ kind: "set", service, account });
-    this.values.set(secretKeyFromCredential(service, account), password);
-  }
-
-  async getPassword(service: string, account: string): Promise<string | null> {
-    this.operations.push({ kind: "get", service, account });
-    return this.values.get(secretKeyFromCredential(service, account)) ?? null;
-  }
-
-  async deletePassword(service: string, account: string): Promise<boolean> {
-    this.operations.push({ kind: "delete", service, account });
-    return this.values.delete(secretKeyFromCredential(service, account));
-  }
-}
-
-class FailingCredentialAdapter implements OsCredentialAdapter {
-  async setPassword(): Promise<void> {
-    throw new Error("secret service unavailable");
-  }
-
-  async getPassword(): Promise<string | null> {
-    throw new Error("secret service unavailable");
-  }
-
-  async deletePassword(): Promise<boolean> {
-    throw new Error("secret service unavailable");
-  }
 }
 
 class RecordingTwitchApiClient implements TwitchApiClient {
@@ -2775,42 +2284,6 @@ class RecordingSpeakerBotSocket implements SpeakerBotSocket {
   }
 
   close(): void {}
-}
-
-class ThrowingTwitchApiClient implements TwitchApiClient {
-  async startDeviceAuthorization(): Promise<never> {
-    throw new Error("Twitch device authorization must not run in runtime composition smoke tests");
-  }
-
-  async pollDeviceAuthorization(): Promise<never> {
-    throw new Error("Twitch device authorization polling must not run in runtime composition smoke tests");
-  }
-
-  async refreshUserToken(): Promise<TwitchTokenGrant> {
-    throw new Error("Twitch token refresh must not run in runtime composition smoke tests");
-  }
-
-  async validateToken(): Promise<TwitchValidatedToken> {
-    throw new Error("Twitch token validation must not run in runtime composition smoke tests");
-  }
-
-  async getCurrentUser(): Promise<TwitchCurrentUser> {
-    throw new Error("Twitch user lookup must not run in runtime composition smoke tests");
-  }
-}
-
-class ThrowingTwitchEventSubApiClient implements TwitchEventSubApiClient {
-  async createSubscription(): Promise<TwitchEventSubCreateSubscriptionResult> {
-    throw new Error("Twitch EventSub API calls must not run in runtime composition smoke tests");
-  }
-}
-
-function createForbiddenTwitchSocket(): TwitchEventSubSocket {
-  throw new Error("Twitch EventSub sockets must not open in runtime composition smoke tests");
-}
-
-function secretKeyFromCredential(service: string, account: string): string {
-  return `${service}:${account}`;
 }
 
 async function waitUntil(condition: () => boolean): Promise<void> {

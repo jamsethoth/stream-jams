@@ -52,12 +52,12 @@ test("historical credentials retire atomically; ordinary profiles, transparent s
     old.connection.prepare("INSERT INTO overlay_surfaces VALUES (?,?,?,?)").run(retiredSurface.id, retiredSurface.kind, JSON.stringify(retiredSurface), "2026-10-11T00:00:00Z");
     for (const [id, filename, type, mime] of [["tiny", "tiny-video.mp4", "video", "video/mp4"], ["font", "fixture.woff2", "font", "font/woff2"]] as const) {
       const bytes = await readFile(id === "tiny" ? "apps/web/public/storybook-assets/tiny-video.mp4" : "apps/web/node_modules/storybook/assets/browser/nunito-sans-regular.woff2");
-      await mkdir(join(fixture.homeDirectory, ".stream-jams", "assets", type), { recursive: true });
-      await writeFile(join(fixture.homeDirectory, ".stream-jams", "assets", type, filename), bytes);
+      await mkdir(join(fixture.homeDirectory, "assets", type), { recursive: true });
+      await writeFile(join(fixture.homeDirectory, "assets", type, filename), bytes);
       old.connection.prepare("INSERT INTO asset_metadata (id,original_file_name,media_type,mime_type,size_bytes,checksum,storage_path,duration_ms) VALUES (?,?,?,?,?,?,?,NULL)").run(id, filename, type, mime, bytes.length, hash(bytes), `${type}/${filename}`);
     }
-    await mkdir(join(fixture.homeDirectory, ".stream-jams", "data"), { recursive: true });
-    old.connection.prepare("VACUUM INTO ?").run(join(fixture.homeDirectory, ".stream-jams", "data", "stream-jams.sqlite"));
+    await mkdir(join(fixture.homeDirectory, "data"), { recursive: true });
+    old.connection.prepare("VACUUM INTO ?").run(join(fixture.homeDirectory, "data", "stream-jams.sqlite"));
     await fixture.start();
     const db = fixture.runtime.composition.database.connection;
     expect(db.prepare("SELECT * FROM overlay_keys WHERE revoked_at IS NULL ORDER BY id").all()).toEqual([...ordinaryRows].sort((a, b) => String((a as { id: string }).id).localeCompare(String((b as { id: string }).id))));

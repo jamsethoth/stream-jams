@@ -71,7 +71,7 @@ test("actual portable OBS keeps ordinary module geometry local, retired sources 
         .run(output.id, "default", output.moduleId, output.purpose, output.scope,
           `sha256:${createHash("sha256").update(`ovl_owned_${output.id}`).digest("hex")}`, "2026-10-11T00:00:00Z", output.profile);
     }
-    const databaseDirectory = join(runtime.homeDirectory, ".stream-jams", "data");
+    const databaseDirectory = join(runtime.homeDirectory, "data");
     await mkdir(databaseDirectory, { recursive: true });
     old.connection.prepare("VACUUM INTO ?").run(join(databaseDirectory, "stream-jams.sqlite"));
     await runtime.start();

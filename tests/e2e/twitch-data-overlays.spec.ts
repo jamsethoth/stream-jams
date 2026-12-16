@@ -5,9 +5,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { createDefaultAppConfig } from "../../apps/server/src/config/default-config.js";
 import { FileConfigStore } from "../../apps/server/src/config/file-config-store.js";
-import { startLocalRuntime, type StartedLocalRuntime } from "../../apps/server/src/runtime/start-local-runtime.js";
+import { createTestConfig, startTestRuntime, type StartedTestRuntime } from "../../apps/server/src/test-support/runtime-fixture.js";
 import { SqliteTwitchAccountRepository } from "../../apps/server/src/modules/twitch/sqlite-twitch-account-repository.js";
 import { createTwitchTokenSecretRef, defaultTwitchClientId, defaultTwitchOAuthScopes } from "../../apps/server/src/modules/twitch/twitch-oauth-service.js";
 import type { TwitchApiClient, TwitchCreatorGoal } from "../../apps/server/src/modules/twitch/twitch-api-client.js";
@@ -39,9 +38,9 @@ async function createFixture() {
   const address = reservation.address();
   if (address === null || typeof address === "string") throw new Error("Synthetic runtime could not reserve a port");
   await new Promise<void>(done => reservation.close(() => done()));
-  const configStore = new FileConfigStore({ configFilePath: join(homeDirectory, "config.json"), defaultConfig: { ...createDefaultAppConfig(homeDirectory), server: { host: "127.0.0.1", port: address.port } } });
+  const configStore = new FileConfigStore({ configFilePath: join(homeDirectory, "config.json"), defaultConfig: createTestConfig(homeDirectory, { server: { host: "127.0.0.1", port: address.port } }) });
   const secretStore = new InMemorySecretStore();
-  let runtime: StartedLocalRuntime | null = null;
+  let runtime: StartedTestRuntime | null = null;
   let headers: Record<string, string> = {};
   let total = 990;
   let requests = 0;
@@ -56,7 +55,7 @@ async function createFixture() {
     validateToken: async () => ({ clientId: defaultTwitchClientId, login: "synthetic", scopes, userId: accountId, expiresIn: 3600 })
   };
   const start = async () => {
-    runtime = await startLocalRuntime({ homeDirectory, configStore, secretStore, environment: {}, webBuildDirectory: resolve("apps/web/dist"), scheduleRecurring: () => 1, cancelRecurring: () => {}, twitchApiClient,
+    runtime = await startTestRuntime({ homeDirectory, configStore, secretStore, webBuildDirectory: resolve("apps/web/dist"), scheduleRecurring: () => 1, cancelRecurring: () => {}, twitchApiClient,
       twitchEventSubSocketFactory: () => { const socket = new SyntheticEventSubSocket(); sockets.push(socket); return socket; },
       twitchEventSubApiClient: { createSubscription: async ({ subscription }) => ({ id: `synthetic-${subscription.type}`, status: "enabled", type: subscription.type }) },
       twitchDataApiClient: { getFollowerTotal: async () => { requests++; return { total, rateResetEpochMs: null }; }, getCreatorGoals: async () => {

@@ -1,34 +1,31 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { createScreenEffectDocument, screenEffectDocumentSchema, normalizedStreamEventSchema, type DesktopOverlayTransport, type SurfaceSettingsView, type ResolvedAlert } from "@stream-jams/core";
-import { InMemorySecretStore } from "@stream-jams/test-support";
 import { expect, it, vi } from "vitest";
-import { createRuntimeAppComposition } from "./runtime-composition.js";
+import { testPort } from "../config/runtime-profile.js";
+import { managementHeaders } from "../test-support/runtime-fixture.js";
+import { composeTestRuntime } from "../test-support/use-runtime-fixture.js";
 
 const allScopes = ["playback:read", ...["alerts", "screen-effects"].flatMap(id => ["pause", "skip", "clear", "mute"].map(action => `playback:${action}:${id}`))];
 
+const host = `127.0.0.1:${testPort}`;
+
 async function fixture() {
-  const root = await mkdtemp(join(tmpdir(), "stream-jams-automation-queues-"));
   const activeOutputs = new Map<string, () => void>();
   const transport: DesktopOverlayTransport = {
     configure: async () => {}, syncModule: async () => {}, prepare: async () => "ready", start: key => new Promise<void>(resolve => { activeOutputs.set(JSON.stringify(key), resolve); }), stop: async key => { const id = JSON.stringify(key); activeOutputs.get(id)?.(); activeOutputs.delete(id); }, retry: async () => {}, close: async () => { for (const resolve of activeOutputs.values()) resolve(); activeOutputs.clear(); },
     getStatus: async () => ({ available: true, state: "ready", message: null, displays: [{ id: "monitor", label: "Test monitor", bounds: { x: 0, y: 0, width: 1920, height: 1080 }, scaleFactor: 1 }] })
   };
-  const runtime = await createRuntimeAppComposition({ homeDirectory: root, webBuildDirectory: await createWebBuildFixture(root), environment: {}, secretStore: new InMemorySecretStore(), desktopOverlayTransport: transport });
-  try {
+  const runtime = await composeTestRuntime({ desktopOverlayTransport: transport });
   const app = runtime.app;
-  const session = (await app.inject({ method: "POST", url: "/auth/management/sessions" })).json() as { id: string; csrfToken: string };
-  const management = { authorization: `Bearer ${session.id}`, "x-stream-jams-csrf": session.csrfToken };
+  const management = await managementHeaders(app);
   async function pair(scopes: readonly string[]) {
     const verifier = "a".repeat(43);
-    const created = await app.inject({ method: "POST", url: "/automation/v1/pairings", headers: { host: "127.0.0.1:39187" }, payload: { clientName: "Queue acceptance", scopes, codeChallenge: createHash("sha256").update(verifier).digest("base64url") } });
+    const created = await app.inject({ method: "POST", url: "/automation/v1/pairings", headers: { host }, payload: { clientName: "Queue acceptance", scopes, codeChallenge: createHash("sha256").update(verifier).digest("base64url") } });
     expect(created.statusCode, created.body).toBe(201);
     const id = created.json().id as string;
     const approved = await app.inject({ method: "POST", url: `/api/automation/pairings/${id}/approve`, headers: management, payload: { scopes } }); expect(approved.statusCode, approved.body).toBe(200);
-    const exchanged = await app.inject({ method: "POST", url: `/automation/v1/pairings/${id}/exchange`, headers: { host: "127.0.0.1:39187" }, payload: { verifier } }); expect(exchanged.statusCode, exchanged.body).toBe(200);
-    return { host: "127.0.0.1:39187", authorization: `Bearer ${exchanged.json().token as string}` };
+    const exchanged = await app.inject({ method: "POST", url: `/automation/v1/pairings/${id}/exchange`, headers: { host }, payload: { verifier } }); expect(exchanged.statusCode, exchanged.body).toBe(200);
+    return { host, authorization: `Bearer ${exchanged.json().token as string}` };
   }
   const machine = await pair(allScopes);
   const read = async () => { const result = await app.inject({ url: "/automation/v1/state", headers: machine }); expect(result.statusCode, result.body).toBe(200); return result.json() as { runtimeId: string; playback: Array<{ moduleId: string; currentOccurrenceId: string | null; queueRevision: string; pendingCount: number; muted: boolean }> }; };
@@ -58,82 +55,34 @@ async function fixture() {
       await runtime.localMediaService.runAdmission(async () => { await runtime.localMediaService.captureAdmission([]); runtime.playbackCoordinator.enqueueResolvedTest({ sourceEvent: event, alerts: [alert] }); });
     }
   }
-  return { runtime, command, read, seed, pair, async close() { await runtime.close(); await rm(root, { recursive: true, force: true }); } };
-  } catch (error) { await runtime.close(); await rm(root, { recursive: true, force: true }); throw error; }
+  return { runtime, command, read, seed, pair };
 }
 
 it.each(["alerts", "screen-effects"] as const)("guards populated %s queues across skip, replacement and same-count pending changes", async moduleId => {
   const f = await fixture();
-  try {
-    await f.seed(moduleId); await f.seed(moduleId); await f.seed(moduleId);
-    const owner = () => f.read().then(s => s.playback.find(p => p.moduleId === moduleId)!);
-    const initial = await owner(); expect(initial.currentOccurrenceId).not.toBeNull(); expect(initial.pendingCount, JSON.stringify(f.runtime.playbackCoordinator.getSnapshot())).toBe(2);
-    const pendingBefore = f.runtime.playbackOperationsService.getSnapshot().queued.filter(row => row.moduleId === moduleId).map(row => row.occurrenceId);
-    const skipped = await f.command(`playback/${moduleId}/skip`, { expectedOccurrenceId: initial.currentOccurrenceId }); expect(skipped.statusCode, skipped.body).toBe(200); expect(skipped.json().changed).toBe(true);
-    const next = await owner(); expect(next.currentOccurrenceId).toBe(pendingBefore[0]); expect(next.pendingCount).toBe(1);
-    const stale = await f.command(`playback/${moduleId}/skip`, { expectedOccurrenceId: initial.currentOccurrenceId }); expect(stale.statusCode, stale.body).toBe(409); expect(await owner()).toEqual(next);
-    const pendingId = f.runtime.playbackOperationsService.getSnapshot().queued.find(row => row.moduleId === moduleId)!.occurrenceId;
-    await f.runtime.playbackOperationsService.remove(moduleId, pendingId); await f.seed(moduleId);
-    const replacement = await owner(); expect(replacement.pendingCount).toBe(next.pendingCount); expect(replacement.queueRevision).not.toBe(next.queueRevision);
-    const conflict = await f.command(`playback/${moduleId}/clear`, { expectedQueueRevision: next.queueRevision, expectedPendingCount: next.pendingCount }); expect(conflict.statusCode, conflict.body).toBe(409); expect(await owner()).toEqual(replacement);
-    const cleared = await f.command(`playback/${moduleId}/clear`, { expectedQueueRevision: replacement.queueRevision, expectedPendingCount: replacement.pendingCount }); expect(cleared.statusCode, cleared.body).toBe(200); expect(cleared.json().changed).toBe(true);
-    expect(await owner()).toMatchObject({ currentOccurrenceId: next.currentOccurrenceId, pendingCount: 0 });
-    expect(f.runtime.playbackOperationsService.getSnapshot().recent.find(row => row.occurrenceId === initial.currentOccurrenceId)?.status).toBe("skipped");
-  } finally { await f.close(); }
+  await f.seed(moduleId); await f.seed(moduleId); await f.seed(moduleId);
+  const owner = () => f.read().then(s => s.playback.find(p => p.moduleId === moduleId)!);
+  const initial = await owner(); expect(initial.currentOccurrenceId).not.toBeNull(); expect(initial.pendingCount, JSON.stringify(f.runtime.playbackCoordinator.getSnapshot())).toBe(2);
+  const pendingBefore = f.runtime.playbackOperationsService.getSnapshot().queued.filter(row => row.moduleId === moduleId).map(row => row.occurrenceId);
+  const skipped = await f.command(`playback/${moduleId}/skip`, { expectedOccurrenceId: initial.currentOccurrenceId }); expect(skipped.statusCode, skipped.body).toBe(200); expect(skipped.json().changed).toBe(true);
+  const next = await owner(); expect(next.currentOccurrenceId).toBe(pendingBefore[0]); expect(next.pendingCount).toBe(1);
+  const stale = await f.command(`playback/${moduleId}/skip`, { expectedOccurrenceId: initial.currentOccurrenceId }); expect(stale.statusCode, stale.body).toBe(409); expect(await owner()).toEqual(next);
+  const pendingId = f.runtime.playbackOperationsService.getSnapshot().queued.find(row => row.moduleId === moduleId)!.occurrenceId;
+  await f.runtime.playbackOperationsService.remove(moduleId, pendingId); await f.seed(moduleId);
+  const replacement = await owner(); expect(replacement.pendingCount).toBe(next.pendingCount); expect(replacement.queueRevision).not.toBe(next.queueRevision);
+  const conflict = await f.command(`playback/${moduleId}/clear`, { expectedQueueRevision: next.queueRevision, expectedPendingCount: next.pendingCount }); expect(conflict.statusCode, conflict.body).toBe(409); expect(await owner()).toEqual(replacement);
+  const cleared = await f.command(`playback/${moduleId}/clear`, { expectedQueueRevision: replacement.queueRevision, expectedPendingCount: replacement.pendingCount }); expect(cleared.statusCode, cleared.body).toBe(200); expect(cleared.json().changed).toBe(true);
+  expect(await owner()).toMatchObject({ currentOccurrenceId: next.currentOccurrenceId, pendingCount: 0 });
+  expect(f.runtime.playbackOperationsService.getSnapshot().recent.find(row => row.occurrenceId === initial.currentOccurrenceId)?.status).toBe("skipped");
 });
 
 it("denies mixed-permission All mute atomically and applies authorized mixed/all toggles", async () => {
   const f = await fixture();
-  try {
-    const restricted = await f.pair(["playback:read", "playback:mute:alerts"]);
-    const before = f.runtime.playbackOperationsService.getModuleMuteState();
-    const denied = await f.command("playback/toggle-mute", { moduleIds: ["alerts", "screen-effects"] }, restricted); expect(denied.statusCode, denied.body).toBe(403); expect(f.runtime.playbackOperationsService.getModuleMuteState()).toEqual(before);
-    const alerts = await f.command("playback/toggle-mute", { moduleIds: ["alerts"] }); expect(alerts.statusCode, alerts.body).toBe(200); expect(f.runtime.playbackOperationsService.getModuleMuteState()).toEqual({ alerts: true, "screen-effects": false });
-    const all = await f.command("playback/toggle-mute", { moduleIds: ["alerts", "screen-effects"] }); expect(all.statusCode, all.body).toBe(200); expect(f.runtime.playbackOperationsService.getModuleMuteState()).toEqual({ alerts: true, "screen-effects": true });
-    const unmuted = await f.command("playback/toggle-mute", { moduleIds: ["alerts", "screen-effects"] }); expect(unmuted.statusCode, unmuted.body).toBe(200); expect(f.runtime.playbackOperationsService.getModuleMuteState()).toEqual({ alerts: false, "screen-effects": false });
-    expect((await f.runtime.configStore.readConfig()).playback.moduleMutes).toEqual({ alerts: false, "screen-effects": false });
-  } finally { await f.close(); }
+  const restricted = await f.pair(["playback:read", "playback:mute:alerts"]);
+  const before = f.runtime.playbackOperationsService.getModuleMuteState();
+  const denied = await f.command("playback/toggle-mute", { moduleIds: ["alerts", "screen-effects"] }, restricted); expect(denied.statusCode, denied.body).toBe(403); expect(f.runtime.playbackOperationsService.getModuleMuteState()).toEqual(before);
+  const alerts = await f.command("playback/toggle-mute", { moduleIds: ["alerts"] }); expect(alerts.statusCode, alerts.body).toBe(200); expect(f.runtime.playbackOperationsService.getModuleMuteState()).toEqual({ alerts: true, "screen-effects": false });
+  const all = await f.command("playback/toggle-mute", { moduleIds: ["alerts", "screen-effects"] }); expect(all.statusCode, all.body).toBe(200); expect(f.runtime.playbackOperationsService.getModuleMuteState()).toEqual({ alerts: true, "screen-effects": true });
+  const unmuted = await f.command("playback/toggle-mute", { moduleIds: ["alerts", "screen-effects"] }); expect(unmuted.statusCode, unmuted.body).toBe(200); expect(f.runtime.playbackOperationsService.getModuleMuteState()).toEqual({ alerts: false, "screen-effects": false });
+  expect((await f.runtime.configStore.readConfig()).playback.moduleMutes).toEqual({ alerts: false, "screen-effects": false });
 });
-
-async function createWebBuildFixture(testRoot: string): Promise<string> {
-  const webBuildDirectory = join(testRoot, "web-dist");
-  await mkdir(join(webBuildDirectory, ".vite"), { recursive: true });
-  await mkdir(join(webBuildDirectory, "assets"), { recursive: true });
-  await writeFile(join(webBuildDirectory, "assets", "index-smoke.js"), "console.log('runtime smoke');", "utf8");
-  await writeFile(join(webBuildDirectory, "assets", "index-smoke.css"), "body { color: black; }", "utf8");
-  await writeFile(join(webBuildDirectory, "assets", "management-smoke.js"), "export {};", "utf8");
-  await writeFile(join(webBuildDirectory, "assets", "operator-smoke.js"), "export {};", "utf8");
-  await writeFile(join(webBuildDirectory, "assets", "overlay-smoke.js"), "export {};", "utf8");
-  await writeFile(
-    join(webBuildDirectory, ".vite", "manifest.json"),
-    JSON.stringify({
-      "index.html": {
-        file: "assets/index-smoke.js",
-        isEntry: true,
-        css: ["assets/index-smoke.css"],
-        dynamicImports: ["src/App.tsx", "src/operator/OperatorApp.tsx", "src/overlay/OverlayApp.tsx"]
-      },
-      "src/App.tsx": {
-        file: "assets/management-smoke.js",
-        src: "src/App.tsx",
-        isDynamicEntry: true,
-        imports: ["index.html"]
-      },
-      "src/operator/OperatorApp.tsx": {
-        file: "assets/operator-smoke.js",
-        src: "src/operator/OperatorApp.tsx",
-        isDynamicEntry: true,
-        imports: ["index.html"]
-      },
-      "src/overlay/OverlayApp.tsx": {
-        file: "assets/overlay-smoke.js",
-        src: "src/overlay/OverlayApp.tsx",
-        isDynamicEntry: true,
-        imports: ["index.html"]
-      }
-    }),
-    "utf8"
-  );
-
-  return webBuildDirectory;
-}
