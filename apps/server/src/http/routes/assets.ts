@@ -271,7 +271,7 @@ async function sendOverlayAsset(
   return await sendOwnedAssetMedia(request, reply, dependencies, record);
 }
 
-async function sendOwnedAssetMedia(request: FastifyRequest, reply: FastifyReply, dependencies: Pick<AssetRouteDependencies, "assetStore" | "localMediaService">, record: import("@stream-jams/core").AssetRecord): Promise<FastifyReply> {
+async function sendOwnedAssetMedia(request: FastifyRequest, reply: FastifyReply, dependencies: Pick<AssetRouteDependencies, "assetStore" | "localMediaService">, record: import("@stream-jams/core").AssetRecord): Promise<void> {
   const media = dependencies.localMediaService;
   if (media === undefined) return sendMediaFile(request, reply, dependencies.assetStore, record);
   const owner = `http:${randomUUID()}`;
