@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import "../overlay.css";
 import { monitorMediaProgress, prepareMediaAtStart, compatibilityAlertTextStyle, rgbaColorSchema, serializeException, targetProfileDefinitions, timerStackProjectionSchema, TimedMediaPreparationError } from "@stream-jams/core";
 import type {
@@ -13,6 +13,7 @@ import type {
 } from "@stream-jams/core";
 import type { MusicAssetResolver } from "@stream-jams/core";
 import { alertTextLayerStyle } from "./alert-text-style.js";
+import { cancelSpeech, speak } from "../browser-speech.js";
 import { useMediaVolumeEnvelope } from "../../media/use-media-volume-envelope.js";
 import { AlertTextContent } from "./AlertTextContent.js";
 import { TimerStack } from "./TimerStack.js";
@@ -77,6 +78,9 @@ export function OverlaySurface({ composition, preparingInstructionIds, muted = f
       window.removeEventListener("resize", updateWindowViewport);
     };
   }, []);
+  // Only alerts speak. Mute also cancels speech that outlived its alert.
+  const speechMuted = moduleMutes?.alerts ?? muted;
+  useEffect(() => { if (speechMuted) cancelSpeech(); }, [speechMuted]);
   const profile = targetProfileDefinitions.find((candidate) => candidate.id === composition.targetProfileId);
   const instructions = composition.modules
     .filter((moduleSnapshot) => moduleSnapshot.enabled)
@@ -402,25 +406,12 @@ function OverlayInstructionLayer({
     reportFailure("source-load", presentationFailureMessage, new Error(presentationFailureMessage));
   }, [instruction.id, presentationFailureMessage, presentationInvalid, reportFailure]);
 
-  useEffect(() => {
-    if (
-      !playbackActive || presentationInvalid ||
-      instruction.tts?.mode !== "browser-speech" ||
-      typeof window.speechSynthesis === "undefined"
-    ) {
-      return;
-    }
-
-    if (!speechConsideredRef.current) {
-      speechConsideredRef.current = true;
-      if (!muted) {
-        window.speechSynthesis.speak(new SpeechSynthesisUtterance(instruction.tts.text));
-      }
-    }
-    if (muted) {
-      window.speechSynthesis.cancel();
-    }
-  }, [instruction.tts, muted, presentationInvalid, preparing, timingActive, playbackActive]);
+  // A layout effect, so a stop can't arrive between showing the alert and starting its speech.
+  useLayoutEffect(() => {
+    if (!playbackActive || presentationInvalid || instruction.tts?.mode !== "browser-speech" || speechConsideredRef.current) return;
+    speechConsideredRef.current = true;
+    if (!muted) speak(instruction.id, instruction.tts.text);
+  }, [instruction.id, instruction.tts, muted, presentationInvalid, playbackActive]);
 
   const audioAssetId = instruction.audio?.assetId ?? null;
   const audioVolume = instruction.audio?.volume ?? 1;
