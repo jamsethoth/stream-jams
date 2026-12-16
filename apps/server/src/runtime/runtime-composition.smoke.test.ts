@@ -37,9 +37,6 @@ import {
   type TwitchEventSubCreateSubscriptionResult,
   type TwitchEventSubSocket
 } from "../modules/twitch/twitch-eventsub-client.js";
-import type {
-  OsCredentialAdapter
-} from "../modules/security/os-secret-store.js";
 import { runtimeSecretStoreUnavailableMessage } from "../modules/security/runtime-secret-store.js";
 import type { StreamerBotSocket } from "../modules/streamerbot/streamerbot-client.js";
 import type { SpeakerBotSocket } from "../modules/tts/speakerbot-client.js";
@@ -47,6 +44,13 @@ import { SqliteAlertRepository } from "../modules/alerts/sqlite-alert-repository
 import { SqliteAssetRepository } from "../modules/assets/sqlite-asset-repository.js";
 import { SqliteEffectRepository } from "../modules/screen-effects/sqlite-effect-repository.js";
 import { SqliteEventBusJournalRepository } from "../modules/events/sqlite-event-bus-journal-repository.js";
+import {
+  FailingCredentialAdapter,
+  forbiddenTwitchSocket,
+  RecordingCredentialAdapter,
+  ThrowingTwitchApiClient,
+  ThrowingTwitchEventSubApiClient
+} from "../test-support/runtime-fakes.js";
 import { createRuntimeAppComposition, type RuntimeAppComposition } from "./runtime-composition.js";
 import { ingestTwitchEventSubNotification } from "../modules/twitch/twitch-event-source.js";
 
@@ -91,7 +95,7 @@ describe("runtime app composition smoke", () => {
       secretStore: new InMemorySecretStore(),
       twitchApiClient: new ThrowingTwitchApiClient(),
       twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket
+      twitchEventSubSocketFactory: forbiddenTwitchSocket
     });
     runtimeCompositions.push(composition);
     await new SqliteAssetRepository(composition.database.connection).save({
@@ -163,7 +167,7 @@ describe("runtime app composition smoke", () => {
       secretStore: new InMemorySecretStore(),
       twitchApiClient: new ThrowingTwitchApiClient(),
       twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket
+      twitchEventSubSocketFactory: forbiddenTwitchSocket
     });
     runtimeCompositions.push(composition);
     const asset = {
@@ -224,7 +228,7 @@ describe("runtime app composition smoke", () => {
       secretStore: new InMemorySecretStore(),
       twitchApiClient: new ThrowingTwitchApiClient(),
       twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket
+      twitchEventSubSocketFactory: forbiddenTwitchSocket
     });
     runtimeCompositions.push(firstComposition);
     const firstSession = await firstComposition.app.inject({ method: "POST", url: "/auth/management/sessions" });
@@ -250,7 +254,7 @@ describe("runtime app composition smoke", () => {
       secretStore: new InMemorySecretStore(),
       twitchApiClient: new ThrowingTwitchApiClient(),
       twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket
+      twitchEventSubSocketFactory: forbiddenTwitchSocket
     });
     runtimeCompositions.push(secondComposition);
     const secondSession = await secondComposition.app.inject({ method: "POST", url: "/auth/management/sessions" });
@@ -291,7 +295,7 @@ describe("runtime app composition smoke", () => {
       secretStore: new InMemorySecretStore(),
       twitchApiClient: new ThrowingTwitchApiClient(),
       twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket
+      twitchEventSubSocketFactory: forbiddenTwitchSocket
     });
     runtimeCompositions.push(composition);
     const session = await composition.app.inject({ method: "POST", url: "/auth/management/sessions" });
@@ -358,7 +362,7 @@ describe("runtime app composition smoke", () => {
       secretStore: new InMemorySecretStore(),
       twitchApiClient: new ThrowingTwitchApiClient(),
       twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket
+      twitchEventSubSocketFactory: forbiddenTwitchSocket
     });
     runtimeCompositions.push(composition);
     const session = await composition.app.inject({ method: "POST", url: "/auth/management/sessions" });
@@ -411,7 +415,7 @@ describe("runtime app composition smoke", () => {
       secretStore: new InMemorySecretStore(),
       twitchApiClient: new ThrowingTwitchApiClient(),
       twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket
+      twitchEventSubSocketFactory: forbiddenTwitchSocket
     });
     runtimeCompositions.push(composition);
     const session = await composition.app.inject({ method: "POST", url: "/auth/management/sessions" });
@@ -461,7 +465,7 @@ describe("runtime app composition smoke", () => {
       secretStore: new InMemorySecretStore(),
       twitchApiClient: new ThrowingTwitchApiClient(),
       twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket
+      twitchEventSubSocketFactory: forbiddenTwitchSocket
     });
     runtimeCompositions.push(composition);
     const session = await composition.app.inject({ method: "POST", url: "/auth/management/sessions" });
@@ -488,7 +492,7 @@ describe("runtime app composition smoke", () => {
       secretStore: new InMemorySecretStore(),
       twitchApiClient: new ThrowingTwitchApiClient(),
       twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket,
+      twitchEventSubSocketFactory: forbiddenTwitchSocket,
       eventReplayDelayMs: 0
     };
     const first = await createRuntimeAppComposition(options);
@@ -562,7 +566,7 @@ describe("runtime app composition smoke", () => {
       secretStore: new InMemorySecretStore(),
       twitchApiClient: new ThrowingTwitchApiClient(),
       twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket,
+      twitchEventSubSocketFactory: forbiddenTwitchSocket,
       now: () => new Date("2026-07-20T01:00:00.000Z")
     });
     runtimeCompositions.push(composition);
@@ -610,7 +614,7 @@ describe("runtime app composition smoke", () => {
       secretStore: new InMemorySecretStore(),
       twitchApiClient: new ThrowingTwitchApiClient(),
       twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket,
+      twitchEventSubSocketFactory: forbiddenTwitchSocket,
       now: () => new Date("2026-09-28T04:00:00.000Z")
     });
     runtimeCompositions.push(composition);
@@ -675,7 +679,7 @@ describe("runtime app composition smoke", () => {
       secretStore: new InMemorySecretStore(),
       twitchApiClient: new ThrowingTwitchApiClient(),
       twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket,
+      twitchEventSubSocketFactory: forbiddenTwitchSocket,
       now: () => new Date("2026-07-20T02:00:00.000Z")
     });
     runtimeCompositions.push(composition);
@@ -741,7 +745,7 @@ describe("runtime app composition smoke", () => {
       secretStore: new InMemorySecretStore(),
       twitchApiClient: new ThrowingTwitchApiClient(),
       twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket,
+      twitchEventSubSocketFactory: forbiddenTwitchSocket,
       now: () => new Date("2026-07-18T01:45:00.000Z")
     });
     runtimeCompositions.push(composition);
@@ -842,7 +846,7 @@ describe("runtime app composition smoke", () => {
       secretStore: new InMemorySecretStore(),
       twitchApiClient: new ThrowingTwitchApiClient(),
       twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket,
+      twitchEventSubSocketFactory: forbiddenTwitchSocket,
       now: () => new Date("2026-07-17T12:00:00.000Z")
     });
     runtimeCompositions.push(composition);
@@ -893,7 +897,7 @@ describe("runtime app composition smoke", () => {
       secretStore: new InMemorySecretStore(),
       twitchApiClient: new ThrowingTwitchApiClient(),
       twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket,
+      twitchEventSubSocketFactory: forbiddenTwitchSocket,
       streamerBotSocketFactory: () => {
         const socket = new ControlledStreamerBotSocket();
         streamerBotSockets.push(socket);
@@ -1125,7 +1129,7 @@ describe("runtime app composition smoke", () => {
       secretStore: new InMemorySecretStore(),
       twitchApiClient: new ThrowingTwitchApiClient(),
       twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket
+      twitchEventSubSocketFactory: forbiddenTwitchSocket
     });
     runtimeCompositions.push(composition);
 
@@ -1158,7 +1162,7 @@ describe("runtime app composition smoke", () => {
       // Any Twitch API or EventSub use fails these doubles: Streamer.bot owns clip lookup.
       twitchApiClient: new ThrowingTwitchApiClient(),
       twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket,
+      twitchEventSubSocketFactory: forbiddenTwitchSocket,
       streamerBotSocketFactory: () => {
         const socket = new ControlledStreamerBotSocket();
         streamerBotSockets.push(socket);
@@ -1479,7 +1483,7 @@ describe("runtime app composition smoke", () => {
       secretStore: new InMemorySecretStore(),
       twitchApiClient: new ThrowingTwitchApiClient(),
       twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket,
+      twitchEventSubSocketFactory: forbiddenTwitchSocket,
       now: () => new Date("2026-06-16T12:00:00.000Z"),
       generateManagementSessionId: () => "mgmt_smoke-session",
       generateOverlayAccessKeyId: createSequence("overlay-key-smoke"),
@@ -1727,7 +1731,7 @@ describe("runtime app composition smoke", () => {
       secretStore: new InMemorySecretStore(),
       twitchApiClient: new ThrowingTwitchApiClient(),
       twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket,
+      twitchEventSubSocketFactory: forbiddenTwitchSocket,
       now: () => new Date("2026-07-16T12:00:00.000Z"),
       generateManagementSessionId: () => "mgmt_live-editor",
       generateOverlayAccessKeyId: () => "overlay-key-live-editor",
@@ -1877,7 +1881,7 @@ describe("runtime app composition smoke", () => {
       secretStore: new InMemorySecretStore(),
       twitchApiClient: new ThrowingTwitchApiClient(),
       twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket,
+      twitchEventSubSocketFactory: forbiddenTwitchSocket,
       now: () => new Date("2026-07-16T12:00:00.000Z")
     });
     runtimeCompositions.push(composition);
@@ -1943,7 +1947,7 @@ describe("runtime app composition smoke", () => {
       secretStore: new InMemorySecretStore(),
       twitchApiClient: new ThrowingTwitchApiClient(),
       twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket,
+      twitchEventSubSocketFactory: forbiddenTwitchSocket,
       speakerBotSocketFactory: (url) => new RecordingSpeakerBotSocket(url, speakerBotRequests),
       now: () => new Date("2026-07-18T12:00:00.000Z")
     });
@@ -2054,7 +2058,7 @@ describe("runtime app composition smoke", () => {
       secretStore: new InMemorySecretStore(),
       twitchApiClient: defaultClient,
       twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket
+      twitchEventSubSocketFactory: forbiddenTwitchSocket
     });
     runtimeCompositions.push(defaultComposition);
     const defaultSession = await defaultComposition.app.inject({ method: "POST", url: "/auth/management/sessions" });
@@ -2074,7 +2078,7 @@ describe("runtime app composition smoke", () => {
       secretStore: new InMemorySecretStore(),
       twitchApiClient: overrideClient,
       twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket
+      twitchEventSubSocketFactory: forbiddenTwitchSocket
     });
     runtimeCompositions.push(overrideComposition);
     const overrideSession = await overrideComposition.app.inject({ method: "POST", url: "/auth/management/sessions" });
@@ -2100,7 +2104,7 @@ describe("runtime app composition smoke", () => {
       secretStore: new InMemorySecretStore(),
       twitchApiClient: new ThrowingTwitchApiClient(),
       twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket,
+      twitchEventSubSocketFactory: forbiddenTwitchSocket,
       now: () => new Date("2026-06-16T12:00:00.000Z"),
       generateManagementSessionId: () => "mgmt_module-config-restart"
     });
@@ -2138,7 +2142,7 @@ describe("runtime app composition smoke", () => {
       secretStore: new InMemorySecretStore(),
       twitchApiClient: new ThrowingTwitchApiClient(),
       twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket,
+      twitchEventSubSocketFactory: forbiddenTwitchSocket,
       now: () => new Date("2026-06-16T12:05:00.000Z"),
       generateManagementSessionId: () => "mgmt_module-config-restarted"
     });
@@ -2180,7 +2184,7 @@ describe("runtime app composition smoke", () => {
         environment: { NODE_ENV: nodeEnv, TWITCH_CLIENT_ID: "test-client" },
         twitchApiClient: new ThrowingTwitchApiClient(),
         twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-        twitchEventSubSocketFactory: createForbiddenTwitchSocket,
+        twitchEventSubSocketFactory: forbiddenTwitchSocket,
         now: () => new Date("2026-06-16T12:00:00.000Z")
       });
       runtimeCompositions.push(composition);
@@ -2200,7 +2204,7 @@ describe("runtime app composition smoke", () => {
       environment: { TWITCH_CLIENT_ID: "test-client" },
       twitchApiClient: new ThrowingTwitchApiClient(),
       twitchEventSubApiClient: new ThrowingTwitchEventSubApiClient(),
-      twitchEventSubSocketFactory: createForbiddenTwitchSocket,
+      twitchEventSubSocketFactory: forbiddenTwitchSocket,
       now: () => new Date("2026-06-16T12:00:00.000Z"),
       generateManagementSessionId: () => "mgmt_unavailable-secret-store"
     });
@@ -2506,40 +2510,6 @@ class StaticConfigStore implements ConfigStore {
   }
 }
 
-class RecordingCredentialAdapter implements OsCredentialAdapter {
-  readonly operations: { readonly kind: "set" | "get" | "delete"; readonly service: string; readonly account: string }[] = [];
-  readonly values = new Map<string, string>();
-
-  async setPassword(service: string, account: string, password: string): Promise<void> {
-    this.operations.push({ kind: "set", service, account });
-    this.values.set(secretKeyFromCredential(service, account), password);
-  }
-
-  async getPassword(service: string, account: string): Promise<string | null> {
-    this.operations.push({ kind: "get", service, account });
-    return this.values.get(secretKeyFromCredential(service, account)) ?? null;
-  }
-
-  async deletePassword(service: string, account: string): Promise<boolean> {
-    this.operations.push({ kind: "delete", service, account });
-    return this.values.delete(secretKeyFromCredential(service, account));
-  }
-}
-
-class FailingCredentialAdapter implements OsCredentialAdapter {
-  async setPassword(): Promise<void> {
-    throw new Error("secret service unavailable");
-  }
-
-  async getPassword(): Promise<string | null> {
-    throw new Error("secret service unavailable");
-  }
-
-  async deletePassword(): Promise<boolean> {
-    throw new Error("secret service unavailable");
-  }
-}
-
 class RecordingTwitchApiClient implements TwitchApiClient {
   readonly deviceStartRequests: TwitchDeviceAuthorizationRequest[] = [];
   readonly devicePollRequests: TwitchDeviceTokenRequest[] = [];
@@ -2775,42 +2745,6 @@ class RecordingSpeakerBotSocket implements SpeakerBotSocket {
   }
 
   close(): void {}
-}
-
-class ThrowingTwitchApiClient implements TwitchApiClient {
-  async startDeviceAuthorization(): Promise<never> {
-    throw new Error("Twitch device authorization must not run in runtime composition smoke tests");
-  }
-
-  async pollDeviceAuthorization(): Promise<never> {
-    throw new Error("Twitch device authorization polling must not run in runtime composition smoke tests");
-  }
-
-  async refreshUserToken(): Promise<TwitchTokenGrant> {
-    throw new Error("Twitch token refresh must not run in runtime composition smoke tests");
-  }
-
-  async validateToken(): Promise<TwitchValidatedToken> {
-    throw new Error("Twitch token validation must not run in runtime composition smoke tests");
-  }
-
-  async getCurrentUser(): Promise<TwitchCurrentUser> {
-    throw new Error("Twitch user lookup must not run in runtime composition smoke tests");
-  }
-}
-
-class ThrowingTwitchEventSubApiClient implements TwitchEventSubApiClient {
-  async createSubscription(): Promise<TwitchEventSubCreateSubscriptionResult> {
-    throw new Error("Twitch EventSub API calls must not run in runtime composition smoke tests");
-  }
-}
-
-function createForbiddenTwitchSocket(): TwitchEventSubSocket {
-  throw new Error("Twitch EventSub sockets must not open in runtime composition smoke tests");
-}
-
-function secretKeyFromCredential(service: string, account: string): string {
-  return `${service}:${account}`;
 }
 
 async function waitUntil(condition: () => boolean): Promise<void> {
