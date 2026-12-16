@@ -12,72 +12,50 @@ import type {
   PlaybackQueueSnapshot,
   ProcessingId
 } from "@stream-jams/core";
-import type { EventBusConsumer } from "./event-bus.js";
-import type { EffectAdmissionResult } from "../screen-effects/effect-admission-service.js";
+import type { EventBusConsumer } from "../events/event-bus.js";
 import type { PlaybackCoordinator, PlaybackEnqueueResult } from "../playback/playback-coordinator.js";
 
-export interface EventPipelineIdGenerator {
+export interface AlertsBusConsumerIdGenerator {
   (kind: "event-log" | "alert-match-log" | "playback-log" | "processing"): string;
 }
 
-export interface EventPipelineOptions {
+export interface AlertsBusConsumerOptions {
   readonly isAlertsEnabled?: () => Promise<boolean>;
-  /** Resolves true when the event matched at least one timer rule. */
-  readonly timerEventSink?: { handleEvent(event: BusEvent): Promise<boolean> };
-  readonly onTimerError?: (error: unknown, event: BusEvent) => void | Promise<void>;
   readonly playbackCoordinator: Pick<PlaybackCoordinator, "enqueueEvent">;
   readonly diagnosticsLogRepository: Pick<
     DiagnosticsLogRepository,
     "appendEventLog" | "appendAlertMatchLog" | "appendPlaybackLog"
   >;
-  readonly generateId: EventPipelineIdGenerator;
-  readonly effectEventSink?: { handleEvent(event: BusEvent): Promise<EffectAdmissionResult> } | undefined;
-  readonly onEffectError?: ((error: Error, event: BusEvent) => void | Promise<void>) | undefined;
+  readonly generateId: AlertsBusConsumerIdGenerator;
   readonly manualAlertSink?: { handleEvent(event: Extract<BusEvent, { kind: "manual" }>): Promise<EventBusHandleOutcome> };
   readonly now?: (() => Date) | undefined;
 }
 
-/** Builds the Alerts, Screen Effects and Timers consumers of the central event bus. */
-export class EventPipeline {
-  readonly #timerEventSink: EventPipelineOptions["timerEventSink"];
-  readonly #onTimerError: EventPipelineOptions["onTimerError"];
+/** The Alerts module's event bus consumer. */
+export class AlertsBusConsumer implements EventBusConsumer {
+  readonly id = "alerts";
+  /** Playback dedupe accepts the event before a failure, so a retry could only report a duplicate. */
+  readonly maxAttempts = 1;
   readonly #playbackCoordinator: Pick<PlaybackCoordinator, "enqueueEvent">;
   readonly #diagnosticsLogRepository: Pick<
     DiagnosticsLogRepository,
     "appendEventLog" | "appendAlertMatchLog" | "appendPlaybackLog"
   >;
-  readonly #generateId: EventPipelineIdGenerator;
-  readonly #effectEventSink: NonNullable<EventPipelineOptions["effectEventSink"]> | null;
-  readonly #onEffectError: (error: Error, event: BusEvent) => void | Promise<void>;
-  readonly #manualAlertSink: EventPipelineOptions["manualAlertSink"];
-  readonly #isAlertsEnabled: EventPipelineOptions["isAlertsEnabled"];
+  readonly #generateId: AlertsBusConsumerIdGenerator;
+  readonly #manualAlertSink: AlertsBusConsumerOptions["manualAlertSink"];
+  readonly #isAlertsEnabled: AlertsBusConsumerOptions["isAlertsEnabled"];
   readonly #now: () => Date;
 
-  constructor(options: EventPipelineOptions) {
+  constructor(options: AlertsBusConsumerOptions) {
     this.#manualAlertSink = options.manualAlertSink;
     this.#isAlertsEnabled = options.isAlertsEnabled;
-    this.#timerEventSink = options.timerEventSink;
-    this.#onTimerError = options.onTimerError;
     this.#playbackCoordinator = options.playbackCoordinator;
     this.#diagnosticsLogRepository = options.diagnosticsLogRepository;
     this.#generateId = options.generateId;
-    this.#effectEventSink = options.effectEventSink ?? null;
-    this.#onEffectError = options.onEffectError ?? (() => {});
     this.#now = options.now ?? (() => new Date());
   }
 
-  consumers(): readonly EventBusConsumer[] {
-    return [
-      // Playback dedupe accepts the event before a failure, so a retry could only report a duplicate.
-      { id: "alerts", maxAttempts: 1, handle: (event) => this.#deliverAlerts(event) },
-      // Failures are diagnosed inside the consumer and never reach the bus.
-      { id: "screen-effects", maxAttempts: 1, handle: (event) => this.#deliverEffects(event) },
-      // Timer adjustments are not idempotent, so a partial failure must not be retried.
-      { id: "timers", maxAttempts: 1, handle: (event) => this.#deliverTimers(event) }
-    ];
-  }
-
-  async #deliverAlerts(busEvent: BusEvent): Promise<EventBusHandleOutcome> {
+  async handle(busEvent: BusEvent): Promise<EventBusHandleOutcome> {
     if (this.#isAlertsEnabled !== undefined && !await this.#isAlertsEnabled()) return "no-match";
     if (busEvent.kind === "manual" && (busEvent.action.kind === "alert-draft-test" || busEvent.action.kind === "alert-saved-test")) {
       return this.#manualAlertSink?.handleEvent(busEvent) ?? "no-match";
@@ -121,36 +99,6 @@ export class EventPipeline {
         error instanceof Error ? error.message : "Event pipeline failed"
       );
       throw error;
-    }
-  }
-
-  async #deliverTimers(busEvent: BusEvent): Promise<EventBusHandleOutcome> {
-    try { return await this.#timerEventSink?.handleEvent(busEvent) === true ? "admitted" : "no-match"; }
-    catch (error) {
-      // error-provenance: allow expected -- timer failures are diagnosed independently of alert intake
-      await this.#onTimerError?.(error, busEvent);
-      return "failed";
-    }
-  }
-
-  async #deliverEffects(busEvent: BusEvent): Promise<EventBusHandleOutcome> {
-    if (this.#effectEventSink === null) return "no-match";
-    try {
-      const result = await this.#effectEventSink.handleEvent(busEvent);
-      return result.outcomes.some((outcome) => outcome.status === "queued") ? "admitted" : "no-match";
-    } catch (error) {
-      try {
-        await this.#onEffectError(
-          error instanceof Error ? error : new Error("Screen Effects trigger handling failed", { cause: error }),
-          busEvent
-        );
-      // error-provenance: allow cleanup -- the production diagnostic logger has its own emergency sink and must not fail alert intake
-      }
-      // error-provenance: allow expected -- failure is intentionally converted to the bounded fallback at this boundary
-      catch {
-        // Diagnostics must not turn an isolated Screen Effects failure into an Alert failure.
-      }
-      return "failed";
     }
   }
 

@@ -1,11 +1,13 @@
 import { DefaultAlertMatcher, DefaultAlertResolver, DefaultEffectQueue, DefaultPlaybackCooldownService, DefaultPlaybackDedupeService, DefaultPlaybackQueue, createScreenEffectDocument, eventTriggerSelectorSchema, type AlertEditorTestRequest, type AlertEditorTestResult, type AlertRule, type ManualBusEvent, type TimerDefinition } from "@stream-jams/core";
 import { afterEach, expect, it, vi } from "vitest";
 import { createInMemoryStreamJamsDatabase } from "../db/database.js";
+import { AlertsBusConsumer } from "../alerts/alerts-bus-consumer.js";
 import { createAlertEditorDocumentFromRule } from "../alerts/alert-editor-service.js";
 import { PlaybackCoordinator } from "../playback/playback-coordinator.js";
 import { EffectAdmissionService } from "../screen-effects/effect-admission-service.js";
+import { createScreenEffectsBusConsumer } from "../screen-effects/screen-effects-bus-consumer.js";
 import { TimerEventService } from "../timers/timer-event-service.js";
-import { EventPipeline } from "./event-pipeline.js";
+import { createTimersBusConsumer } from "../timers/timers-bus-consumer.js";
 import { EventBus } from "./event-bus.js";
 import { ManualEventService } from "./manual-event-service.js";
 import { ManualAlertEffectService } from "./manual-alert-effect-service.js";
@@ -121,8 +123,13 @@ it.each(["canonical", "external"] as const)("disconnected_provider_does_not_bloc
   const timerRuntime = { start: vi.fn(), stop: vi.fn(), restart: vi.fn(), adjust: vi.fn() };
   const timer: TimerDefinition = { id: "timer", label: "Timer", durationMs: 10000, iconAssetId: null, startAudioAssetId: null, endAudioAssetId: null, outputs: { browserSource: false, deviceRouteIds: [] }, createdAt: now.toISOString(), updatedAt: now.toISOString(), eventRules: [{ enabled: true, selector, action: "start", amountMs: 0, quantityUnit: null, inactiveBehavior: "ignore" }] };
   const logs = { appendEventLog: vi.fn(), appendAlertMatchLog: vi.fn(), appendPlaybackLog: vi.fn() };
-  const pipeline = new EventPipeline({ playbackCoordinator: playback, effectEventSink: effects, timerEventSink: new TimerEventService({ list: () => [timer] }, timerRuntime), diagnosticsLogRepository: logs, generateId: () => "log" });
-  const bus = new EventBus({ journal, generateReferenceId: () => "bus-ref", now: () => now, consumers: pipeline.consumers(), resolveSourceRegistrationId: async () => { throw new Error("Disconnected provider must not be queried"); } });
+  const unexpected = (error: unknown) => { throw error; };
+  const consumers = [
+    new AlertsBusConsumer({ playbackCoordinator: playback, diagnosticsLogRepository: logs, generateId: () => "log" }),
+    createScreenEffectsBusConsumer({ admit: event => effects.handleEvent(event), playback: { startNext: async () => {} }, onError: unexpected }),
+    createTimersBusConsumer({ events: new TimerEventService({ list: () => [timer] }, timerRuntime), onError: unexpected })
+  ];
+  const bus = new EventBus({ journal, generateReferenceId: () => "bus-ref", now: () => now, consumers, resolveSourceRegistrationId: async () => { throw new Error("Disconnected provider must not be queried"); } });
   const manual = new ManualEventService({ bus, now: () => now, validateReferences: async () => true });
   try {
     const receipt = await manual.submit(kind === "canonical" ? { action: { kind: "simulate-canonical", event: { type: "follow", providerId: "twitch", sourcePlatform: "twitch", ingestProvider: "twitch", actor: { id: null, displayName: "Viewer" }, message: null, metadata: {}, amount: null } } } : { action: { kind: "simulate-external", identity: { providerKind: "streamerbot", sourceKey: "OBS", eventType: "SceneChanged" } } }, { channel: "management" });

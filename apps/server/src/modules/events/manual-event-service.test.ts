@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { eventBusActivityViewSchema, manualEventActionMaxBytes, matchSelector, type BusEvent, type ManualBusEvent, type ManualEventSubmission } from "@stream-jams/core";
 import { createInMemoryStreamJamsDatabase } from "../db/database.js";
 import { createVideosBusConsumer } from "../videos/videos-bus-consumer.js";
-import { EventPipeline } from "./event-pipeline.js";
+import { AlertsBusConsumer } from "../alerts/alerts-bus-consumer.js";
+import { createScreenEffectsBusConsumer } from "../screen-effects/screen-effects-bus-consumer.js";
 import { EventBus, type EventBusOptions } from "./event-bus.js";
 import { hasExternalSimulationConsumer, isDeclaredExternalPayloadIdentity, ManualEventService, ManualSubmissionRejectedError } from "./manual-event-service.js";
 import { SqliteEventBusJournalRepository } from "./sqlite-event-bus-journal-repository.js";
@@ -200,11 +201,12 @@ describe("ManualEventService", () => {
     const intake = { submit: vi.fn(async () => ({ status: "rejected" as const, reason: "module-disabled" as const, fields: [] })) };
     const videos = createVideosBusConsumer({ streamerBot, channelPoints, intake });
     const enqueueEvent = vi.fn(async () => ({ status: "no-matches" as const, matchedRuleIds: [], enqueuedAlertIds: [], snapshot: {} as never }));
-    const effectEventSink = { handleEvent: vi.fn(async (event: BusEvent) => ({ status: "no-matches" as const, eventId: event.eventId, outcomes: [] as const })) };
-    const pipeline = new EventPipeline({ playbackCoordinator: { enqueueEvent }, effectEventSink, diagnosticsLogRepository: { appendEventLog: vi.fn(), appendAlertMatchLog: vi.fn(), appendPlaybackLog: vi.fn() }, generateId: () => "test" });
+    const admit = vi.fn(async (event: BusEvent) => ({ status: "no-matches" as const, eventId: event.eventId, outcomes: [] as const }));
+    const alerts = new AlertsBusConsumer({ playbackCoordinator: { enqueueEvent }, diagnosticsLogRepository: { appendEventLog: vi.fn(), appendAlertMatchLog: vi.fn(), appendPlaybackLog: vi.fn() }, generateId: () => "test" });
+    const effects = createScreenEffectsBusConsumer({ admit, playback: { startNext: async () => {} }, onError: error => { throw error; } });
     for (const event of delivered) {
       expect(await videos.handle(event, { checkpoint() {} })).toBe("no-match");
-      for (const consumer of pipeline.consumers()) expect(await consumer.handle(event, { checkpoint() {} })).toBe("no-match");
+      for (const consumer of [alerts, effects]) expect(await consumer.handle(event, { checkpoint() {} })).toBe("no-match");
     }
     expect(streamerBot).not.toHaveBeenCalled();
     expect(channelPoints.handleEvent).toHaveBeenCalledOnce();
@@ -212,7 +214,7 @@ describe("ManualEventService", () => {
     expect(intake.submit).toHaveBeenCalledWith("live", video.action.kind === "video-request" ? video.action.request : undefined, expect.objectContaining({ via: "management", busIdentity: expect.objectContaining({ eventId: "manual_2" }) }));
     expect(enqueueEvent).toHaveBeenCalledOnce();
     expect(enqueueEvent).toHaveBeenCalledWith(expect.objectContaining({ id: "manual_1", ingestProvider: "twitch" }), "manual");
-    expect(effectEventSink.handleEvent).toHaveBeenCalledTimes(2);
+    expect(admit).toHaveBeenCalledTimes(2);
   });
 });
 
