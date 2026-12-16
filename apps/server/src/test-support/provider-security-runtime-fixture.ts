@@ -2,7 +2,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { WebSocket } from "ws";
-import { createRuntimeFixture, startTestRuntime, type RuntimeFixtureOptions, type StartedTestRuntime } from "./runtime-fixture.js";
+import { createRuntimeFixture, type RuntimeFixtureOptions, type StartedTestRuntime } from "./runtime-fixture.js";
 
 export function createProviderSocket(url: string) { return new WebSocket(url); }
 
@@ -21,7 +21,7 @@ export async function createProviderSecurityRuntimeFixture(options: Pick<Runtime
   const start = async () => {
     // Portable restore includes source server preferences; keep this fixture's isolated listener.
     await fixture.configStore.updateConfig({ server });
-    runtime = await startTestRuntime(fixture.options);
+    runtime = await fixture.start();
     const sessionResponse = await fetch(`${runtime.url}/auth/management/sessions`, { method: "POST" });
     if (sessionResponse.status !== 201) throw new Error(`Session bootstrap failed: ${sessionResponse.status}`);
     const session = await sessionResponse.json() as { id: string; csrfToken: string };
@@ -43,6 +43,6 @@ export async function createProviderSecurityRuntimeFixture(options: Pick<Runtime
       const entries = await readdir(directory, { recursive: true, withFileTypes: true });
       return (await Promise.all(entries.filter(entry => entry.isFile()).map(entry => readFile(join(entry.parentPath, entry.name), "utf8")))).join("\n");
     },
-    async close() { await runtime?.close(); runtime = null; await fixture.close(); }
+    async close() { runtime = null; await fixture.close(); }
   };
 }

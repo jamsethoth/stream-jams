@@ -5,12 +5,11 @@ import { join, resolve } from "node:path";
 import { createScreenEffectDocument, type MergedOperationsSnapshot, type OperationRow } from "@stream-jams/core";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { InMemorySecretStore } from "../../packages/test-support/dist/index.js";
-import { createDefaultAppConfig } from "../../apps/server/dist/config/default-config.js";
 import { FileConfigStore } from "../../apps/server/dist/config/file-config-store.js";
 import { SqliteAssetLibraryMetadataRepository } from "../../apps/server/dist/modules/assets/sqlite-asset-library-metadata-repository.js";
 import { SqliteAssetRepository } from "../../apps/server/dist/modules/assets/sqlite-asset-repository.js";
 import { SqliteEffectRepository } from "../../apps/server/dist/modules/screen-effects/sqlite-effect-repository.js";
-import { startTestRuntime, type StartedTestRuntime } from "../../apps/server/dist/test-support/runtime-fixture.js";
+import { createTestConfig, startTestRuntime, type StartedTestRuntime } from "../../apps/server/dist/test-support/runtime-fixture.js";
 
 test.describe.serial("full application visual UX acceptance", () => {
   let root: string;
@@ -19,13 +18,12 @@ test.describe.serial("full application visual UX acceptance", () => {
   test.beforeAll(async () => {
     root = await mkdtemp(join(tmpdir(), "stream-jams-visual-ux-"));
     const port = await unusedPort();
-    const config = { ...createDefaultAppConfig(root), server: { host: "127.0.0.1" as const, port } };
+    const config = createTestConfig(root, { server: { host: "127.0.0.1", port } });
     const configStore = new FileConfigStore({ configFilePath: join(root, "config.json"), defaultConfig: config });
     runtime = await startTestRuntime({
       homeDirectory: root,
       webBuildDirectory: resolve("apps/web/dist"),
       configStore,
-      environment: {},
       secretStore: new InMemorySecretStore()
     });
 

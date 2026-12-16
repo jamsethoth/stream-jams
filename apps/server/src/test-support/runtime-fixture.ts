@@ -32,9 +32,30 @@ export interface StartedTestRuntime extends StartedLocalRuntime {
   readonly composition: RuntimeCompositionInternals;
 }
 
-/** startLocalRuntime with the internals in reach. It adds no defaults: the caller owns the home and the options. */
+/** The default config with every path inside the temporary home but outside `.stream-jams`, which the test profile refuses. */
+export function createTestConfig(homeDirectory: string, overrides: Partial<AppConfig> = {}): AppConfig {
+  return {
+    ...createDefaultAppConfig(homeDirectory),
+    server: { host: "127.0.0.1", port: testPort },
+    storage: { dataDirectory: join(homeDirectory, "data"), assetDirectory: join(homeDirectory, "assets") },
+    ...overrides
+  };
+}
+
+/** Puts a runtime in the test profile. It goes last, so a test's own environment cannot select another profile. */
+function testEnvironment(homeDirectory: string, environment: NodeJS.ProcessEnv | undefined): NodeJS.ProcessEnv {
+  return {
+    ...environment,
+    STREAM_JAMS_PROFILE: "test",
+    STREAM_JAMS_HOME: homeDirectory,
+    // Set for the whole run by the Vitest and Playwright global setup; the runtime refuses to start without it.
+    STREAM_JAMS_KEYRING_PREFIX: process.env.STREAM_JAMS_KEYRING_PREFIX
+  };
+}
+
+/** startLocalRuntime in the test profile, with the internals in reach. The caller owns the home, config and cleanup. */
 export async function startTestRuntime(options: RuntimeAppCompositionOptions): Promise<StartedTestRuntime> {
-  const runtime = await startLocalRuntime(options);
+  const runtime = await startLocalRuntime({ ...options, environment: testEnvironment(options.homeDirectory, options.environment) });
   return { ...runtime, composition: runtimeInternals(runtime.composition) };
 }
 
@@ -46,12 +67,7 @@ export async function startTestRuntime(options: RuntimeAppCompositionOptions): P
 export async function createRuntimeFixture({ config, environment, ...overrides }: RuntimeFixtureOptions = {}) {
   const homeDirectory = await mkdtemp(join(tmpdir(), "stream-jams-runtime-"));
   const secretStore = new InMemorySecretStore();
-  const configStore = new FileConfigStore({ configFilePath: join(homeDirectory, "config.json"), defaultConfig: {
-    ...createDefaultAppConfig(homeDirectory),
-    server: { host: "127.0.0.1", port: testPort },
-    storage: { dataDirectory: join(homeDirectory, "data"), assetDirectory: join(homeDirectory, "assets") },
-    ...config
-  } });
+  const configStore = new FileConfigStore({ configFilePath: join(homeDirectory, "config.json"), defaultConfig: createTestConfig(homeDirectory, config) });
   const options: RuntimeAppCompositionOptions = {
     homeDirectory,
     webBuildDirectory: overrides.webBuildDirectory ?? await writeStubWebBuild(homeDirectory),
@@ -65,26 +81,29 @@ export async function createRuntimeFixture({ config, environment, ...overrides }
     scheduleRecurring: () => ({}),
     cancelRecurring: () => {},
     ...overrides,
-    environment: {
-      STREAM_JAMS_PROFILE: "test",
-      STREAM_JAMS_HOME: homeDirectory,
-      // Set for the whole run by the Vitest and Playwright global setup; the runtime refuses to start without it.
-      STREAM_JAMS_KEYRING_PREFIX: process.env.STREAM_JAMS_KEYRING_PREFIX,
-      ...environment
-    }
+    environment: testEnvironment(homeDirectory, environment)
   };
-  const compositions: RuntimeAppComposition[] = [];
+  const running: { close(): Promise<void> }[] = [];
   return {
     homeDirectory, configStore, secretStore, options,
     /** Composes a runtime on this home without listening. Call it again after close() to test a restart. */
     async compose(restartOptions: Partial<Omit<RuntimeAppCompositionOptions, "environment" | "homeDirectory">> = {}): Promise<RuntimeCompositionInternals> {
       const composition = await createRuntimeAppComposition({ ...options, ...restartOptions });
-      compositions.push(composition);
+      running.push(composition);
       return runtimeInternals(composition);
     },
+    /** Starts a listening runtime on this home. */
+    async start(): Promise<StartedTestRuntime> {
+      const runtime = await startTestRuntime(options);
+      running.push(runtime);
+      return runtime;
+    },
     async close(): Promise<void> {
-      try { await Promise.all(compositions.splice(0).map(composition => composition.close())); }
-      finally { await rm(homeDirectory, { recursive: true, force: true }); }
+      // Every runtime must be down before the home goes, even when one of them fails to close.
+      const closed = await Promise.allSettled(running.splice(0).map(runtime => runtime.close()));
+      const errors: unknown[] = closed.flatMap(result => result.status === "rejected" ? [result.reason] : []);
+      try { await rm(homeDirectory, { recursive: true, force: true }); } catch (error) { errors.push(error); }
+      if (errors.length > 0) throw new AggregateError(errors, "Runtime fixture cleanup failed");
     }
   };
 }

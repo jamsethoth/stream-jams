@@ -4,9 +4,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { InMemorySecretStore } from "../../packages/test-support/dist/index.js";
-import { createDefaultAppConfig } from "../../apps/server/dist/config/default-config.js";
 import { FileConfigStore } from "../../apps/server/dist/config/file-config-store.js";
-import { startTestRuntime, type StartedTestRuntime } from "../../apps/server/dist/test-support/runtime-fixture.js";
+import { createTestConfig, startTestRuntime, type StartedTestRuntime } from "../../apps/server/dist/test-support/runtime-fixture.js";
 
 /** Stands in for an older Streamer.bot: answers the protocol requests but offers only the core Twitch events. */
 class FakeStreamerBotSocket {
@@ -46,7 +45,7 @@ test("a rejected Streamer.bot event shows as a warning beside a Healthy live sta
   const address = listener.address();
   if (address === null || typeof address === "string") throw new Error("Expected isolated port");
   await new Promise<void>((done, reject) => listener.close(error => error ? reject(error) : done()));
-  const config = { ...createDefaultAppConfig(root), server: { host: "127.0.0.1" as const, port: address.port } };
+  const config = createTestConfig(root, { server: { host: "127.0.0.1", port: address.port } });
   const sockets: FakeStreamerBotSocket[] = [];
   let runtime: StartedTestRuntime | undefined;
   try {
@@ -54,7 +53,6 @@ test("a rejected Streamer.bot event shows as a warning beside a Healthy live sta
       homeDirectory: root,
       webBuildDirectory: resolve("apps/web/dist"),
       configStore: new FileConfigStore({ configFilePath: join(root, "config.json"), defaultConfig: config }),
-      environment: {},
       secretStore: new InMemorySecretStore(),
       streamerBotSocketFactory: () => {
         const socket = new FakeStreamerBotSocket();

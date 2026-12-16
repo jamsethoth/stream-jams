@@ -5,9 +5,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { InMemorySecretStore } from "../../packages/test-support/dist/index.js";
-import { createDefaultAppConfig } from "../../apps/server/dist/config/default-config.js";
 import { FileConfigStore } from "../../apps/server/dist/config/file-config-store.js";
-import { startTestRuntime } from "../../apps/server/dist/test-support/runtime-fixture.js";
+import { createTestConfig, startTestRuntime } from "../../apps/server/dist/test-support/runtime-fixture.js";
 
 test.use({ launchOptions: { args: ["--autoplay-policy=no-user-gesture-required"] } });
 
@@ -19,8 +18,8 @@ test("v1 mute reaches concurrent browser modules, future playback and reconnect 
   const address = listener.address();
   if (address === null || typeof address === "string") throw new Error("Expected isolated port");
   await new Promise<void>((done, reject) => listener.close(error => error ? reject(error) : done()));
-  const config = { ...createDefaultAppConfig(root), server: { host: "127.0.0.1" as const, port: address.port } };
-  const runtime = await startTestRuntime({ homeDirectory: root, webBuildDirectory: resolve("apps/web/dist"), configStore: new FileConfigStore({ configFilePath: join(root, "config.json"), defaultConfig: config }), environment: {}, secretStore: new InMemorySecretStore() });
+  const config = createTestConfig(root, { server: { host: "127.0.0.1", port: address.port } });
+  const runtime = await startTestRuntime({ homeDirectory: root, webBuildDirectory: resolve("apps/web/dist"), configStore: new FileConfigStore({ configFilePath: join(root, "config.json"), defaultConfig: config }), secretStore: new InMemorySecretStore() });
   const modulePages = { alerts: page, "screen-effects": await page.context().newPage(), timers: await page.context().newPage() };
   const reports: unknown[] = []; page.on("websocket", socket => { socket.on("framesent", frame => { const value = JSON.parse(String(frame.payload)) as { type: string; instructionId?: string }; reports.push({ direction: "sent", type: value.type, instructionId: value.instructionId }); }); socket.on("framereceived", frame => { const value = JSON.parse(String(frame.payload)) as { type: string; instruction?: { moduleId: string; scope: string } }; reports.push({ direction: "received", type: value.type, moduleId: value.instruction?.moduleId, scope: value.instruction?.scope }); }); });
   try {

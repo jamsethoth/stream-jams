@@ -5,9 +5,8 @@ import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { timersOverlayModuleConfigSchema } from "../../packages/core/dist/index.js";
 import { InMemorySecretStore } from "../../packages/test-support/dist/index.js";
-import { createDefaultAppConfig } from "../../apps/server/dist/config/default-config.js";
 import { FileConfigStore } from "../../apps/server/dist/config/file-config-store.js";
-import { startTestRuntime, type StartedTestRuntime } from "../../apps/server/dist/test-support/runtime-fixture.js";
+import { createTestConfig, startTestRuntime, type StartedTestRuntime } from "../../apps/server/dist/test-support/runtime-fixture.js";
 
 test("retains a subathon paused and applies saved event rules and live manual corrections", async ({ page }, testInfo) => {
   test.setTimeout(90_000);
@@ -18,8 +17,8 @@ test("retains a subathon paused and applies saved event rules and live manual co
   if (address === null || typeof address === "string") throw new Error("Expected isolated port");
   const port = address.port;
   await new Promise<void>((done, reject) => listener.close(error => error ? reject(error) : done()));
-  const config = { ...createDefaultAppConfig(root), server: { host: "127.0.0.1" as const, port } };
-  const options = { homeDirectory: root, webBuildDirectory: resolve("apps/web/dist"), configStore: new FileConfigStore({ configFilePath: join(root, "config.json"), defaultConfig: config }), environment: {}, secretStore: new InMemorySecretStore() };
+  const config = createTestConfig(root, { server: { host: "127.0.0.1", port } });
+  const options = { homeDirectory: root, webBuildDirectory: resolve("apps/web/dist"), configStore: new FileConfigStore({ configFilePath: join(root, "config.json"), defaultConfig: config }), secretStore: new InMemorySecretStore() };
   let runtime: StartedTestRuntime | undefined;
   const readAppearance = async () => {
     const auth = await page.request.post(`${runtime!.url}/auth/management/sessions`);
