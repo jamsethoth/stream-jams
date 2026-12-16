@@ -7,7 +7,7 @@ import { InMemorySecretStore } from "../../packages/test-support/dist/index.js";
 import { createDefaultAppConfig } from "../../apps/server/dist/config/default-config.js";
 import { FileConfigStore } from "../../apps/server/dist/config/file-config-store.js";
 import { SqliteEventBusJournalRepository } from "../../apps/server/dist/modules/events/sqlite-event-bus-journal-repository.js";
-import { startLocalRuntime, type StartedLocalRuntime } from "../../apps/server/dist/runtime/start-local-runtime.js";
+import { startTestRuntime, type StartedTestRuntime } from "../../apps/server/dist/test-support/runtime-fixture.js";
 
 test("shows bus intake and module outcomes in Diagnostics and saves the replay age in Settings", async ({ page, request }) => {
   test.setTimeout(60_000);
@@ -18,9 +18,9 @@ test("shows bus intake and module outcomes in Diagnostics and saves the replay a
   if (address === null || typeof address === "string") throw new Error("Expected isolated port");
   await new Promise<void>((done, reject) => listener.close(error => error ? reject(error) : done()));
   const config = { ...createDefaultAppConfig(root), server: { host: "127.0.0.1" as const, port: address.port } };
-  let runtime: StartedLocalRuntime | undefined;
+  let runtime: StartedTestRuntime | undefined;
   try {
-    runtime = await startLocalRuntime({ homeDirectory: root, webBuildDirectory: resolve("apps/web/dist"), configStore: new FileConfigStore({ configFilePath: join(root, "config.json"), defaultConfig: config }), environment: {}, secretStore: new InMemorySecretStore() });
+    runtime = await startTestRuntime({ homeDirectory: root, webBuildDirectory: resolve("apps/web/dist"), configStore: new FileConfigStore({ configFilePath: join(root, "config.json"), defaultConfig: config }), environment: {}, secretStore: new InMemorySecretStore() });
     const url = runtime.url;
     const trigger = { kind: "streamerbot-event", occurredAt: new Date().toISOString(), providerId: "provider-streamerbot", sourceKey: "OBS", eventType: "SceneChanged", summary: "Scene", userName: "Viewer" };
     expect((await runtime.composition.eventIntakeService.ingestEffectTriggers("sb-scene", [{ ...trigger, eventId: "sb-scene" }])).status).toBe("accepted");

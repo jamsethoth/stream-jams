@@ -6,7 +6,7 @@ import { expect, test } from "@playwright/test";
 import { InMemorySecretStore } from "../../packages/test-support/dist/index.js";
 import { createDefaultAppConfig } from "../../apps/server/dist/config/default-config.js";
 import { FileConfigStore } from "../../apps/server/dist/config/file-config-store.js";
-import { startLocalRuntime, type StartedLocalRuntime } from "../../apps/server/dist/runtime/start-local-runtime.js";
+import { startTestRuntime, type StartedTestRuntime } from "../../apps/server/dist/test-support/runtime-fixture.js";
 
 /** Stands in for an older Streamer.bot: answers the protocol requests but offers only the core Twitch events. */
 class FakeStreamerBotSocket {
@@ -48,9 +48,9 @@ test("a rejected Streamer.bot event shows as a warning beside a Healthy live sta
   await new Promise<void>((done, reject) => listener.close(error => error ? reject(error) : done()));
   const config = { ...createDefaultAppConfig(root), server: { host: "127.0.0.1" as const, port: address.port } };
   const sockets: FakeStreamerBotSocket[] = [];
-  let runtime: StartedLocalRuntime | undefined;
+  let runtime: StartedTestRuntime | undefined;
   try {
-    runtime = await startLocalRuntime({
+    runtime = await startTestRuntime({
       homeDirectory: root,
       webBuildDirectory: resolve("apps/web/dist"),
       configStore: new FileConfigStore({ configFilePath: join(root, "config.json"), defaultConfig: config }),

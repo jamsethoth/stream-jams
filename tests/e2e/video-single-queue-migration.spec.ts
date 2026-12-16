@@ -17,12 +17,12 @@ test("old test requests migrate held, retired callers cannot mutate, and explici
     const bytes = await readFile("apps/web/public/storybook-assets/tiny-video.mp4");
     old.connection.prepare("INSERT INTO asset_metadata (id,original_file_name,media_type,mime_type,size_bytes,checksum,storage_path,duration_ms) VALUES ('tiny-existing','tiny-video.mp4','video','video/mp4',?,?, 'video/tiny-video.mp4',1000)")
       .run(bytes.length, `sha256:${createHash("sha256").update(bytes).digest("hex")}`);
-    const assetDirectory = join(fixture.homeDirectory, ".stream-jams", "assets", "video"); await mkdir(assetDirectory, { recursive: true });
+    const assetDirectory = join(fixture.homeDirectory, "assets", "video"); await mkdir(assetDirectory, { recursive: true });
     await writeFile(join(assetDirectory, "tiny-video.mp4"), bytes);
     old.connection.prepare(`INSERT INTO video_requests (id,purpose,source_json,title,submitted_via,duration_ms,status,hold_reason,limit_overridden,autoplay,position,created_at,updated_at)
       VALUES ('migrated-review','test',?,'Migrated review','management',30000,'queued',NULL,0,1,0,'2026-10-11T00:00:00.000Z','2026-10-11T00:00:00.000Z')`)
       .run(JSON.stringify({ provider: "youtube", videoId: "dQw4w9WgXcQ", startAtMs: 0 }));
-    const directory = join(fixture.homeDirectory, ".stream-jams", "data"); await mkdir(directory, { recursive: true });
+    const directory = join(fixture.homeDirectory, "data"); await mkdir(directory, { recursive: true });
     old.connection.prepare("VACUUM INTO ?").run(join(directory, "stream-jams.sqlite"));
     await fixture.start();
     expect((await fixture.request("/overlay-modules/videos/enabled", "PATCH", { enabled: true })).status).toBe(200);

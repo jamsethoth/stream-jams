@@ -1,23 +1,17 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import {
   compatibilityAlertTextBoxStyle,
   compatibilityAlertTextStyle,
   type AlertEditorDocument,
   type AlertSetDetail,
   type AlertSetOverview,
-  type AppConfig,
   type DesktopOverlayTransport,
   type SurfaceSettingsView
 } from "@stream-jams/core";
-import { InMemorySecretStore } from "@stream-jams/test-support";
-import { afterEach, expect, it, vi } from "vitest";
-import { createRuntimeAppComposition, type RuntimeAppComposition } from "./runtime-composition.js";
+import { expect, it, vi } from "vitest";
+import { managementHeaders } from "../test-support/runtime-fixture.js";
+import { useRuntimeFixture } from "../test-support/use-runtime-fixture.js";
 import { DesktopModuleSnapshotSink } from "../modules/overlay-surfaces/desktop-module-snapshot-sink.js";
 
-const roots: string[] = [];
-const runtimes: RuntimeAppComposition[] = [];
 const testLayerAnimation = {
   mode: "preset" as const,
   entrance: "none",
@@ -26,25 +20,8 @@ const testLayerAnimation = {
   delayMs: 0,
   easing: "linear"
 };
-afterEach(async () => {
-  await Promise.all(runtimes.splice(0).map(runtime => runtime.close()));
-  await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
-});
 
 async function setup(withMedia = false) {
-  const root = await mkdtemp(join(tmpdir(), "stream-jams-desktop-visual-runtime-"));
-  roots.push(root);
-  const webBuildDirectory = join(root, "web-dist");
-  await mkdir(join(webBuildDirectory, ".vite"), { recursive: true });
-  await mkdir(join(webBuildDirectory, "assets"));
-  await writeFile(join(webBuildDirectory, "assets", "index.js"), "");
-  await writeFile(join(webBuildDirectory, ".vite", "manifest.json"), JSON.stringify({ "index.html": { file: "assets/index.js", isEntry: true } }));
-  const config: AppConfig = {
-    desktop: { closeToTray: true, gpuAcceleration: true }, server: { host: "127.0.0.1", port: 39187 },
-    storage: { dataDirectory: join(root, "data"), assetDirectory: join(root, "assets") },
-    logging: { level: "INFO", rollover: "hourly", retentionHours: 48 },
-    playback: { paused: false, muted: false, doNotDisturb: false }
-  };
   const transport = {
     configure: vi.fn<DesktopOverlayTransport["configure"]>(async () => {}),
     syncModule: vi.fn<DesktopOverlayTransport["syncModule"]>(async () => {}),
@@ -55,15 +32,10 @@ async function setup(withMedia = false) {
     getStatus: vi.fn(async () => ({ available: true, state: "ready" as const, message: null,
       displays: [{ id: "monitor", label: "Test monitor", bounds: { x: 0, y: 0, width: 1920, height: 1080 }, scaleFactor: 1 }] }))
   };
-  const runtime = await createRuntimeAppComposition({
-    homeDirectory: root, webBuildDirectory, configStore: { readConfig: async () => config, updateConfig: async () => { throw new Error("Unexpected config update"); } },
-    environment: {}, secretStore: new InMemorySecretStore(), desktopOverlayTransport: transport,
-    twitchEventSubSocketFactory: () => { throw new Error("No external Twitch sockets permitted"); },
-    scheduleRecurring: () => ({}), cancelRecurring: () => {}
-  });
-  runtimes.push(runtime);
-  const session = (await runtime.app.inject({ method: "POST", url: "/auth/management/sessions" })).json() as { id: string; csrfToken: string };
-  const headers = { authorization: `Bearer ${session.id}`, "x-stream-jams-csrf": session.csrfToken };
+  const fixture = await useRuntimeFixture({ desktopOverlayTransport: transport });
+  vi.spyOn(fixture.configStore, "updateConfig").mockRejectedValue(new Error("Unexpected config update"));
+  const runtime = await fixture.compose();
+  const headers = await managementHeaders(runtime.app);
   const home = await runtime.app.inject({ method: "GET", url: "/management/home", headers });
   expect(home.json()).toMatchObject({ activeAlertSet: { active: true } });
   const [starter] = (await runtime.app.inject({ method: "GET", url: "/management/alert-sets", headers })).json() as AlertSetOverview[];
@@ -132,8 +104,7 @@ async function setup(withMedia = false) {
 
 it("returns committed Music saves and enablement despite output failure, then recovers", async () => {
   const { runtime } = await setup();
-  const session = (await runtime.app.inject({ method: "POST", url: "/auth/management/sessions" })).json() as { id: string; csrfToken: string };
-  const headers = { authorization: `Bearer ${session.id}`, "x-stream-jams-csrf": session.csrfToken };
+  const headers = await managementHeaders(runtime.app);
   const url = "/overlay-modules/music/config";
   const original = (await runtime.app.inject({ url, headers })).json();
   const sink = vi.spyOn(DesktopModuleSnapshotSink.prototype, "syncMusic").mockRejectedValue(new Error("desktop renderer unavailable"));

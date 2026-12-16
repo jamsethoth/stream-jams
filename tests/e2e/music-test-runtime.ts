@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { InMemorySecretStore, startPearProtocolFixture, type PearProtocolFixture } from "../../packages/test-support/dist/index.js";
 import { createDefaultAppConfig } from "../../apps/server/dist/config/default-config.js";
 import { FileConfigStore } from "../../apps/server/dist/config/file-config-store.js";
-import { startLocalRuntime, type StartedLocalRuntime } from "../../apps/server/dist/runtime/start-local-runtime.js";
+import { startTestRuntime, type StartedTestRuntime } from "../../apps/server/dist/test-support/runtime-fixture.js";
 import type { MusicArtworkServiceOptions } from "../../apps/server/dist/modules/music/music-artwork-service.js";
 import type { DesktopOverlayTransport } from "../../packages/core/dist/index.js";
 
@@ -34,8 +34,8 @@ export async function startMusicTestRuntime(musicArtworkNetwork?: Pick<MusicArtw
     ...(musicArtworkNetwork === undefined ? {} : { musicArtworkNetwork }),
     ...(desktopOverlayTransport === undefined ? {} : { desktopOverlayTransport })
   };
-  let runtime: StartedLocalRuntime | null = null;
-  try { runtime = await startLocalRuntime(options); }
+  let runtime: StartedTestRuntime | null = null;
+  try { runtime = await startTestRuntime(options); }
   catch (error) { await pear.close(); await rm(root, { recursive: true, force: true }); throw error; }
   const current = () => {
     if (runtime === null) throw new Error("Music runtime is closed");
@@ -80,7 +80,7 @@ export async function startMusicTestRuntime(musicArtworkNetwork?: Pick<MusicArtw
   return {
     root, pear: pear as PearProtocolFixture, url: base, headers, request, pair, register, configStore,
     get runtime() { return current(); },
-    async restart() { await current().close(); runtime = await startLocalRuntime(options); Object.assign(headers, await sessionHeaders()); },
+    async restart() { await current().close(); runtime = await startTestRuntime(options); Object.assign(headers, await sessionHeaders()); },
     async close() { try { await runtime?.close(); } finally { runtime = null; await pear.close(); await rm(root, { recursive: true, force: true }); } }
   };
 }

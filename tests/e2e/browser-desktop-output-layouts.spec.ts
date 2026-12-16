@@ -117,7 +117,7 @@ test("I3 actual old Timer database upgrades once and legacy/current portable res
     old.connection.prepare("INSERT INTO overlay_module_config VALUES ('timers',1,?,'2026-10-10T00:00:00Z')").run(JSON.stringify(legacy));
     const raw = "ovl_s11_disposable_timer"; const hash = `sha256:${createHash("sha256").update(raw).digest("hex")}`;
     old.connection.prepare("INSERT INTO overlay_keys (id,overlay_id,module_id,purpose,scope,key_hash,created_at,target_profile_id) VALUES ('s11-preserved','default','timers','live','module',?,'2026-10-10T00:00:00Z','landscape')").run(hash);
-    await mkdir(join(fixture.homeDirectory, ".stream-jams", "data"), { recursive: true }); old.connection.prepare("VACUUM INTO ?").run(join(fixture.homeDirectory, ".stream-jams", "data", "stream-jams.sqlite"));
+    await mkdir(join(fixture.homeDirectory, "data"), { recursive: true }); old.connection.prepare("VACUUM INTO ?").run(join(fixture.homeDirectory, "data", "stream-jams.sqlite"));
     await fixture.start();
     expect((await checked<{ config: unknown }>(await fixture.request("/overlay-modules/timers/config"))).config).toEqual(expected);
     expect(fixture.runtime.composition.database.connection.prepare("SELECT key_hash FROM overlay_keys WHERE id='s11-preserved'").get()?.key_hash).toBe(hash);

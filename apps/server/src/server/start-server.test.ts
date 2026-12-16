@@ -23,7 +23,7 @@ const baseConfig: AppConfig = {
 describe("startServer", () => {
   it("reads config and starts the app on the configured localhost port", async () => {
     const app = new RecordingServerApp();
-    const configStore = new StaticConfigStore(baseConfig);
+    const configStore = new ReadCountingConfigStore(baseConfig);
 
     await expect(
       startServer({
@@ -48,7 +48,7 @@ describe("startServer", () => {
     const suggestedPortCalls: Array<{ readonly host: "127.0.0.1"; readonly port: number }> = [];
 
     const result = await startServer({
-      configStore: new StaticConfigStore(baseConfig),
+      configStore: new ReadCountingConfigStore(baseConfig),
       createApp: () => app,
       suggestPorts: async (host, port) => {
         suggestedPortCalls.push({ host, port });
@@ -75,7 +75,7 @@ describe("startServer", () => {
 
     await expect(
       startServer({
-        configStore: new StaticConfigStore(baseConfig),
+        configStore: new ReadCountingConfigStore(baseConfig),
         createApp: () => app,
         suggestPorts: async () => []
       })
@@ -84,7 +84,7 @@ describe("startServer", () => {
 });
 
 /** Startup-test config store that returns one fixed app config and counts reads. */
-class StaticConfigStore implements ConfigStore {
+class ReadCountingConfigStore implements ConfigStore {
   readCount = 0;
 
   constructor(private readonly config: AppConfig) {}

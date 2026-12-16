@@ -276,28 +276,12 @@ export interface RuntimeAppCompositionOptions {
   readonly cancelRecurring?: ((handle: unknown) => void) | undefined;
 }
 
+/** What production reads: the CLI, the desktop worker and startLocalRuntime. */
 export interface RuntimeAppComposition {
-  readonly localMediaService: LocalMediaService;
-  readonly desktopConfigService: DesktopConfigService;
-  readonly playbackCoordinator: PlaybackCoordinator;
-  readonly effectPlaybackCoordinator: EffectPlaybackCoordinator;
-  readonly timerManagementService: TimerManagementService;
-  readonly dataOverlayService: DataOverlayService;
-  readonly dataTemplateService: DataTemplateService;
-  readonly dataOutputRuntime: DataOverlayOutputRuntime;
-  readonly timerRuntimeCoordinator: TimerRuntimeCoordinator;
-  readonly musicRuntimeCoordinator: MusicRuntimeCoordinator;
-  readonly musicArtworkService: MusicArtworkService;
-  readonly playbackOperationsService: PlaybackOperationsService;
   readonly app: FastifyInstance;
   readonly configStore: ConfigStore;
-  readonly database: StreamJamsDatabase;
-  readonly managementSessionService: LocalManagementSessionService;
-  readonly overlayAccessService: LocalOverlayAccessService;
+  readonly playbackOperationsService: PlaybackOperationsService;
   readonly runtimeSecretStoreStatus: RuntimeSecretStoreStatus;
-  readonly twitchEventSource: TwitchEventSource;
-  readonly streamerBotEventSource: StreamerBotEventSource;
-  readonly eventIntakeService: EventIntakeService;
   recordDesktopDiagnostic(report: RuntimeDesktopDiagnostic): Promise<void>;
   syncEventSourceRuntime(kinds?: readonly ProviderKind[]): Promise<void>;
   /**
@@ -306,6 +290,28 @@ export interface RuntimeAppComposition {
    */
   scheduleEventReplay(): void;
   close(): Promise<void>;
+}
+
+/**
+ * What tests and the output benchmark scripts read as well. Production code must not use this type;
+ * tests get it from runtimeInternals() in test-support/runtime-fixture.ts.
+ */
+export interface RuntimeCompositionInternals extends RuntimeAppComposition {
+  readonly database: StreamJamsDatabase;
+  readonly dataOverlayService: DataOverlayService;
+  readonly dataTemplateService: DataTemplateService;
+  readonly dataOutputRuntime: DataOverlayOutputRuntime;
+  readonly effectPlaybackCoordinator: EffectPlaybackCoordinator;
+  readonly eventIntakeService: EventIntakeService;
+  readonly localMediaService: LocalMediaService;
+  readonly musicArtworkService: MusicArtworkService;
+  readonly musicRuntimeCoordinator: MusicRuntimeCoordinator;
+  readonly overlayAccessService: LocalOverlayAccessService;
+  readonly playbackCoordinator: PlaybackCoordinator;
+  readonly streamerBotEventSource: StreamerBotEventSource;
+  readonly timerManagementService: TimerManagementService;
+  readonly timerRuntimeCoordinator: TimerRuntimeCoordinator;
+  readonly twitchEventSource: TwitchEventSource;
 }
 
 export interface RuntimeDesktopDiagnostic {
@@ -2001,33 +2007,33 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     await desktopModuleSnapshotSink?.close();
   });
 
-  return {
+  // Typed as the internals so that typechecking fails if one goes missing; callers only see RuntimeAppComposition.
+  const composition: RuntimeCompositionInternals = {
     app,
-    dataOverlayService,
-    dataTemplateService,
-    dataOutputRuntime,
-    localMediaService,
-    desktopConfigService,
-    playbackCoordinator,
-    effectPlaybackCoordinator,
-    timerManagementService,
-    timerRuntimeCoordinator,
-    musicRuntimeCoordinator,
-    musicArtworkService,
-    playbackOperationsService,
     configStore,
-    database,
-    managementSessionService,
-    overlayAccessService,
+    playbackOperationsService,
     runtimeSecretStoreStatus: runtimeSecretStore.status,
-    twitchEventSource,
-    streamerBotEventSource,
-    eventIntakeService,
     recordDesktopDiagnostic,
     syncEventSourceRuntime,
     scheduleEventReplay,
-    close: lifecycle.close
+    close: lifecycle.close,
+    database,
+    dataOverlayService,
+    dataTemplateService,
+    dataOutputRuntime,
+    effectPlaybackCoordinator,
+    eventIntakeService,
+    localMediaService,
+    musicArtworkService,
+    musicRuntimeCoordinator,
+    overlayAccessService,
+    playbackCoordinator,
+    streamerBotEventSource,
+    timerManagementService,
+    timerRuntimeCoordinator,
+    twitchEventSource
   };
+  return composition;
   } catch (error) {
     try { await lifecycle.close(); } catch (cleanupError) {
       throw new AggregateError(

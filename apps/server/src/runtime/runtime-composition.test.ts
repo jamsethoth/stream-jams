@@ -1,19 +1,13 @@
-import { mkdir, mkdtemp, rm, writeFile, readdir, readFile } from "node:fs/promises";
+import { mkdir, rm, writeFile, readdir, readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
   ActionableManagementError,
   AlertEditorDocument,
-  AppConfig,
-  AppConfigUpdate,
   AudioPlaybackSink,
-  ConfigStore,
   ConfigurationBackupArchive,
   DesktopAudioTransport,
   DesktopOverlayTransport,
-  SecretRef,
-  SecretStore,
   TwitchCustomRewardCatalog
 } from "@stream-jams/core";
 import { describe, expect, it, vi } from "vitest";
@@ -26,11 +20,11 @@ import type {
 } from "../modules/twitch/twitch-api-client.js";
 import type {
   TwitchEventSubApiClient,
-  TwitchEventSubCreateSubscriptionResult,
   TwitchEventSubSocket
 } from "../modules/twitch/twitch-eventsub-client.js";
 import * as runtimeComposition from "./runtime-composition.js";
-import { createRuntimeAppComposition } from "./runtime-composition.js";
+import { managementHeaders } from "../test-support/runtime-fixture.js";
+import { composeTestRuntime, useRuntimeFixture } from "../test-support/use-runtime-fixture.js";
 import { LocalAssetStore } from "../modules/assets/local-asset-store.js";
 import { SqliteAssetRepository } from "../modules/assets/sqlite-asset-repository.js";
 import { SqliteAssetRetirementRepository } from "../modules/assets/sqlite-asset-retirement-repository.js";
@@ -39,8 +33,6 @@ import { createTwitchTokenSecretRef, defaultTwitchOAuthScopes, defaultTwitchClie
 import { ingestTwitchEventSubNotification } from "../modules/twitch/twitch-event-source.js";
 
 it("reconciles Creator Goals through the real central bus and resnapshots persisted bindings on restart", async () => {
-  const root = await mkdtemp(join(tmpdir(), "stream-jams-goal-runtime-"));
-  let composition: Awaited<ReturnType<typeof createRuntimeAppComposition>> | undefined;
   let nowMs = Date.parse("2026-10-11T12:00:01Z");
   const scopes = [...defaultTwitchOAuthScopes, "channel:read:goals"];
   const account = { accountId: "synthetic-goal-account", login: "synthetic", displayName: "Synthetic", scopes, connectedAt: "2026-10-11T12:00:00Z", updatedAt: "2026-10-11T12:00:00Z" };
@@ -48,19 +40,18 @@ it("reconciles Creator Goals through the real central bus and resnapshots persis
   const snapshot = deferred<{ goals: typeof goal[]; rateResetEpochMs: null }>();
   const getCreatorGoals = vi.fn(async () => ({ goals: [goal], rateResetEpochMs: null })); getCreatorGoals.mockReturnValueOnce(snapshot.promise);
   const sockets: RuntimeGoalSocket[] = [];
-  const secretStore = new TestSecretStore();
-  const options = { homeDirectory: root, webBuildDirectory: await createWebBuildFixture(root), configStore: new StaticConfigStore(createConfig(root)), environment: {}, secretStore,
-    now: () => new Date(nowMs), scheduleRecurring: () => ({}), cancelRecurring: () => {},
+  const fixture = await useRuntimeFixture({
+    now: () => new Date(nowMs),
     twitchApiClient: { startDeviceAuthorization: vi.fn(), pollDeviceAuthorization: vi.fn(), refreshUserToken: vi.fn(), getCurrentUser: vi.fn(), validateToken: async () => ({ clientId: defaultTwitchClientId, login: account.login, scopes, userId: account.accountId, expiresIn: 3600 }) },
     twitchDataApiClient: { getFollowerTotal: vi.fn(), getCreatorGoals },
     twitchEventSubApiClient: { createSubscription: async ({ subscription }: Parameters<TwitchEventSubApiClient["createSubscription"]>[0]) => ({ id: subscription.type, status: "enabled", type: subscription.type }) },
-    twitchEventSubSocketFactory: () => { const socket = new RuntimeGoalSocket(); sockets.push(socket); return socket; } };
+    twitchEventSubSocketFactory: () => { const socket = new RuntimeGoalSocket(); sockets.push(socket); return socket; } });
   const welcome = () => ({ metadata: { message_type: "session_welcome", message_timestamp: new Date(nowMs).toISOString() }, payload: { session: { id: `session-${sockets.length}`, status: "connected", connected_at: new Date(nowMs).toISOString(), keepalive_timeout_seconds: 60 } } });
   try {
-    composition = await createRuntimeAppComposition(options);
+    let composition = await fixture.compose();
     await new SqliteTwitchAccountRepository(composition.database.connection).saveAccount(account);
-    await secretStore.setSecret(createTwitchTokenSecretRef(account.accountId, "access_token"), "synthetic-token");
-    let headers = managementAuthHeaders(await composition.app.inject({ method: "POST", url: "/auth/management/sessions" }));
+    await fixture.secretStore.setSecret(createTwitchTokenSecretRef(account.accountId, "access_token"), "synthetic-token");
+    let headers = await managementHeaders(composition.app);
     const created = await composition.app.inject({ method: "POST", url: "/data-overlays/sources/twitch/goals", headers, payload: { name: "Creator goal", binding: { mode: "active-type", type: "follower" } } });
     expect(created.statusCode, created.body).toBe(201); expect(getCreatorGoals).not.toHaveBeenCalled();
     await composition.twitchEventSource.connectStoredAccount(); await sockets[0]!.emitMessage(welcome());
@@ -70,21 +61,21 @@ it("reconciles Creator Goals through the real central bus and resnapshots persis
     const progress = await ingestTwitchEventSubNotification(composition.eventIntakeService, notification("progress"));
     expect(progress.status, JSON.stringify(progress)).toBe("accepted");
     snapshot.resolve({ goals: [goal], rateResetEpochMs: null });
-    await vi.waitFor(() => expect(composition!.dataOverlayService.getState().values[0]?.content).toBe(8));
+    await vi.waitFor(() => expect(composition.dataOverlayService.getState().values[0]?.content).toBe(8));
     const status = (await composition.app.inject({ url: "/data-overlays/sources/twitch", headers })).json();
     expect(status.goals.bindings[0]).toMatchObject({ state: "current", selectedGoalId: goal.id });
     nowMs += 1000;
     expect((await ingestTwitchEventSubNotification(composition.eventIntakeService, notification("end"))).status).toBe("accepted");
-    await vi.waitFor(async () => expect((await composition!.app.inject({ url: "/data-overlays/sources/twitch", headers })).json().goals.bindings[0].state).toBe("ended"));
-    await composition.close(); composition = undefined;
+    await vi.waitFor(async () => expect((await composition.app.inject({ url: "/data-overlays/sources/twitch", headers })).json().goals.bindings[0].state).toBe("ended"));
+    await composition.close();
     getCreatorGoals.mockResolvedValue({ goals: [{ ...goal, id: "replacement", current_amount: 2 }], rateResetEpochMs: null });
-    composition = await createRuntimeAppComposition(options);
-    headers = managementAuthHeaders(await composition.app.inject({ method: "POST", url: "/auth/management/sessions" }));
+    composition = await fixture.compose();
+    headers = await managementHeaders(composition.app);
     expect((await composition.app.inject({ url: "/data-overlays/sources/twitch", headers })).json().goals.state).not.toBe("current");
     await composition.twitchEventSource.connectStoredAccount(); await sockets[1]!.emitMessage(welcome());
-    await vi.waitFor(() => expect(composition!.dataOverlayService.getState().values[0]?.content).toBe(2));
+    await vi.waitFor(() => expect(composition.dataOverlayService.getState().values[0]?.content).toBe(2));
     expect(composition.dataOverlayService.getState().goals[0]?.id).toBe(created.json().goals[0].id);
-  } finally { snapshot.resolve({ goals: [], rateResetEpochMs: null }); await composition?.close(); await rm(root, { recursive: true, force: true }); }
+  } finally { snapshot.resolve({ goals: [], rateResetEpochMs: null }); }
 });
 
 class RuntimeGoalSocket implements TwitchEventSubSocket {
@@ -99,93 +90,75 @@ class RuntimeGoalSocket implements TwitchEventSubSocket {
 }
 
 it("serves explicit provider source selection and readonly commands through real disposable runtime then revalidates on restart", async () => {
-  const root = await mkdtemp(join(tmpdir(), "stream-jams-twitch-data-"));
-  let composition: Awaited<ReturnType<typeof createRuntimeAppComposition>> | undefined;
-  const secretStore = new TestSecretStore();
   const getFollowerTotal = vi.fn(async () => ({ total: 990, rateResetEpochMs: null }));
   const twitchApiClient: TwitchApiClient = {
     startDeviceAuthorization: vi.fn(), pollDeviceAuthorization: vi.fn(), refreshUserToken: vi.fn(), getCurrentUser: vi.fn(),
     validateToken: async () => ({ clientId: defaultTwitchClientId, login: "synthetic", scopes: defaultTwitchOAuthScopes, userId: "synthetic-broadcaster", expiresIn: 3600 })
   };
-  const options = { homeDirectory: root, webBuildDirectory: await createWebBuildFixture(root), configStore: new StaticConfigStore(createConfig(root)), environment: {}, secretStore,
-    scheduleRecurring: () => ({}), cancelRecurring: () => {}, twitchApiClient, twitchDataApiClient: { getFollowerTotal, getCreatorGoals: vi.fn() } };
-  try {
-    composition = await createRuntimeAppComposition(options);
-    let headers = managementAuthHeaders(await composition.app.inject({ method: "POST", url: "/auth/management/sessions" }));
-    expect((await composition.app.inject({ url: "/data-overlays/sources/twitch", headers })).json()).toMatchObject({ follower: { state: "unconfigured", broadcasterId: null }, goals: { state: "disconnected" } });
-    const account = { accountId: "synthetic-broadcaster", login: "synthetic", displayName: "Synthetic", scopes: defaultTwitchOAuthScopes, connectedAt: "2026-10-08T00:00:00Z", updatedAt: "2026-10-08T00:00:00Z" };
-    await new SqliteTwitchAccountRepository(composition.database.connection).saveAccount(account);
-    await secretStore.setSecret(createTwitchTokenSecretRef(account.accountId, "access_token"), "synthetic-token");
-    const forged = await composition.app.inject({ method: "POST", url: "/data-overlays/values", headers, payload: { name: "Forged", kind: "integer", resetDefault: 0, resetGroupId: null, source: { provider: "twitch", kind: "follower-total", broadcasterId: "other" } } });
-    expect(forged.statusCode).toBe(400);
-    const created = await composition.app.inject({ method: "POST", url: "/data-overlays/sources/twitch/followers", headers, payload: { name: "Synthetic followers" } });
-    expect(created.statusCode, created.body).toBe(201);
-    const id = created.json().values[0].id as string;
-    await vi.waitFor(() => expect(composition!.dataOverlayService.getState().values[0]?.content).toBe(990));
-    expect((await composition.app.inject({ url: "/data-overlays/sources/twitch", headers })).json()).toMatchObject({ follower: { state: "current", broadcasterId: account.accountId, valueIds: [id] }, goals: { state: "reauthorization-required" } });
-    expect((await composition.app.inject({ url: "/data-overlays/templates", headers })).json().templates).toHaveLength(4);
-    const canvasInput = { name: "Follower badge", enabled: false, order: 0, outputs: { browser: true, desktop: false }, mappings: [{slotId:"count",mapping:{kind:"value",valueId:id}}] };
-    const badge = await composition.app.inject({method:"POST",url:"/data-overlays/templates/counter-badge/instantiate",headers,payload:canvasInput});
-    expect(badge.statusCode,badge.body).toBe(201);
-    const saved = await composition.app.inject({method:"POST",url:"/data-overlays/templates/save",headers,payload:{name:"Configured follower badge",canvasId:badge.json().canvases[0].id}});
-    expect(saved.statusCode,saved.body).toBe(201);
-    const providerTemplate = saved.json().templates.find((template:{origin:string})=>template.origin==="user");
-    expect(providerTemplate.slots[0].requiredSource).toEqual({provider:"twitch",kind:"follower-total"});
-    expect(JSON.stringify(providerTemplate)).not.toContain(account.accountId);expect(JSON.stringify(providerTemplate)).not.toContain(id);
-    const reused = await composition.app.inject({method:"POST",url:`/data-overlays/templates/${providerTemplate.id}/instantiate`,headers,payload:{...canvasInput,name:"Reused follower badge",mappings:[{slotId:providerTemplate.slots[0].id,mapping:{kind:"value",valueId:id}}]}});
-    expect(reused.statusCode,reused.body).toBe(201);
-    const readonly = await composition.app.inject({ method: "POST", url: `/operator/data-overlays/values/${id}/reset`, headers, payload: {} });
-    expect(readonly.statusCode).toBe(409); expect(readonly.json().error.code).toBe("DATA_SOURCE_READ_ONLY");
-    await composition.close(); composition = undefined;
-    getFollowerTotal.mockResolvedValue({ total: 980, rateResetEpochMs: null });
-    composition = await createRuntimeAppComposition(options);
-    headers = managementAuthHeaders(await composition.app.inject({ method: "POST", url: "/auth/management/sessions" }));
-    await vi.waitFor(() => expect(composition!.dataOverlayService.getState().values[0]).toMatchObject({ content: 980, source: { provider: "twitch", kind: "follower-total", broadcasterId: account.accountId } }));
-    expect((await composition.app.inject({ url: "/data-overlays/sources/twitch", headers })).json().follower.state).toBe("current");
-    expect(composition.dataTemplateService.getCatalog().templates.find(template=>template.id===providerTemplate.id)).toEqual(providerTemplate);
-  } finally { await composition?.close(); await rm(root, { recursive: true, force: true }); }
+  const fixture = await useRuntimeFixture({ twitchApiClient, twitchDataApiClient: { getFollowerTotal, getCreatorGoals: vi.fn() } });
+  let composition = await fixture.compose();
+  let headers = await managementHeaders(composition.app);
+  expect((await composition.app.inject({ url: "/data-overlays/sources/twitch", headers })).json()).toMatchObject({ follower: { state: "unconfigured", broadcasterId: null }, goals: { state: "disconnected" } });
+  const account = { accountId: "synthetic-broadcaster", login: "synthetic", displayName: "Synthetic", scopes: defaultTwitchOAuthScopes, connectedAt: "2026-10-08T00:00:00Z", updatedAt: "2026-10-08T00:00:00Z" };
+  await new SqliteTwitchAccountRepository(composition.database.connection).saveAccount(account);
+  await fixture.secretStore.setSecret(createTwitchTokenSecretRef(account.accountId, "access_token"), "synthetic-token");
+  const forged = await composition.app.inject({ method: "POST", url: "/data-overlays/values", headers, payload: { name: "Forged", kind: "integer", resetDefault: 0, resetGroupId: null, source: { provider: "twitch", kind: "follower-total", broadcasterId: "other" } } });
+  expect(forged.statusCode).toBe(400);
+  const created = await composition.app.inject({ method: "POST", url: "/data-overlays/sources/twitch/followers", headers, payload: { name: "Synthetic followers" } });
+  expect(created.statusCode, created.body).toBe(201);
+  const id = created.json().values[0].id as string;
+  await vi.waitFor(() => expect(composition.dataOverlayService.getState().values[0]?.content).toBe(990));
+  expect((await composition.app.inject({ url: "/data-overlays/sources/twitch", headers })).json()).toMatchObject({ follower: { state: "current", broadcasterId: account.accountId, valueIds: [id] }, goals: { state: "reauthorization-required" } });
+  expect((await composition.app.inject({ url: "/data-overlays/templates", headers })).json().templates).toHaveLength(4);
+  const canvasInput = { name: "Follower badge", enabled: false, order: 0, outputs: { browser: true, desktop: false }, mappings: [{slotId:"count",mapping:{kind:"value",valueId:id}}] };
+  const badge = await composition.app.inject({method:"POST",url:"/data-overlays/templates/counter-badge/instantiate",headers,payload:canvasInput});
+  expect(badge.statusCode,badge.body).toBe(201);
+  const saved = await composition.app.inject({method:"POST",url:"/data-overlays/templates/save",headers,payload:{name:"Configured follower badge",canvasId:badge.json().canvases[0].id}});
+  expect(saved.statusCode,saved.body).toBe(201);
+  const providerTemplate = saved.json().templates.find((template:{origin:string})=>template.origin==="user");
+  expect(providerTemplate.slots[0].requiredSource).toEqual({provider:"twitch",kind:"follower-total"});
+  expect(JSON.stringify(providerTemplate)).not.toContain(account.accountId);expect(JSON.stringify(providerTemplate)).not.toContain(id);
+  const reused = await composition.app.inject({method:"POST",url:`/data-overlays/templates/${providerTemplate.id}/instantiate`,headers,payload:{...canvasInput,name:"Reused follower badge",mappings:[{slotId:providerTemplate.slots[0].id,mapping:{kind:"value",valueId:id}}]}});
+  expect(reused.statusCode,reused.body).toBe(201);
+  const readonly = await composition.app.inject({ method: "POST", url: `/operator/data-overlays/values/${id}/reset`, headers, payload: {} });
+  expect(readonly.statusCode).toBe(409); expect(readonly.json().error.code).toBe("DATA_SOURCE_READ_ONLY");
+  await composition.close();
+  getFollowerTotal.mockResolvedValue({ total: 980, rateResetEpochMs: null });
+  composition = await fixture.compose();
+  headers = await managementHeaders(composition.app);
+  await vi.waitFor(() => expect(composition.dataOverlayService.getState().values[0]).toMatchObject({ content: 980, source: { provider: "twitch", kind: "follower-total", broadcasterId: account.accountId } }));
+  expect((await composition.app.inject({ url: "/data-overlays/sources/twitch", headers })).json().follower.state).toBe("current");
+  expect(composition.dataTemplateService.getCatalog().templates.find(template=>template.id===providerTemplate.id)).toEqual(providerTemplate);
 });
 
 it("starts without waiting for a stalled Twitch follower refresh", async () => {
-  const root = await mkdtemp(join(tmpdir(), "stream-jams-twitch-stall-"));
-  let composition: Awaited<ReturnType<typeof createRuntimeAppComposition>> | undefined;
-  const secretStore = new TestSecretStore();
   const stalled = deferred<{ total: number; rateResetEpochMs: null }>();
-  let starting: ReturnType<typeof createRuntimeAppComposition> | undefined;
+  let starting: Promise<unknown> | undefined;
   const getFollowerTotal = vi.fn(async () => ({ total: 990, rateResetEpochMs: null }));
   const account = { accountId: "synthetic-broadcaster", login: "synthetic", displayName: "Synthetic", scopes: defaultTwitchOAuthScopes, connectedAt: "2026-10-08T00:00:00Z", updatedAt: "2026-10-08T00:00:00Z" };
   const twitchApiClient: TwitchApiClient = {
     startDeviceAuthorization: vi.fn(), pollDeviceAuthorization: vi.fn(), refreshUserToken: vi.fn(), getCurrentUser: vi.fn(),
     validateToken: async () => ({ clientId: defaultTwitchClientId, login: account.login, scopes: defaultTwitchOAuthScopes, userId: account.accountId, expiresIn: 3600 })
   };
-  const options = { homeDirectory: root, webBuildDirectory: await createWebBuildFixture(root), configStore: new StaticConfigStore(createConfig(root)), environment: {}, secretStore,
-    scheduleRecurring: () => ({}), cancelRecurring: () => {}, twitchApiClient, twitchDataApiClient: { getFollowerTotal, getCreatorGoals: vi.fn() } };
+  const fixture = await useRuntimeFixture({ twitchApiClient, twitchDataApiClient: { getFollowerTotal, getCreatorGoals: vi.fn() } });
   const withinOneSecond = <T,>(work: Promise<T>) => Promise.race([work, new Promise<never>((_, reject) => setTimeout(() => reject(new Error("waited on the Twitch refresh")), 1000))]);
   try {
-    composition = await createRuntimeAppComposition(options);
+    const composition = await fixture.compose();
     await new SqliteTwitchAccountRepository(composition.database.connection).saveAccount(account);
-    await secretStore.setSecret(createTwitchTokenSecretRef(account.accountId, "access_token"), "synthetic-token");
-    const headers = managementAuthHeaders(await composition.app.inject({ method: "POST", url: "/auth/management/sessions" }));
+    await fixture.secretStore.setSecret(createTwitchTokenSecretRef(account.accountId, "access_token"), "synthetic-token");
+    const headers = await managementHeaders(composition.app);
     expect((await composition.app.inject({ method: "POST", url: "/data-overlays/sources/twitch/followers", headers, payload: { name: "Followers" } })).statusCode).toBe(201);
-    await vi.waitFor(() => expect(composition!.dataOverlayService.getState().values[0]?.content).toBe(990));
-    await composition.close(); composition = undefined;
+    await vi.waitFor(() => expect(composition.dataOverlayService.getState().values[0]?.content).toBe(990));
+    await composition.close();
     getFollowerTotal.mockReturnValue(stalled.promise);
-    starting = createRuntimeAppComposition(options);
-    composition = await withinOneSecond(starting);
+    starting = fixture.compose();
+    await withinOneSecond(starting);
     await vi.waitFor(() => expect(getFollowerTotal).toHaveBeenCalledTimes(2));
-  } finally { stalled.resolve({ total: 990, rateResetEpochMs: null }); await (composition ?? await starting)?.close(); await rm(root, { recursive: true, force: true }); }
+  } finally { stalled.resolve({ total: 990, rateResetEpochMs: null }); await starting; }
 });
 
 it.each(["EBUSY", "EACCES", "EPERM"])("starts with persisted retirement %s and retries cleanup while current media stays readable", async code => {
-  const testRoot = await mkdtemp(join(tmpdir(), "stream-jams-retirement-startup-"));
-  let composition: Awaited<ReturnType<typeof createRuntimeAppComposition>> | undefined;
-  const options = {
-    homeDirectory: testRoot,
-    webBuildDirectory: await createWebBuildFixture(testRoot),
-    configStore: new StaticConfigStore(createConfig(testRoot)),
-    environment: {}, secretStore: new TestSecretStore(),
-    scheduleRecurring: () => ({ scheduled: true }), cancelRecurring: () => {}
-  };
+  const fixture = await useRuntimeFixture();
   const originalDelete = LocalAssetStore.prototype.delete;
   let blocked = true;
   const deletion = vi.spyOn(LocalAssetStore.prototype, "delete").mockImplementation(async function (this: LocalAssetStore, storagePath) {
@@ -193,26 +166,25 @@ it.each(["EBUSY", "EACCES", "EPERM"])("starts with persisted retirement %s and r
     return originalDelete.call(this, storagePath);
   });
   try {
-    composition = await createRuntimeAppComposition(options);
-    await mkdir(join(testRoot, "assets"), { recursive: true });
-    await writeFile(join(testRoot, "assets", "old.webm"), "old");
-    await writeFile(join(testRoot, "assets", "new.webm"), "new");
+    let composition = await fixture.compose();
+    await mkdir(join(fixture.homeDirectory, "assets"), { recursive: true });
+    await writeFile(join(fixture.homeDirectory, "assets", "old.webm"), "old");
+    await writeFile(join(fixture.homeDirectory, "assets", "new.webm"), "new");
     const assets = new SqliteAssetRepository(composition.database.connection);
     const current = { id: "asset", originalFileName: "media.webm", mediaType: "video" as const, mimeType: "video/webm", sizeBytes: 3,
       checksum: `sha256:${createHash("sha256").update("new").digest("hex")}`, storagePath: "new.webm", durationMs: 1000 };
     await assets.save({ ...current, storagePath: "old.webm" });
     await assets.save(current);
     await composition.close();
-    composition = undefined;
-    await rm(join(testRoot, "data", "logs"), { recursive: true, force: true });
-    composition = await createRuntimeAppComposition(options);
+    await rm(join(fixture.homeDirectory, "data", "logs"), { recursive: true, force: true });
+    composition = await fixture.compose();
     expect((await composition.app.inject({ method: "GET", url: "/health" })).statusCode).toBe(200);
     const retirements = new SqliteAssetRetirementRepository(composition.database.connection);
     expect(retirements.list()).toEqual([{ storagePath: "old.webm", assetId: "asset" }]);
     await composition.localMediaService.acquire("current", ["asset"]);
     await expect(composition.localMediaService.verify("current", "asset", AbortSignal.timeout(5000))).resolves.toBeUndefined();
     await vi.waitFor(async () => {
-      const logDirectory = join(testRoot, "data", "logs");
+      const logDirectory = join(fixture.homeDirectory, "data", "logs");
       const logs = await Promise.all((await readdir(logDirectory)).filter(name => name.endsWith(".jsonl")).map(name => readFile(join(logDirectory, name), "utf8")));
       expect(logs.join("\n")).toContain("Retired media cleanup will be retried");
       expect(logs.join("\n")).toContain("retired file is busy");
@@ -220,13 +192,11 @@ it.each(["EBUSY", "EACCES", "EPERM"])("starts with persisted retirement %s and r
     blocked = false;
     await composition.localMediaService.reconcile();
     expect(retirements.list()).toEqual([]);
-    await expect(readFile(join(testRoot, "assets", "old.webm"))).rejects.toMatchObject({ code: "ENOENT" });
-    expect(await readFile(join(testRoot, "assets", "new.webm"), "utf8")).toBe("new");
+    await expect(readFile(join(fixture.homeDirectory, "assets", "old.webm"))).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await readFile(join(fixture.homeDirectory, "assets", "new.webm"), "utf8")).toBe("new");
   } finally {
     blocked = false;
-    await composition?.close();
     deletion.mockRestore();
-    await rm(testRoot, { recursive: true, force: true });
   }
 });
 
@@ -301,77 +271,51 @@ describe("toEventSourceRuntimeError", () => {
 
 describe("Twitch reward catalog runtime composition", () => {
   it("answers the protected route through an independently injected reward API client", async () => {
-    const testRoot = await mkdtemp(join(tmpdir(), "stream-jams-reward-runtime-"));
     const now = createAdvancingClock();
     const oauthClient = new RuntimeTwitchOAuthClient();
     const rewardClient = new RuntimeTwitchRewardClient();
-    const secretStore = new TestSecretStore();
-    let composition: Awaited<ReturnType<typeof createRuntimeAppComposition>> | undefined;
 
-    try {
-      composition = await createRuntimeAppComposition({
-        homeDirectory: testRoot,
-        webBuildDirectory: await createWebBuildFixture(testRoot),
-        configStore: new StaticConfigStore(createConfig(testRoot)),
-        environment: { TWITCH_CLIENT_ID: "test-client" },
-        secretStore,
-        twitchApiClient: oauthClient,
-        twitchRewardApiClient: rewardClient,
-        twitchEventSubApiClient: new RuntimeTwitchEventSubApiClient(),
-        twitchEventSubSocketFactory: () => {
-          throw new Error("Twitch EventSub socket must not open in this test");
-        },
-        now: now.read,
-        scheduleRecurring: () => ({ scheduled: true }),
-        cancelRecurring: () => {}
-      });
-      const session = await composition.app.inject({ method: "POST", url: "/auth/management/sessions" });
-      const headers = managementAuthHeaders(session);
-      const start = await composition.app.inject({ method: "POST", url: "/twitch/auth/start", headers });
-      now.advance(5_000);
-      const authorization = start.json() as { readonly authorizationId: string };
-      const poll = await composition.app.inject({
-        method: "POST",
-        url: "/twitch/auth/poll",
-        headers,
-        payload: { authorizationId: authorization.authorizationId }
-      });
+    const composition = await composeTestRuntime({
+      environment: { TWITCH_CLIENT_ID: "test-client" },
+      twitchApiClient: oauthClient,
+      twitchRewardApiClient: rewardClient,
+      now: now.read
+    });
+    const headers = await managementHeaders(composition.app);
+    const start = await composition.app.inject({ method: "POST", url: "/twitch/auth/start", headers });
+    now.advance(5_000);
+    const authorization = start.json() as { readonly authorizationId: string };
+    const poll = await composition.app.inject({
+      method: "POST",
+      url: "/twitch/auth/poll",
+      headers,
+      payload: { authorizationId: authorization.authorizationId }
+    });
 
-      const response = await composition.app.inject({ method: "GET", url: "/twitch/custom-rewards", headers });
+    const response = await composition.app.inject({ method: "GET", url: "/twitch/custom-rewards", headers });
 
-      expect(start.statusCode, start.body).toBe(200);
-      expect(poll.statusCode, poll.body).toBe(200);
-      expect(response.statusCode, response.body).toBe(200);
-      expect(response.json()).toEqual(runtimeCatalog);
-      expect(rewardClient.requests).toEqual([
-        {
-          accessToken: "access-token-1",
-          clientId: "test-client",
-          broadcasterId: "broadcaster-1"
-        }
-      ]);
-    } finally {
-      await composition?.close();
-      await rm(testRoot, { recursive: true, force: true });
-    }
+    expect(start.statusCode, start.body).toBe(200);
+    expect(poll.statusCode, poll.body).toBe(200);
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json()).toEqual(runtimeCatalog);
+    expect(rewardClient.requests).toEqual([
+      {
+        accessToken: "access-token-1",
+        clientId: "test-client",
+        broadcasterId: "broadcaster-1"
+      }
+    ]);
   });
 });
 
 it("serves audio routes over loopback, observes Alerts mute, and retains bindings across a CLI restart", async () => {
-  const testRoot = await mkdtemp(join(tmpdir(), "stream-jams-audio-runtime-"));
-  let composition: Awaited<ReturnType<typeof createRuntimeAppComposition>> | undefined;
   const testOutput = vi.fn<(deviceId: string) => Promise<void>>(async () => {});
   const devicePlayback = deferred<{ readonly failedRouteIds: readonly string[] }>();
   const play = vi.fn<AudioPlaybackSink["play"]>(() => devicePlayback.promise);
   const closeAudio = vi.fn(async () => {});
   try {
-    const options = {
-      homeDirectory: testRoot,
-      webBuildDirectory: await createWebBuildFixture(testRoot),
-      configStore: new StaticConfigStore(createConfig(testRoot)), environment: {}, secretStore: new TestSecretStore(),
-      scheduleRecurring: () => ({ scheduled: true }), cancelRecurring: () => {}
-    };
-    composition = await createRuntimeAppComposition({ ...options,
+    const fixture = await useRuntimeFixture();
+    let composition = await fixture.compose({
       audioPlaybackSink: { play, close: closeAudio, stop: async () => {}, setMuted: async () => {}, setModuleMutes: async () => {} },
       audioDeviceHost: {
       listOutputDevices: async () => [{ deviceId: "test-device", label: "Test output" }], testOutput
@@ -446,8 +390,8 @@ it("serves audio routes over loopback, observes Alerts mute, and retains binding
       readonly layers: readonly object[];
       readonly [key: string]: unknown;
     };
-    await mkdir(join(testRoot, "assets", "audio"), { recursive: true });
-    await writeFile(join(testRoot, "assets", "audio", "test-tone.mp3"), Buffer.from("ID3"));
+    await mkdir(join(fixture.homeDirectory, "assets", "audio"), { recursive: true });
+    await writeFile(join(fixture.homeDirectory, "assets", "audio", "test-tone.mp3"), Buffer.from("ID3"));
     composition.database.connection.prepare("INSERT INTO asset_metadata VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
       .run("test-tone", "test-tone.mp3", "audio", "audio/mpeg", 3, `sha256:${createHash("sha256").update("ID3").digest("hex")}`, "audio/test-tone.mp3", 3000);
     const sent = await fetch(`${address}/management/alerts/${alert.id}/editor/test`, {
@@ -493,7 +437,7 @@ it("serves audio routes over loopback, observes Alerts mute, and retains binding
       blockers: [expect.objectContaining({ cause: expect.stringContaining("current playback") })]
     });
     devicePlayback.resolve({ failedRouteIds: [] });
-    await vi.waitFor(() => expect(composition!.playbackCoordinator.getSnapshot().current).toBeNull());
+    await vi.waitFor(() => expect(composition.playbackCoordinator.getSnapshot().current).toBeNull());
     const routeTest = deferred<void>();
     testOutput.mockImplementationOnce(() => routeTest.promise);
     const testing = fetch(`${address}/audio/routes/${route.id}/test`, { method: "POST", headers, body: "{}" });
@@ -510,84 +454,62 @@ it("serves audio routes over loopback, observes Alerts mute, and retains binding
     });
     await composition.close();
     expect(closeAudio).toHaveBeenCalledTimes(1);
-    composition = await createRuntimeAppComposition({
-      ...options,
+    composition = await fixture.compose({
       audioDeviceHost: {
         listOutputDevices: async () => [{ deviceId: "replacement-device", label: "Test output" }],
         testOutput
       }
     });
     const restartedAddress = await composition.app.listen({ host: "127.0.0.1", port: 0 });
-    const restartedSession = await composition.app.inject({ method: "POST", url: "/auth/management/sessions" });
-    const status = await fetch(`${restartedAddress}/audio/status`, { headers: managementAuthHeaders(restartedSession) });
+    const restartedHeaders = await managementHeaders(composition.app);
+    const status = await fetch(`${restartedAddress}/audio/status`, { headers: restartedHeaders });
     expect(await status.json()).toMatchObject({ capability: { available: true, reason: null }, routes: [{
       state: "ready", automaticBindingState: "rebound",
       route: { id: route.id, name: "Private", deviceId: "replacement-device", deviceLabel: "Test output", autoFollowDeviceName: true }
     }] });
   } finally {
     devicePlayback.resolve({ failedRouteIds: [] });
-    await composition?.close();
-    await rm(testRoot, { recursive: true, force: true });
   }
 });
 
 it("keeps the old audio binding unavailable when startup reconciliation cannot persist", async () => {
-  const testRoot = await mkdtemp(join(tmpdir(), "stream-jams-audio-rebind-failure-"));
-  let composition: Awaited<ReturnType<typeof createRuntimeAppComposition>> | undefined;
-  const options = {
-    homeDirectory: testRoot,
-    webBuildDirectory: await createWebBuildFixture(testRoot),
-    configStore: new StaticConfigStore(createConfig(testRoot)),
-    environment: {},
-    secretStore: new TestSecretStore(),
-    scheduleRecurring: () => ({ scheduled: true }),
-    cancelRecurring: () => {}
-  };
-  try {
-    composition = await createRuntimeAppComposition({
-      ...options,
-      audioDeviceHost: {
-        listOutputDevices: async () => [{ deviceId: "old-device", label: "Headphones" }],
-        testOutput: async () => {}
-      }
-    });
-    const session = await composition.app.inject({ method: "POST", url: "/auth/management/sessions" });
-    const created = await composition.app.inject({
-      method: "POST",
-      url: "/audio/routes",
-      headers: managementAuthHeaders(session),
-      payload: { name: "Private", deviceId: "old-device", autoFollowDeviceName: true }
-    });
-    const route = created.json() as { readonly id: string };
-    composition.database.connection.exec("CREATE TRIGGER fail_startup_rebind BEFORE UPDATE ON audio_output_routes BEGIN SELECT RAISE(ABORT, 'save failed'); END");
-    await composition.close();
+  const fixture = await useRuntimeFixture();
+  let composition = await fixture.compose({
+    audioDeviceHost: {
+      listOutputDevices: async () => [{ deviceId: "old-device", label: "Headphones" }],
+      testOutput: async () => {}
+    }
+  });
+  const headers = await managementHeaders(composition.app);
+  const created = await composition.app.inject({
+    method: "POST",
+    url: "/audio/routes",
+    headers,
+    payload: { name: "Private", deviceId: "old-device", autoFollowDeviceName: true }
+  });
+  const route = created.json() as { readonly id: string };
+  composition.database.connection.exec("CREATE TRIGGER fail_startup_rebind BEFORE UPDATE ON audio_output_routes BEGIN SELECT RAISE(ABORT, 'save failed'); END");
+  await composition.close();
 
-    composition = await createRuntimeAppComposition({
-      ...options,
-      audioDeviceHost: {
-        listOutputDevices: async () => [{ deviceId: "new-device", label: "Headphones" }],
-        testOutput: async () => {}
-      }
-    });
-    const restartedSession = await composition.app.inject({ method: "POST", url: "/auth/management/sessions" });
-    const status = await composition.app.inject({
-      method: "GET",
-      url: "/audio/status",
-      headers: managementAuthHeaders(restartedSession)
-    });
-    expect(status.json()).toMatchObject({ routes: [{
-      state: "missing-device",
-      route: { id: route.id, deviceId: "old-device", deviceLabel: "Headphones", autoFollowDeviceName: true }
-    }] });
-  } finally {
-    await composition?.close();
-    await rm(testRoot, { recursive: true, force: true });
-  }
+  composition = await fixture.compose({
+    audioDeviceHost: {
+      listOutputDevices: async () => [{ deviceId: "new-device", label: "Headphones" }],
+      testOutput: async () => {}
+    }
+  });
+  const restartedHeaders = await managementHeaders(composition.app);
+  const status = await composition.app.inject({
+    method: "GET",
+    url: "/audio/status",
+    headers: restartedHeaders
+  });
+  expect(status.json()).toMatchObject({ routes: [{
+    state: "missing-device",
+    route: { id: route.id, deviceId: "old-device", deviceLabel: "Headphones", autoFollowDeviceName: true }
+  }] });
 });
 
 it.each([false, true])("configures desktop visuals without playback, preserving service on transport failure=%s", async (fails) => {
-  const testRoot = await mkdtemp(join(tmpdir(), "stream-jams-desktop-visual-runtime-"));
-  let composition: Awaited<ReturnType<typeof createRuntimeAppComposition>> | undefined;
   const transport: DesktopOverlayTransport = {
     configure: vi.fn(async () => { if (fails) throw new Error("desktop unavailable"); }), syncModule: vi.fn(async () => {}), prepare: vi.fn(async () => "ready" as const),
     start: vi.fn(async () => {}), stop: vi.fn(async () => {}), retry: vi.fn(async () => {}), close: vi.fn(async () => {}),
@@ -598,44 +520,36 @@ it.each([false, true])("configures desktop visuals without playback, preserving 
       message: null
     }))
   };
-  try {
-    const options = { homeDirectory: testRoot, webBuildDirectory: await createWebBuildFixture(testRoot),
-      configStore: new StaticConfigStore(createConfig(testRoot)), environment: {}, secretStore: new TestSecretStore(),
-      scheduleRecurring: () => ({ scheduled: true }), cancelRecurring: () => {}, desktopOverlayTransport: transport };
-    composition = await createRuntimeAppComposition(options);
-    expect(transport.configure).toHaveBeenCalledWith(expect.objectContaining({ kind: "desktop", enabled: false, displayId: null }));
-    const session = await composition.app.inject({ method: "POST", url: "/auth/management/sessions" });
-    const surfaces = await composition.app.inject({ method: "GET", url: "/overlay-surfaces", headers: managementAuthHeaders(session) });
-    expect(surfaces.statusCode).toBe(200);
-    expect(surfaces.json()).toMatchObject({ surfaces: expect.arrayContaining([expect.objectContaining({ id: "desktop:primary" })]) });
-    const saved = { id: "desktop:primary", kind: "desktop", enabled: true, displayId: "old-monitor", displayLabel: "VG27A", autoFollowDisplayName: true, opacity: 0.7, layers: [] };
-    composition.database.connection.prepare("UPDATE overlay_surfaces SET configuration_json = ? WHERE id = 'desktop:primary'").run(JSON.stringify(saved));
-    await composition.close();
-    composition = await createRuntimeAppComposition(options);
-    expect(transport.configure).toHaveBeenLastCalledWith({
-      ...saved,
-      displayId: "replacement-monitor",
-      layers: [
-        { moduleId: "alerts", visible: false },
-        { moduleId: "screen-effects", visible: false },
-        { moduleId: "timers", visible: false },
-        { moduleId: "music", visible: false },
-        { moduleId: "videos", visible: false },
-        { moduleId: "data-overlays", visible: false }
-      ]
-    });
-    expect(transport.prepare).not.toHaveBeenCalled();
-    expect(transport.start).not.toHaveBeenCalled();
-  } finally {
-    await composition?.close();
-    await rm(testRoot, { recursive: true, force: true });
-  }
+  const fixture = await useRuntimeFixture({ desktopOverlayTransport: transport });
+  let composition = await fixture.compose();
+  expect(transport.configure).toHaveBeenCalledWith(expect.objectContaining({ kind: "desktop", enabled: false, displayId: null }));
+  const headers = await managementHeaders(composition.app);
+  const surfaces = await composition.app.inject({ method: "GET", url: "/overlay-surfaces", headers });
+  expect(surfaces.statusCode).toBe(200);
+  expect(surfaces.json()).toMatchObject({ surfaces: expect.arrayContaining([expect.objectContaining({ id: "desktop:primary" })]) });
+  const saved = { id: "desktop:primary", kind: "desktop", enabled: true, displayId: "old-monitor", displayLabel: "VG27A", autoFollowDisplayName: true, opacity: 0.7, layers: [] };
+  composition.database.connection.prepare("UPDATE overlay_surfaces SET configuration_json = ? WHERE id = 'desktop:primary'").run(JSON.stringify(saved));
+  await composition.close();
+  composition = await fixture.compose();
+  expect(transport.configure).toHaveBeenLastCalledWith({
+    ...saved,
+    displayId: "replacement-monitor",
+    layers: [
+      { moduleId: "alerts", visible: false },
+      { moduleId: "screen-effects", visible: false },
+      { moduleId: "timers", visible: false },
+      { moduleId: "music", visible: false },
+      { moduleId: "videos", visible: false },
+      { moduleId: "data-overlays", visible: false }
+    ]
+  });
+  expect(transport.prepare).not.toHaveBeenCalled();
+  expect(transport.start).not.toHaveBeenCalled();
+  await composition.close();
   expect(transport.close).toHaveBeenCalledTimes(2);
 });
 
 it("clears the desktop timer snapshot before closing its shared transport", async () => {
-  const testRoot = await mkdtemp(join(tmpdir(), "stream-jams-desktop-timer-shutdown-"));
-  let composition: Awaited<ReturnType<typeof createRuntimeAppComposition>> | undefined;
   let closed = false;
   const calls: string[] = [];
   const transport: DesktopOverlayTransport = {
@@ -659,121 +573,79 @@ it("clears the desktop timer snapshot before closing its shared transport", asyn
       message: null
     }))
   };
-  try {
-    composition = await createRuntimeAppComposition({
-      homeDirectory: testRoot,
-      webBuildDirectory: await createWebBuildFixture(testRoot),
-      configStore: new StaticConfigStore(createConfig(testRoot)),
-      environment: {},
-      secretStore: new TestSecretStore(),
-      scheduleRecurring: () => ({ scheduled: true }),
-      cancelRecurring: () => {},
-      desktopOverlayTransport: transport
-    });
-    const saved = composition.timerManagementService.createDefinition({
-      label: "Cat paws",
-      durationMs: 300_000,
-      iconAssetId: null,
-      startAudioAssetId: null,
-      endAudioAssetId: null,
-      outputs: { browserSource: false, deviceRouteIds: [] }
-    });
-    await composition.timerRuntimeCoordinator.start(saved.id);
-    await vi.waitFor(() => expect(transport.syncModule).toHaveBeenCalled());
+  const composition = await composeTestRuntime({
+    desktopOverlayTransport: transport
+  });
+  const saved = composition.timerManagementService.createDefinition({
+    label: "Cat paws",
+    durationMs: 300_000,
+    iconAssetId: null,
+    startAudioAssetId: null,
+    endAudioAssetId: null,
+    outputs: { browserSource: false, deviceRouteIds: [] }
+  });
+  await composition.timerRuntimeCoordinator.start(saved.id);
+  await vi.waitFor(() => expect(transport.syncModule).toHaveBeenCalled());
 
-    await expect(composition.close()).resolves.toBeUndefined();
-    composition = undefined;
-    expect(calls.at(-2)).toBe("sync:clear");
-    expect(calls.at(-1)).toBe("close");
-  } finally {
-    await composition?.close().catch(() => undefined);
-    await rm(testRoot, { recursive: true, force: true });
-  }
+  await expect(composition.close()).resolves.toBeUndefined();
+  expect(calls.at(-2)).toBe("sync:clear");
+  expect(calls.at(-1)).toBe("close");
 });
 
 it("blocks backup restore while timers are running or paused, then permits restore after Stop", async () => {
-  const testRoot = await mkdtemp(join(tmpdir(), "stream-jams-timer-restore-"));
-  const composition = await createRuntimeAppComposition({
-    homeDirectory: testRoot,
-    webBuildDirectory: await createWebBuildFixture(testRoot),
-    configStore: new StaticConfigStore(createConfig(testRoot)),
-    environment: {}, secretStore: new TestSecretStore(),
-    scheduleRecurring: () => ({ scheduled: true }), cancelRecurring: () => {}
-  });
-  try {
-    composition.database.connection.prepare("INSERT INTO alert_collections (id, name, enabled) VALUES (?, ?, ?)").run("restore-set", "Restore test", 1);
-    const saved = composition.timerManagementService.createDefinition({ label: "Timer", durationMs: 300_000, iconAssetId: null,
-      startAudioAssetId: null, endAudioAssetId: null, outputs: { browserSource: false, deviceRouteIds: [] } });
-    const headers = managementAuthHeaders(await composition.app.inject({ method: "POST", url: "/auth/management/sessions" }));
-    const exported = await composition.app.inject({ method: "GET", url: "/management/settings/backup", headers });
-    const summary = await composition.app.inject({ method: "GET", url: "/management/settings/backup-summary", headers });
-    expect(exported.statusCode, summary.body).toBe(200);
-    const archive = exported.json() as ConfigurationBackupArchive;
-    const preflight = async () => composition.app.inject({ method: "POST", url: "/management/settings/backup/preflight", headers, payload: archive });
-    const initial = (await preflight()).json() as { archiveId: string; state: string };
-    expect(initial.state).toBe("valid");
-    await composition.timerRuntimeCoordinator.start(saved.id);
-    expect((await preflight()).json()).toMatchObject({ state: "blocked-live", runtime: { playbackActive: true } });
-    await composition.timerRuntimeCoordinator.pause(saved.id);
-    expect((await preflight()).json()).toMatchObject({ state: "blocked-live", runtime: { playbackActive: true } });
-    const restore = () => composition.app.inject({ method: "POST", url: "/management/settings/backup/restore", headers,
-      payload: { archive, archiveId: initial.archiveId, confirmation: "RESTORE", regenerateRouteKeys: true } });
-    const blocked = await restore();
-    expect(blocked.statusCode, blocked.body).toBe(409);
-    expect(composition.timerRuntimeCoordinator.getState(saved.id)?.status).toBe("paused");
-    await composition.timerRuntimeCoordinator.stop(saved.id);
-    expect((await preflight()).json()).toMatchObject({ state: "valid", runtime: { playbackActive: false } });
-    const restored = await restore();
-    expect(restored.statusCode, restored.body).toBe(200);
-    expect(composition.timerRuntimeCoordinator.listStates()).toEqual([]);
-  } finally {
-    await composition.close();
-    await rm(testRoot, { recursive: true, force: true });
-  }
+  const composition = await composeTestRuntime();
+  composition.database.connection.prepare("INSERT INTO alert_collections (id, name, enabled) VALUES (?, ?, ?)").run("restore-set", "Restore test", 1);
+  const saved = composition.timerManagementService.createDefinition({ label: "Timer", durationMs: 300_000, iconAssetId: null,
+    startAudioAssetId: null, endAudioAssetId: null, outputs: { browserSource: false, deviceRouteIds: [] } });
+  const headers = await managementHeaders(composition.app);
+  const exported = await composition.app.inject({ method: "GET", url: "/management/settings/backup", headers });
+  const summary = await composition.app.inject({ method: "GET", url: "/management/settings/backup-summary", headers });
+  expect(exported.statusCode, summary.body).toBe(200);
+  const archive = exported.json() as ConfigurationBackupArchive;
+  const preflight = async () => composition.app.inject({ method: "POST", url: "/management/settings/backup/preflight", headers, payload: archive });
+  const initial = (await preflight()).json() as { archiveId: string; state: string };
+  expect(initial.state).toBe("valid");
+  await composition.timerRuntimeCoordinator.start(saved.id);
+  expect((await preflight()).json()).toMatchObject({ state: "blocked-live", runtime: { playbackActive: true } });
+  await composition.timerRuntimeCoordinator.pause(saved.id);
+  expect((await preflight()).json()).toMatchObject({ state: "blocked-live", runtime: { playbackActive: true } });
+  const restore = () => composition.app.inject({ method: "POST", url: "/management/settings/backup/restore", headers,
+    payload: { archive, archiveId: initial.archiveId, confirmation: "RESTORE", regenerateRouteKeys: true } });
+  const blocked = await restore();
+  expect(blocked.statusCode, blocked.body).toBe(409);
+  expect(composition.timerRuntimeCoordinator.getState(saved.id)?.status).toBe("paused");
+  await composition.timerRuntimeCoordinator.stop(saved.id);
+  expect((await preflight()).json()).toMatchObject({ state: "valid", runtime: { playbackActive: false } });
+  const restored = await restore();
+  expect(restored.statusCode, restored.body).toBe(200);
+  expect(composition.timerRuntimeCoordinator.listStates()).toEqual([]);
 });
 
 it("restores timer definitions and active runs paused after a runtime restart", async () => {
-  const testRoot = await mkdtemp(join(tmpdir(), "stream-jams-timer-runtime-"));
-  let composition: Awaited<ReturnType<typeof createRuntimeAppComposition>> | undefined;
-  const options = {
-    homeDirectory: testRoot,
-    webBuildDirectory: await createWebBuildFixture(testRoot),
-    configStore: new StaticConfigStore(createConfig(testRoot)),
-    environment: {},
-    secretStore: new TestSecretStore(),
-    scheduleRecurring: () => ({ scheduled: true }),
-    cancelRecurring: () => {}
-  };
-  try {
-    composition = await createRuntimeAppComposition(options);
-    const saved = composition.timerManagementService.createDefinition({
-      label: "Cat paws",
-      durationMs: 300_000,
-      iconAssetId: null,
-      startAudioAssetId: null,
-      endAudioAssetId: null,
-      outputs: { browserSource: false, deviceRouteIds: [] }
-    });
-    await composition.timerRuntimeCoordinator.start(saved.id);
-    expect(composition.timerRuntimeCoordinator.getState(saved.id)?.status).toBe("running");
+  const fixture = await useRuntimeFixture();
+  let composition = await fixture.compose();
+  const saved = composition.timerManagementService.createDefinition({
+    label: "Cat paws",
+    durationMs: 300_000,
+    iconAssetId: null,
+    startAudioAssetId: null,
+    endAudioAssetId: null,
+    outputs: { browserSource: false, deviceRouteIds: [] }
+  });
+  await composition.timerRuntimeCoordinator.start(saved.id);
+  expect(composition.timerRuntimeCoordinator.getState(saved.id)?.status).toBe("running");
 
-    await composition.close();
-    composition = await createRuntimeAppComposition(options);
-    expect(composition.timerManagementService.getDefinition(saved.id)).toMatchObject({ label: "Cat paws", durationMs: 300_000 });
-    expect(composition.timerRuntimeCoordinator.listStates()).toEqual([expect.objectContaining({ definitionId: saved.id, status: "paused" })]);
-    const restored = composition.timerRuntimeCoordinator.getState(saved.id);
-    if (restored?.status !== "paused") throw new Error("Expected paused timer recovery");
-    expect(restored.remainingMs).toBeGreaterThan(290_000);
-    expect(restored.remainingMs).toBeLessThanOrEqual(300_000);
-  } finally {
-    await composition?.close();
-    await rm(testRoot, { recursive: true, force: true });
-  }
+  await composition.close();
+  composition = await fixture.compose();
+  expect(composition.timerManagementService.getDefinition(saved.id)).toMatchObject({ label: "Cat paws", durationMs: 300_000 });
+  expect(composition.timerRuntimeCoordinator.listStates()).toEqual([expect.objectContaining({ definitionId: saved.id, status: "paused" })]);
+  const restored = composition.timerRuntimeCoordinator.getState(saved.id);
+  if (restored?.status !== "paused") throw new Error("Expected paused timer recovery");
+  expect(restored.remainingMs).toBeGreaterThan(290_000);
+  expect(restored.remainingMs).toBeLessThanOrEqual(300_000);
 });
 
 it("applies persisted module mute before wiring the desktop transport for device playback", async () => {
-  const testRoot = await mkdtemp(join(tmpdir(), "stream-jams-desktop-audio-runtime-"));
-  let composition: Awaited<ReturnType<typeof createRuntimeAppComposition>> | undefined;
   const calls: string[] = [];
   const transport: DesktopAudioTransport = {
     listOutputDevices: vi.fn(async () => { calls.push("devices"); return [{ deviceId: "test-device", label: "Test output" }]; }),
@@ -786,68 +658,57 @@ it("applies persisted module mute before wiring the desktop transport for device
     retry: vi.fn(async () => { calls.push("retry"); }),
     close: vi.fn(async () => { calls.push("close"); })
   };
-  try {
-    const config = createConfig(testRoot);
-    composition = await createRuntimeAppComposition({
-      homeDirectory: testRoot,
-      webBuildDirectory: await createWebBuildFixture(testRoot),
-      configStore: new StaticConfigStore({ ...config, playback: { ...config.playback, muted: false, moduleMutes: { alerts: true, "screen-effects": false } } }),
-      environment: {},
-      secretStore: new TestSecretStore(),
-      scheduleRecurring: () => ({ scheduled: true }),
-      cancelRecurring: () => {},
-      desktopAudioTransport: transport
-    });
-    // No saved route yet, so startup has nothing to rebind and does not enumerate devices.
-    expect(calls).toEqual(["mute:false", "modules:true:false"]);
+  const fixture = await useRuntimeFixture({
+    config: { playback: { paused: false, muted: false, doNotDisturb: false, moduleMutes: { alerts: true, "screen-effects": false } } },
+    desktopAudioTransport: transport
+  });
+  const composition = await fixture.compose();
+  // No saved route yet, so startup has nothing to rebind and does not enumerate devices.
+  expect(calls).toEqual(["mute:false", "modules:true:false"]);
 
-    await mkdir(join(testRoot, "assets", "audio"), { recursive: true });
-    await writeFile(join(testRoot, "assets", "audio", "tone.mp3"), Buffer.from([1, 2, 3]));
-    composition.database.connection.prepare("INSERT INTO asset_metadata VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-      .run("tone", "tone.mp3", "audio", "audio/mpeg", 3, `sha256:${createHash("sha256").update(Buffer.from([1, 2, 3])).digest("hex")}`, "audio/tone.mp3", null);
-    const session = await composition.app.inject({ method: "POST", url: "/auth/management/sessions" });
-    const headers = managementAuthHeaders(session);
-    const created = await composition.app.inject({
-      method: "POST",
-      url: "/audio/routes",
-      headers,
-      payload: { name: "Private", deviceId: "test-device" }
-    });
-    expect(created.statusCode, created.body).toBe(201);
-    const route = created.json() as { id: string };
+  await mkdir(join(fixture.homeDirectory, "assets", "audio"), { recursive: true });
+  await writeFile(join(fixture.homeDirectory, "assets", "audio", "tone.mp3"), Buffer.from([1, 2, 3]));
+  composition.database.connection.prepare("INSERT INTO asset_metadata VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    .run("tone", "tone.mp3", "audio", "audio/mpeg", 3, `sha256:${createHash("sha256").update(Buffer.from([1, 2, 3])).digest("hex")}`, "audio/tone.mp3", null);
+  const headers = await managementHeaders(composition.app);
+  const created = await composition.app.inject({
+    method: "POST",
+    url: "/audio/routes",
+    headers,
+    payload: { name: "Private", deviceId: "test-device" }
+  });
+  expect(created.statusCode, created.body).toBe(201);
+  const route = created.json() as { id: string };
 
-    await composition.localMediaService.runAdmission(async () => {
-      await composition!.localMediaService.captureAdmission(["tone"]);
-      composition!.playbackCoordinator.enqueueResolvedTest({
-      sourceEvent: {
-        id: "device-only-event", providerId: "twitch", sourcePlatform: "twitch", ingestProvider: "twitch",
-        occurredAt: "2026-09-07T00:00:00.000Z", type: "cheer", amount: 100,
-        actor: { id: "viewer", displayName: "Viewer" }, message: null, metadata: {}
-      },
-      alerts: [],
-      audio: [{
-        documentId: "document", durationMs: 3_000,
-        outputs: { browserSource: false, deviceRouteIds: [route.id] },
-        layers: [{ sourceKind: "audio", layerId: "sound", assetId: "tone", volume: 0.5 }]
-      }]
-      });
+  await composition.localMediaService.runAdmission(async () => {
+    await composition.localMediaService.captureAdmission(["tone"]);
+    composition.playbackCoordinator.enqueueResolvedTest({
+    sourceEvent: {
+      id: "device-only-event", providerId: "twitch", sourcePlatform: "twitch", ingestProvider: "twitch",
+      occurredAt: "2026-09-07T00:00:00.000Z", type: "cheer", amount: 100,
+      actor: { id: "viewer", displayName: "Viewer" }, message: null, metadata: {}
+    },
+    alerts: [],
+    audio: [{
+      documentId: "document", durationMs: 3_000,
+      outputs: { browserSource: false, deviceRouteIds: [route.id] },
+      layers: [{ sourceKind: "audio", layerId: "sound", assetId: "tone", volume: 0.5 }]
+    }]
     });
+  });
 
-    await vi.waitFor(() => expect(calls).toContain("start"));
-    expect(transport.prepare).toHaveBeenCalledWith(expect.objectContaining({
-      batch: expect.objectContaining({ playbackId: expect.any(String), muted: true }),
-      assets: [{ assetId: "tone", grant: expect.objectContaining({ handle: expect.stringMatching(/^med_[\w-]{43}$/), snapshot: expect.objectContaining({ assetId: "tone", mimeType: "audio/mpeg", sizeBytes: 3 }) }) }],
-      deadlineMs: expect.any(Number),
-      startDeadlineMs: expect.any(Number)
-    }));
-    expect(transport.play).not.toHaveBeenCalled();
-    expect(calls).toEqual(["mute:false", "modules:true:false", "devices", "devices", "prepare", "start"]);
-    expect((await composition.app.inject({ method: "POST", url: "/audio/retry", headers })).statusCode).toBe(204);
-    expect(transport.retry).toHaveBeenCalledTimes(1);
-  } finally {
-    await composition?.close();
-    await rm(testRoot, { recursive: true, force: true });
-  }
+  await vi.waitFor(() => expect(calls).toContain("start"));
+  expect(transport.prepare).toHaveBeenCalledWith(expect.objectContaining({
+    batch: expect.objectContaining({ playbackId: expect.any(String), muted: true }),
+    assets: [{ assetId: "tone", grant: expect.objectContaining({ handle: expect.stringMatching(/^med_[\w-]{43}$/), snapshot: expect.objectContaining({ assetId: "tone", mimeType: "audio/mpeg", sizeBytes: 3 }) }) }],
+    deadlineMs: expect.any(Number),
+    startDeadlineMs: expect.any(Number)
+  }));
+  expect(transport.play).not.toHaveBeenCalled();
+  expect(calls).toEqual(["mute:false", "modules:true:false", "devices", "devices", "prepare", "start"]);
+  expect((await composition.app.inject({ method: "POST", url: "/audio/retry", headers })).statusCode).toBe(204);
+  expect(transport.retry).toHaveBeenCalledTimes(1);
+  await composition.close();
   expect(transport.close).toHaveBeenCalledTimes(1);
 });
 
@@ -929,101 +790,6 @@ class RuntimeTwitchRewardClient implements TwitchRewardApiClient {
   }
 }
 
-class RuntimeTwitchEventSubApiClient implements TwitchEventSubApiClient {
-  async createSubscription(): Promise<TwitchEventSubCreateSubscriptionResult> {
-    throw new Error("EventSub subscriptions must not be created in this test");
-  }
-}
-
-class StaticConfigStore implements ConfigStore {
-  constructor(private config: AppConfig) {}
-
-  async readConfig(): Promise<AppConfig> {
-    return this.config;
-  }
-
-  async updateConfig(patch: AppConfigUpdate): Promise<AppConfig> {
-    this.config = {
-      desktop: { ...this.config.desktop, ...patch.desktop },
-      server: {
-        host: patch.server?.host ?? this.config.server.host,
-        port: patch.server?.port ?? this.config.server.port
-      },
-      storage: {
-        dataDirectory: patch.storage?.dataDirectory ?? this.config.storage.dataDirectory,
-        assetDirectory: patch.storage?.assetDirectory ?? this.config.storage.assetDirectory
-      },
-      logging: {
-        level: patch.logging?.level ?? this.config.logging.level,
-        rollover: patch.logging?.rollover ?? this.config.logging.rollover,
-        retentionHours: patch.logging?.retentionHours ?? this.config.logging.retentionHours
-      },
-      playback: {
-        ...(patch.playback?.moduleMutes === undefined && this.config.playback.moduleMutes === undefined ? {} : { moduleMutes: patch.playback?.moduleMutes ?? this.config.playback.moduleMutes! }),
-        paused: patch.playback?.paused ?? this.config.playback.paused,
-        muted: patch.playback?.muted ?? this.config.playback.muted,
-        doNotDisturb: patch.playback?.doNotDisturb ?? this.config.playback.doNotDisturb
-      }
-    };
-    return this.config;
-  }
-}
-
-class TestSecretStore implements SecretStore {
-  readonly values = new Map<string, string>();
-
-  async setSecret(ref: SecretRef, value: string): Promise<void> {
-    this.values.set(secretRefKey(ref), value);
-  }
-
-  async getSecret(ref: SecretRef): Promise<string | null> {
-    return this.values.get(secretRefKey(ref)) ?? null;
-  }
-
-  async deleteSecret(ref: SecretRef): Promise<void> {
-    this.values.delete(secretRefKey(ref));
-  }
-}
-
-function secretRefKey(ref: SecretRef): string {
-  return `${ref.namespace}:${ref.accountId}:${ref.name}`;
-}
-
-async function createWebBuildFixture(testRoot: string): Promise<string> {
-  const webBuildDirectory = join(testRoot, "web-dist");
-  await mkdir(join(webBuildDirectory, ".vite"), { recursive: true });
-  await mkdir(join(webBuildDirectory, "assets"), { recursive: true });
-  await writeFile(join(webBuildDirectory, "assets", "index.js"), "", "utf8");
-  await writeFile(join(webBuildDirectory, "assets", "index.css"), "", "utf8");
-  await writeFile(
-    join(webBuildDirectory, ".vite", "manifest.json"),
-    JSON.stringify({ "index.html": { file: "assets/index.js", isEntry: true, css: ["assets/index.css"] } }),
-    "utf8"
-  );
-  return webBuildDirectory;
-}
-
-function createConfig(testRoot: string): AppConfig {
-  return {
-    desktop: { closeToTray: true, gpuAcceleration: true },
-    server: { host: "127.0.0.1", port: 39_187 },
-    storage: { dataDirectory: join(testRoot, "data"), assetDirectory: join(testRoot, "assets") },
-    logging: { level: "INFO", rollover: "hourly", retentionHours: 48 },
-    playback: { paused: false, muted: false, doNotDisturb: false }
-  };
-}
-
-function managementAuthHeaders(response: { json(): unknown }): {
-  readonly authorization: string;
-  readonly "x-stream-jams-csrf": string;
-} {
-  const session = response.json() as { readonly id: string; readonly csrfToken: string };
-  return {
-    authorization: `Bearer ${session.id}`,
-    "x-stream-jams-csrf": session.csrfToken
-  };
-}
-
 function createAdvancingClock() {
   let nowMs = Date.parse("2026-08-27T12:00:00.000Z");
   return {
@@ -1036,11 +802,8 @@ function createAdvancingClock() {
 
 
 it("notifies the desktop and advances Effects after persisted policy delivery fails", async () => {
-  const testRoot = await mkdtemp(join(tmpdir(), "stream-jams-mute-failure-"));
-  let composition: Awaited<ReturnType<typeof createRuntimeAppComposition>> | undefined;
   let failMute = false;
   const notified = vi.fn();
-  const configStore = new StaticConfigStore(createConfig(testRoot));
   const transport: DesktopAudioTransport = {
     listOutputDevices: async () => [], testOutput: async () => {},
     play: async () => ({ failedRouteIds: [] }), stop: async () => {},
@@ -1048,39 +811,30 @@ it("notifies the desktop and advances Effects after persisted policy delivery fa
     setModuleMutes: async () => { if (failMute) throw new Error("device mute delivery failed"); },
     retry: async () => {}, close: async () => {}
   };
-  try {
-    composition = await createRuntimeAppComposition({
-      homeDirectory: testRoot, webBuildDirectory: await createWebBuildFixture(testRoot), configStore,
-      environment: {}, secretStore: new TestSecretStore(), scheduleRecurring: () => ({ scheduled: true }), cancelRecurring: () => {},
-      desktopAudioTransport: transport, desktopHost: { onConfigChanged: () => {}, onPlaybackStateChanged: notified }
-    });
-    const advanceEffects = vi.spyOn(composition.effectPlaybackCoordinator, "startNext");
-    failMute = true;
-    const moduleMutes = { alerts: true, "screen-effects": false };
-    await composition.playbackOperationsService.setModulesMuted(["alerts"], true);
-    expect((await configStore.readConfig()).playback.moduleMutes).toEqual(moduleMutes);
-    expect(composition.playbackOperationsService.getModuleMuteState()).toEqual(moduleMutes);
-    expect(composition.playbackOperationsService.getMuteOutputStatus().status).toBe("failed");
-    expect(advanceEffects).toHaveBeenCalledOnce();
-    expect(notified).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ moduleMutes, muted: false }));
-  } finally {
-    await composition?.close();
-    await rm(testRoot, { recursive: true, force: true });
-  }
+  const composition = await composeTestRuntime({
+          desktopAudioTransport: transport, desktopHost: { onConfigChanged: () => {}, onPlaybackStateChanged: notified }
+  });
+  const advanceEffects = vi.spyOn(composition.effectPlaybackCoordinator, "startNext");
+  failMute = true;
+  const moduleMutes = { alerts: true, "screen-effects": false };
+  await composition.playbackOperationsService.setModulesMuted(["alerts"], true);
+  expect((await composition.configStore.readConfig()).playback.moduleMutes).toEqual(moduleMutes);
+  expect(composition.playbackOperationsService.getModuleMuteState()).toEqual(moduleMutes);
+  expect(composition.playbackOperationsService.getMuteOutputStatus().status).toBe("failed");
+  expect(advanceEffects).toHaveBeenCalledOnce();
+  expect(notified).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ moduleMutes, muted: false }));
 });
 
 it("constructs durable Data output with scoped image access, initial WS snapshot and committed live refresh", async () => {
-  const root = await mkdtemp(join(tmpdir(), "stream-jams-data-runtime-"));
-  let composition: Awaited<ReturnType<typeof createRuntimeAppComposition>> | undefined;
-  let socket: Awaited<ReturnType<Awaited<ReturnType<typeof createRuntimeAppComposition>>["app"]["injectWS"]>> | undefined;
+  let socket: Awaited<ReturnType<Awaited<ReturnType<typeof composeTestRuntime>>["app"]["injectWS"]>> | undefined;
   try {
-    composition = await createRuntimeAppComposition({ homeDirectory: root, webBuildDirectory: await createWebBuildFixture(root),
-      configStore: new StaticConfigStore(createConfig(root)), environment: {}, secretStore: new TestSecretStore(), scheduleRecurring: () => ({}), cancelRecurring: () => {} });
+    const fixture = await useRuntimeFixture();
+    const composition = await fixture.compose();
     const app = composition.app;
-    const headers = managementAuthHeaders(await app.inject({ method: "POST", url: "/auth/management/sessions" }));
+    const headers = await managementHeaders(app);
     const value = composition.dataOverlayService.createValue({ name: "Private count", kind: "integer", resetDefault: 1, resetGroupId: null }).values[0]!;
-    await mkdir(join(root, "assets"), { recursive: true });
-    await writeFile(join(root, "assets", "data.png"), "png");
+    await mkdir(join(fixture.homeDirectory, "assets"), { recursive: true });
+    await writeFile(join(fixture.homeDirectory, "assets", "data.png"), "png");
     const assets = new SqliteAssetRepository(composition.database.connection);
     const asset = { id: "data-image", originalFileName: "image.png", mediaType: "image" as const, mimeType: "image/png", sizeBytes: 3,
       checksum: `sha256:${createHash("sha256").update("png").digest("hex")}`, storagePath: "data.png", durationMs: null };
@@ -1110,12 +864,10 @@ it("constructs durable Data output with scoped image access, initial WS snapshot
     await composition.playbackOperationsService.setSafety({ paused: true });
     await vi.waitFor(() => expect(messages.filter(message => message.type === "overlay.composition").at(-1)!.composition.modules[0].presentation.projection.canvases).toEqual([]));
     expect(composition.dataOverlayService.getState().values[0]?.content).toBe(3);
-  } finally { socket?.terminate(); await composition?.close(); await rm(root, { recursive: true, force: true }); }
+  } finally { socket?.terminate(); }
 });
 
 it("switches Videos outputs to the desktop mirror while the desktop player is available", async () => {
-  const testRoot = await mkdtemp(join(tmpdir(), "stream-jams-video-mirror-runtime-"));
-  let composition: Awaited<ReturnType<typeof createRuntimeAppComposition>> | undefined;
   const listeners = new Set<(event: import("@stream-jams/core/videos").DesktopVideoEvent) => void>();
   const sent: import("@stream-jams/core/videos").DesktopVideoCommand[] = [];
   const transport: import("@stream-jams/core/videos").DesktopVideoTransport = {
@@ -1123,22 +875,17 @@ it("switches Videos outputs to the desktop mirror while the desktop player is av
     send: command => { sent.push(command); },
     subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }
   };
-  try {
-    composition = await createRuntimeAppComposition({ homeDirectory: testRoot, webBuildDirectory: await createWebBuildFixture(testRoot),
-      configStore: new StaticConfigStore(createConfig(testRoot)), environment: {}, secretStore: new TestSecretStore(),
-      scheduleRecurring: () => ({ scheduled: true }), cancelRecurring: () => {}, desktopVideoTransport: transport });
-    const session = await composition.app.inject({ method: "POST", url: "/auth/management/sessions" });
-    const queue = async () => (await composition!.app.inject({ method: "GET", url: "/videos/live", headers: managementAuthHeaders(session) })).json() as { mirror: { available: boolean } };
-    expect((await queue()).mirror).toEqual({ available: false });
-    expect(sent).toEqual([]);
-    for (const listener of listeners) listener({ type: "status", available: true });
-    expect((await queue()).mirror).toEqual({ available: true });
-    await vi.waitFor(() => expect(sent.filter(command => command.type === "set-output").map(command => command.purpose)).toEqual(["live"]));
-    for (const listener of listeners) listener({ type: "status", available: false });
-    expect((await queue()).mirror).toEqual({ available: false });
-  } finally {
-    await composition?.close();
-    await rm(testRoot, { recursive: true, force: true });
-  }
+  const composition = await composeTestRuntime({
+    desktopVideoTransport: transport });
+  const headers = await managementHeaders(composition.app);
+  const queue = async () => (await composition.app.inject({ method: "GET", url: "/videos/live", headers })).json() as { mirror: { available: boolean } };
+  expect((await queue()).mirror).toEqual({ available: false });
+  expect(sent).toEqual([]);
+  for (const listener of listeners) listener({ type: "status", available: true });
+  expect((await queue()).mirror).toEqual({ available: true });
+  await vi.waitFor(() => expect(sent.filter(command => command.type === "set-output").map(command => command.purpose)).toEqual(["live"]));
+  for (const listener of listeners) listener({ type: "status", available: false });
+  expect((await queue()).mirror).toEqual({ available: false });
+  await composition.close();
   expect(listeners.size).toBe(0);
 });
