@@ -16,7 +16,7 @@ Server tests that start a whole runtime SHALL use the shared runtime fixture, wh
 
 #### Scenario: Test profile
 - **WHEN** the fixture starts a runtime
-- **THEN** it runs in the test profile with a temporary home, the test port and the run's credential prefix
+- **THEN** it runs in the test profile with a temporary home, the run's credential prefix, and the test port or, when it listens, a free port
 
 #### Scenario: Failing test
 - **WHEN** a test that uses the fixture fails before it closes its runtime

@@ -9,7 +9,7 @@ The 2026-12-14 architecture review (candidate 12, card `c12`) found that `Runtim
 - `RuntimeAppComposition` carries only what the CLI, the desktop worker and `startLocalRuntime` read: `app`, `configStore`, `playbackOperationsService`, `runtimeSecretStoreStatus`, `recordDesktopDiagnostic`, `syncEventSourceRuntime`, `scheduleEventReplay` and `close`.
 - The members only tests read move to `RuntimeCompositionInternals`. Tests reach them through `runtimeInternals()` in `apps/server/src/test-support/runtime-fixture.ts`, or through the fixture. Members nothing reads are dropped. The runtime object itself doesn't change; only its declared type does.
 - `createRuntimeFixture` supplies a temporary home, a stub web build, a config file, in-memory secrets and Twitch doubles that refuse calls. `useRuntimeFixture` and `composeTestRuntime` add cleanup when a Vitest test ends, pass or fail. `createProviderSecurityRuntimeFixture` is now the listening version of the same setup.
-- Every runtime the fixture starts uses the test profile: its own home, the test port and the run's credential prefix. Before, most tests passed an empty environment, which means the production profile on a temporary home.
+- Every runtime the fixture starts uses the test profile: its own home, the run's credential prefix, and the test port or, when it listens, a free port. Before, most tests passed an empty environment, which means the production profile on a temporary home.
 - Fakes that behave the same have one copy in `apps/server/src/test-support/runtime-fakes.ts`. The two `StaticConfigStore` copies in the runtime tests are replaced by the real `FileConfigStore` on the temporary home.
 
 ## Left In Place
