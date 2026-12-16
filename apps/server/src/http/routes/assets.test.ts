@@ -1,5 +1,6 @@
 import { HistoricalOverlayKeyFixture } from "../test-support/historical-overlay-key-fixture.js";
 import { mkdtemp, rm } from "node:fs/promises";
+import { get } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -136,6 +137,25 @@ describe("asset routes", () => {
       expect((await app.inject({ url: overlayUrl })).rawPayload).toEqual(replacementPngBytes);
       await expect.poll(() => store.activeReaders).toBe(0);
       await expect.poll(() => media!.counts).toEqual({ owners: 0, grants: 0, readers: 0 });
+    } finally { await app.close(); await media?.close(); }
+  });
+  it("releases the reader and media ownership when a client abandons an owned download", async () => {
+    const { app, authHeaders, store, repository, media } = await createAppWithAssets({ enableMedia: true });
+    try {
+      // Larger than the socket buffers, so the response is still streaming when the client leaves.
+      const bytes = Buffer.alloc(16 * 1024 * 1024);
+      const stored = await store.write({ assetId: "large", mediaType: "video", originalFileName: "large.webm", normalizedExtension: ".webm", bytes });
+      await repository.save({ id: "large", originalFileName: "large.webm", mediaType: "video", mimeType: "video/webm", checksum: "sha256:large", sizeBytes: bytes.length, durationMs: null, ...stored });
+      const origin = await app.listen({ host: "127.0.0.1", port: 0 });
+      await new Promise<void>((resolve, reject) => {
+        const request = get(`${origin}/assets/large/file`, { headers: authHeaders }, incoming => {
+          incoming.pause();
+          expect.poll(() => media!.counts).toMatchObject({ owners: 1, readers: 1 }).then(resolve, reject).finally(() => { incoming.destroy(); request.destroy(); });
+        });
+        request.once("error", reject);
+      });
+      await expect.poll(() => media!.counts).toEqual({ owners: 0, grants: 0, readers: 0 });
+      expect(store.activeReaders).toBe(0);
     } finally { await app.close(); await media?.close(); }
   });
   it("validates checksum ETags before opening body streams and rejects weak If-Range", async () => {
