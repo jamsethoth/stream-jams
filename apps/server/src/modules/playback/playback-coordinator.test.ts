@@ -559,6 +559,48 @@ describe("PlaybackCoordinator", () => {
     await coordinator.close();
   });
 
+  it("stops the current alert on every output and clears waiting alerts when the module is disabled", async () => {
+    const audio = audioFixture();
+    const stopPlaybackInstructions = vi.fn();
+    const coordinator = createCoordinator({ ...audio.dependencies,
+      overlayPlaybackSink: { deliverPlaybackInstruction: () => ({ deliveredClientIds: ["obs"] }), stopPlaybackInstructions } });
+    for (const id of ["first", "second", "third"]) {
+      coordinator.enqueueResolvedTest({ sourceEvent: createCheerEvent({ id }), audio: [deviceAudio()], alerts: [createResolvedAlert(id, id, id)] });
+    }
+    await vi.waitFor(() => expect(audio.sink.play).toHaveBeenCalledTimes(1));
+
+    await coordinator.disable();
+
+    expect(stopPlaybackInstructions).toHaveBeenCalledExactlyOnceWith(["queue-item-1:first"]);
+    expect(audio.sink.stop).toHaveBeenCalledExactlyOnceWith(alertPlaybackId("queue-item-1"));
+    expect(audio.sink.play).toHaveBeenCalledTimes(1);
+    expect(coordinator.getSnapshot()).toMatchObject({ current: null, queued: [], recent: [{ id: "queue-item-1", status: "skipped" }] });
+  });
+
+  it("clears alerts waiting behind a paused queue when the module is disabled", async () => {
+    const coordinator = createCoordinator();
+    coordinator.setModulePaused(true);
+    coordinator.enqueueResolvedTest({ sourceEvent: createCheerEvent(), alerts: [createResolvedAlert("event", "alert", "instruction")] });
+
+    await coordinator.disable();
+
+    expect(coordinator.setModulePaused(false)).toMatchObject({ current: null, queued: [], recent: [] });
+  });
+
+  it("does not enqueue a live event that was still resolving when the module was disabled", async () => {
+    const docs = deferred<AlertEditorDocument | null>();
+    const rule = createRule();
+    let enabled = true;
+    const coordinator = createCoordinator({ alertService: new RecordingAlertService([rule]), findEditorDocument: () => docs.promise, isModuleEnabled: async () => enabled });
+    const enqueue = coordinator.enqueueEvent(createCheerEvent());
+    enabled = false;
+    await coordinator.disable();
+    docs.resolve(null);
+
+    await expect(enqueue).resolves.toMatchObject({ status: "no-matches", enqueuedAlertIds: [] });
+    expect(coordinator.getSnapshot()).toMatchObject({ current: null, queued: [], recent: [] });
+  });
+
   it("rejects a skip for an occurrence that is no longer current without stopping playback", async () => {
     const audio = audioFixture();
     const coordinator = createCoordinator(audio.dependencies);
@@ -1638,6 +1680,7 @@ function createCoordinator(
     readonly ttsService?: Pick<TtsService, "createPlaybackInstructionFromModeratedText">;
     readonly logger?: Pick<Logger, "error">;
     readonly generateReferenceId?: () => string;
+    readonly isModuleEnabled?: () => Promise<boolean>;
     readonly clock?: MutableClock;
     readonly random?: () => number;
     readonly audioPlaybackSink?: AudioPlaybackSink;
@@ -1689,6 +1732,7 @@ function createCoordinator(
     }),
     ...(options.ttsService === undefined ? {} : { ttsService: options.ttsService }),
     ...(options.logger === undefined ? {} : { logger: options.logger }),
+    ...(options.isModuleEnabled === undefined ? {} : { isModuleEnabled: options.isModuleEnabled }),
     ...(options.generateReferenceId === undefined ? {} : { generateReferenceId: options.generateReferenceId })
   };
   return new PlaybackCoordinator(dependencies);
