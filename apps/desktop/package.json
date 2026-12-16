@@ -27,7 +27,7 @@
     "electron": "45.2.0",
     "electron-builder": "26.18.0",
     "pixi-filters": "6.1.5",
-    "pixi.js": "8.22.0",
+    "pixi.js": "8.23.0",
     "typescript": "6.0.3",
     "vite": "8.3.5"
   }
