@@ -103,12 +103,12 @@ export async function windowsOwningProcessPath(port: number): Promise<string | n
 export const allowCameraWithProductionObsVariable = "STREAM_JAMS_ALLOW_CAMERA_WITH_PRODUCTION_OBS";
 
 /**
- * Executable paths of the running obs64 processes, the same Get-Process lookup scripts/dev-obs.mjs
- * uses. "" stands for a process whose path Windows hides, such as an elevated OBS seen from a normal shell.
+ * Executable paths of the running obs64 processes. Filters the full list because `Get-Process obs64`
+ * makes powershell.exe exit 1 when no OBS runs. "" stands for a process whose path Windows hides, such as an elevated OBS seen from a normal shell.
  */
 export async function windowsObsProcessPaths(): Promise<string[]> {
   const { stdout } = await promisify(execFile)("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
-    "Get-Process obs64 -ErrorAction SilentlyContinue | ForEach-Object { 'obs:' + $_.Path }"], { windowsHide: true, timeout: 20_000 });
+    "Get-Process | Where-Object { $_.ProcessName -eq 'obs64' } | ForEach-Object { 'obs:' + $_.Path }"], { windowsHide: true, timeout: 20_000 });
   return stdout.split(/\r?\n/u).filter(line => line.startsWith("obs:")).map(line => line.slice(4).trim());
 }
 
