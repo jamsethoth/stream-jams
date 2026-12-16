@@ -1522,7 +1522,8 @@ test("focused alert editor saves layouts and separates preview from test deliver
   await page.getByLabel("Corner radius").fill("18");
   const styledCanvasText = page.getByRole("region", { name: "Landscape alert canvas" }).getByText("Welcome, James!");
   await expect(styledCanvasText).toHaveCSS("font-size", "48px");
-  await expect(styledCanvasText).toHaveCSS("justify-content", "flex-end");
+  // Chromium 160 reports flex-end as flow-end; the layout is the same.
+  await expect(styledCanvasText).toHaveCSS("justify-content", "flow-end");
   await expect(styledCanvasText).toHaveCSS("padding", "16px");
   await page.getByRole("button", { name: "Save" }).click();
   const saveDialog = page.getByRole("dialog", { name: "Save changes to active alert?" });

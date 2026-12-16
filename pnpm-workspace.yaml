@@ -54,8 +54,8 @@ overrides:
   # Unbounded automatic pong responses. ws 8.23.1 and later reject the numeric handshake version that @fastify/websocket <11.3.8 injectWS() sends; bump both together.
   'ws@>=8.0.0 <8.23.0': 8.23.0
   # The Storybook runner launches its own playwright; keep it on @playwright/test's version and the CI container's browsers.
-  '@storybook/test-runner>playwright': 1.64.1
-  '@storybook/test-runner>playwright-core': 1.64.1
+  '@storybook/test-runner>playwright': 1.66.0
+  '@storybook/test-runner>playwright-core': 1.66.0
 allowBuilds:
   electron: true
   '@swc/core': true
