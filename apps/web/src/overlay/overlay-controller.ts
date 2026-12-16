@@ -1,4 +1,5 @@
 import type { ModuleMuteState, OverlayComposition, OverlayInstruction, OverlayModuleSnapshot } from "@stream-jams/core";
+import { cancelSpeech, stopSpeech } from "./browser-speech.js";
 import type { OverlayPlaybackEvent } from "./components/OverlaySurface.js";
 import { connectOverlayClient, type OverlayClientConnection, type OverlayClientMessage, type ParsedOverlayRoute } from "./overlay-client.js";
 
@@ -93,6 +94,8 @@ export class OverlayController {
         break;
       case "stop":
         for (const id of message.instructionIds) this.#preparedIds.delete(id);
+        // Only here: an alert that ends normally is removed by reportPlayback, and its speech finishes.
+        stopSpeech(message.instructionIds);
         this.#mutate(message);
         break;
       case "audio-state":
@@ -134,6 +137,7 @@ export class OverlayController {
     this.#muted = null;
     this.#pendingMutations = [];
     this.#preparedIds.clear();
+    cancelSpeech();
     this.#publish();
   }
 
