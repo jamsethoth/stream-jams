@@ -1,6 +1,7 @@
 import {
   alertTextBoxStyleSchema,
   alertTextStyleSchema,
+  areAlertPriorityGroupsEqual,
   createNormalizedAlertSampleEvent,
   evaluateAlertVariationSample,
   getAlertEditorAffectedProfileIds,
@@ -18,7 +19,7 @@ import {
 } from "@stream-jams/core";
 import { actionableError } from "../../foundation/actionable-error.js";
 import { ManagementHttpError } from "../../management-http-client.js";
-import { arePriorityGroupsDirty, isEditorDirty, markEditorSaved, type AlertEditorState } from "./editor-state.js";
+import { areAlertDocumentsEqual, arePriorityGroupsDirty, isEditorDirty, markEditorSaved, type AlertEditorState } from "./editor-state.js";
 
 /** What a save sends, what it can change live, and how its answer joins the draft. No React. */
 
@@ -39,14 +40,18 @@ export function priorityAssignmentsForEditor(
   });
 }
 
+/**
+ * Merges the server's answer into the draft. The draft is compared with what was submitted, not with
+ * the answer, because a save can fill in values such as the active TTS provider.
+ */
 export function completeAlertEditorSave(
   current: AlertEditorState,
   submittedDocument: AlertEditorDocument,
   submittedPriorityGroups: AlertEditorState["priorityGroups"],
   savedDocument: AlertEditorDocument
 ): AlertEditorState {
-  const documentSettled = current.document === submittedDocument;
-  const groupsSettled = current.priorityGroups === submittedPriorityGroups;
+  const documentSettled = areAlertDocumentsEqual(current.document, submittedDocument);
+  const groupsSettled = areAlertPriorityGroupsEqual(current.priorityGroups, submittedPriorityGroups);
   if (documentSettled && groupsSettled) {
     return markEditorSaved({
       ...current,
@@ -54,14 +59,13 @@ export function completeAlertEditorSave(
       priorityGroups: submittedPriorityGroups
     });
   }
+  // Edited during the save: only the saved baseline moves, so undo and redo keep working.
   return {
     ...current,
     document: documentSettled ? savedDocument : current.document,
     savedDocument,
     priorityGroups: groupsSettled ? submittedPriorityGroups : current.priorityGroups,
-    savedPriorityGroups: submittedPriorityGroups,
-    past: [{ document: savedDocument, priorityGroups: submittedPriorityGroups }],
-    future: []
+    savedPriorityGroups: submittedPriorityGroups
   };
 }
 

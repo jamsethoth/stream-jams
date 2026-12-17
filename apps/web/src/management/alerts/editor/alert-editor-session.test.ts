@@ -399,6 +399,44 @@ describe("AlertEditorSession", () => {
       expect(templateOf(editor.document)).toBe("Newer");
       expect(templateOf(editor.savedDocument)).toBe("Submitted");
       expect(isEditorDirty(editor)).toBe(true);
+
+      // Undo history survives the save: back to what was saved, then to before it.
+      expect(session.undo()).toBe(true);
+      expect(templateOf(session.getSnapshot().editor!.document)).toBe("Submitted");
+      expect(isEditorDirty(session.getSnapshot().editor!)).toBe(false);
+      expect(session.undo()).toBe(true);
+      expect(isEditorDirty(session.getSnapshot().editor!)).toBe(true);
+      expect(session.redo()).toBe(true);
+      expect(session.redo()).toBe(true);
+      expect(templateOf(session.getSnapshot().editor!.document)).toBe("Newer");
+    });
+
+    it("clears undo history after a normal save", async () => {
+      const { session } = setup({ getAlertSet: vi.fn(async () => alertSetDetail(false)) });
+      await open(session);
+      editTemplate(session, "Saved normally");
+      session.requestSave();
+      await untilPhase(session, "idle");
+
+      expect(session.getSnapshot().editor!.past).toEqual([]);
+      expect(session.undo()).toBe(false);
+    });
+
+    it("skips the live check and review for a draft put back to the saved content", async () => {
+      const { api, session } = setup();
+      await open(session);
+      const original = templateOf(session.getSnapshot().editor!.document)!;
+      editTemplate(session, "Changed");
+      editTemplate(session, original);
+      expect(isEditorDirty(session.getSnapshot().editor!)).toBe(false);
+      api.getAlertSet.mockClear();
+      session.requestSave();
+      await untilPhase(session, "idle");
+
+      // The page disables Save here; asked anyway, the session sends it unconfirmed and only refreshes the set.
+      expect(session.getSnapshot().review).toBeNull();
+      expect(api.saveAlertEditorDocument).toHaveBeenCalledExactlyOnceWith("alert-follow", expect.anything(), false);
+      expect(api.getAlertSet).toHaveBeenCalledTimes(1);
     });
 
     it("sends the draft as it was when Save was pressed, and keeps an edit made during the status check unsaved", async () => {

@@ -4064,6 +4064,24 @@ describe("AlertEditorPage", () => {
       expect(saveAlertEditorDocument.mock.calls[1]![1].layers).toContainEqual(expect.objectContaining({ template: "Server review draft" }));
     });
 
+    it("shows Saved again when an edit is typed back, and keeps Undo available", async () => {
+      const { saveAlertEditorDocument } = renderSaveFlow();
+      const template = await screen.findByRole("textbox", { name: "Message template" });
+      const original = (template as HTMLTextAreaElement).value;
+      await editTemplate("Changed by hand");
+      expect(screen.getByText("Unsaved")).toBeInTheDocument();
+      await editTemplate(original);
+
+      expect(screen.getByText("Saved")).toBeInTheDocument();
+      expect(screen.queryByText("Unsaved")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Revert" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled();
+      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      expect(screen.getByText("Unsaved")).toBeInTheDocument();
+      expect(saveAlertEditorDocument).not.toHaveBeenCalled();
+    });
+
     it("lets a Save finish when Save and leave is chosen before its live check answers", async () => {
       let answerCheck!: (detail: AlertSetDetail) => void;
       const getAlertSet = vi.fn<AlertEditorPageApi["getAlertSet"]>()

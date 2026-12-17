@@ -77,6 +77,18 @@ describe("alert editor history", () => {
     expect(isEditorDirty(undoEditorUpdate(edited))).toBe(false);
   });
 
+  it("reports clean when an edit is put back by hand, and keeps its undo history", () => {
+    const document = createDocument();
+    const state = createEditorState(document);
+    const edited = applyEditorUpdate(state, (current) => ({ ...current, name: "Changed" }));
+    const putBack = applyEditorUpdate(edited, (current) => ({ ...current, name: document.name }));
+
+    expect(putBack.document).not.toBe(document);
+    expect(isEditorDirty(putBack)).toBe(false);
+    expect(putBack.past).toHaveLength(2);
+    expect(isEditorDirty(undoEditorUpdate(putBack))).toBe(true);
+  });
+
   it("resets history at save and reverts later edits to that saved document", () => {
     const initial = createEditorState(createDocument());
     const draft = applyEditorUpdate(initial, (document) => ({ ...document, name: "Saved name" }));

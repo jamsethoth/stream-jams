@@ -141,9 +141,15 @@ export function revertEditorChanges(state: AlertEditorState): AlertEditorState {
   return createEditorState(state.savedDocument, state.savedPriorityGroups, state.historyLimit);
 }
 
+/** Unsaved means a real difference from the saved alert: an edit put back by hand is not one. */
 export function isEditorDirty(state: AlertEditorState): boolean {
-  return state.document !== state.savedDocument
+  return !areAlertDocumentsEqual(state.document, state.savedDocument)
     || arePriorityGroupsDirty(state);
+}
+
+// Edits keep key order, so equal content serialises equally. A reordered copy would only show as Unsaved.
+export function areAlertDocumentsEqual(left: AlertEditorDocument, right: AlertEditorDocument): boolean {
+  return left === right || JSON.stringify(left) === JSON.stringify(right);
 }
 
 export function arePriorityGroupsDirty(state: AlertEditorState): boolean {

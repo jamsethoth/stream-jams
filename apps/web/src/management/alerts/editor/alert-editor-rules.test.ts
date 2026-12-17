@@ -194,9 +194,26 @@ describe("alert editor rules", () => {
     expect(completed.savedDocument).toBe(savedDocument);
     expect(completed.priorityGroups).toBe(submitted.priorityGroups);
     expect(completed.savedPriorityGroups).toBe(submitted.priorityGroups);
-    expect(completed.past).toEqual([{ document: savedDocument, priorityGroups: submitted.priorityGroups }]);
+    expect(completed.past).toBe(pending.past);
     expect(isEditorDirty(completed)).toBe(true);
-    expect(isEditorDirty(undoEditorUpdate(completed))).toBe(false);
+    expect(undoEditorUpdate(completed).document).toBe(submitted.document);
+    // The server's answer differs from what was submitted here, so the submitted step is Unsaved.
+    expect(isEditorDirty(undoEditorUpdate(completed))).toBe(true);
+    expect(undoEditorUpdate(undoEditorUpdate(completed)).document).toBe(selected);
+  });
+
+  it("treats a draft edited during the save and put back to what was submitted as saved", () => {
+    const initial = createEditorState(editorDocument(), [{ variationIds: ["variant-high"] }]);
+    const submitted = applyEditorUpdate(initial, (document) => ({ ...document, name: "Submitted" }));
+    const edited = applyEditorUpdate(submitted, (document) => ({ ...document, name: "Newer local edit" }));
+    const putBack = applyEditorUpdate(edited, (document) => ({ ...document, name: "Submitted" }));
+    const savedDocument = { ...submitted.document, name: "Saved response" };
+
+    const completed = completeAlertEditorSave(putBack, submitted.document, [{ variationIds: ["variant-high"] }], savedDocument);
+
+    expect(completed.document).toBe(savedDocument);
+    expect(completed.past).toEqual([]);
+    expect(isEditorDirty(completed)).toBe(false);
   });
 
   it("settles the saved document while preserving a group-only edit made during save", () => {
@@ -220,9 +237,9 @@ describe("alert editor rules", () => {
     expect(completed.savedDocument).toBe(savedDocument);
     expect(completed.priorityGroups).toBe(pending.priorityGroups);
     expect(completed.savedPriorityGroups).toBe(submitted.priorityGroups);
-    expect(completed.past).toEqual([{ document: savedDocument, priorityGroups: submitted.priorityGroups }]);
+    expect(completed.past).toBe(pending.past);
     expect(isEditorDirty(completed)).toBe(true);
-    expect(isEditorDirty(undoEditorUpdate(completed))).toBe(false);
+    expect(undoEditorUpdate(completed).priorityGroups).toBe(submitted.priorityGroups);
   });
 
   it("evaluates the current selected draft with normalized group assignments and resolver IDs", () => {
