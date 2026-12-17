@@ -28,7 +28,7 @@ import {
   type RegisteredProviderView,
   type TargetProfileId
 } from "@stream-jams/core";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AssetApi } from "../../assets/asset-api.js";
 import { AssetPicker } from "../../assets/AssetPicker.js";
 import { defaultAudioApi, type AudioApi } from "../../audio/audio-api.js";
@@ -253,15 +253,16 @@ export function AlertEditorPage(props: AlertEditorPageProps) {
     [props.managementApi]
   );
 
-  const conditionDraftErrorRef = useRef(conditionDraftError);
-  conditionDraftErrorRef.current = conditionDraftError;
-  sessionHandlers.current = {
-    getDraftError: (candidate) => conditionDraftErrorRef.current ?? alertDocumentConditionError(candidate) ?? alertDocumentVisualStyleError(candidate),
-    recordError: recordActionError,
-    onError: showActionError,
-    onNotice: setNotice,
-    onSaved: resetLocalPreview
-  };
+  // Published after every commit, before the session can call them: layout effects run before its start effect.
+  useLayoutEffect(() => {
+    sessionHandlers.current = {
+      getDraftError: (candidate) => conditionDraftError ?? alertDocumentConditionError(candidate) ?? alertDocumentVisualStyleError(candidate),
+      recordError: recordActionError,
+      onError: showActionError,
+      onNotice: setNotice,
+      onSaved: resetLocalPreview
+    };
+  });
 
   // A newly opened alert starts from its own selection, profile and sample.
   if (snapshot.loadedDocument !== null && snapshot.loadedDocument !== openedDocument) {

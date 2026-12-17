@@ -1179,15 +1179,24 @@ The focused editor SHALL run at most one save flow at a time, from the first sta
 - **AND** confirming sends the same draft with live impact confirmed
 
 #### Scenario: Draft became invalid before the review was confirmed
-- **WHEN** the user confirms the review and the draft has an invalid condition or style
+- **WHEN** the user confirms the review of a Save and the draft has an invalid condition or style
 - **THEN** no save request is sent and the review shows the reason and how to correct it
+
+#### Scenario: Draft became invalid before a leaving review was confirmed
+- **WHEN** the user confirms the review of a Save and leave and the draft has an invalid condition or style
+- **THEN** no save request is sent, the review closes and the unsaved-changes guard shows the reason
+
+#### Scenario: Draft is edited while the status check runs
+- **WHEN** the draft is edited after Save was pressed and the set turns out not to be active
+- **THEN** the save sends the draft as it was when Save was pressed
+- **AND** the later edit stays unsaved
 
 #### Scenario: Set status refreshes after a reviewed save
 - **WHEN** a reviewed save has succeeded and the set status is still refreshing
 - **THEN** the review still lists the profiles and audio outputs it opened with
 
 ### Requirement: Alert Editor Session Lives Outside React
-A plain session SHALL own one open alert's loading, draft and history, save flow, and the single lock that saving, a draft test and a design copy share, and SHALL publish them as one snapshot. The editor page SHALL subscribe to that snapshot and render it. Opening another alert SHALL start a new session, and an answer that arrives for a closed session SHALL NOT change the page.
+A plain session SHALL own one open alert's loading, draft and history, save flow, and the single lock that saving, a draft test and a design copy share, and SHALL publish them as one snapshot. The editor page SHALL subscribe to that snapshot and render it. Opening another alert SHALL start a new session, and an answer to a load, a save or a design copy that arrives for a closed session SHALL NOT change the page.
 
 #### Scenario: Save answers after another alert was opened
 - **WHEN** a save request answers after the user discarded and opened another alert

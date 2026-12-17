@@ -239,7 +239,8 @@ export class AlertEditorSession {
       this.#set({ savePhase: "reviewing", review: this.#review(null) });
       return;
     }
-    const blocked = this.#blockedReason(this.#snapshot.editor!.document);
+    // Without a review, the save sends the draft as it was when Save was pressed; later edits stay unsaved.
+    const blocked = this.#blockedReason(editor.document);
     if (blocked !== null) {
       this.#set({ savePhase: "idle" });
       if (this.#leave !== null) this.#settleLeave({ saved: false, error: this.options.recordError(actionableError(new Error(blocked.reason), "The alert was not saved", leaveNextStep)) });
@@ -247,7 +248,7 @@ export class AlertEditorSession {
       // An invalid draft already shows its correction on the page, where Save is disabled.
       return;
     }
-    await this.#send(false, null);
+    await this.#send(false, null, editor);
   }
 
   /** Whether the draft can change live output in a set that is active right now. */
@@ -260,10 +261,9 @@ export class AlertEditorSession {
     return latest.overview.active;
   }
 
-  async #send(confirmLiveImpact: boolean, review: AlertEditorSaveReview | null): Promise<void> {
+  async #send(confirmLiveImpact: boolean, review: AlertEditorSaveReview | null, editor: AlertEditorState = this.#snapshot.editor!): Promise<void> {
     const run = this.#run;
     const { api, alertId } = this.options;
-    const editor = this.#snapshot.editor!;
     const context = this.#snapshot.variationContext!;
     const provider = this.#activeTtsProvider();
     const sourceDocument = editor.document;

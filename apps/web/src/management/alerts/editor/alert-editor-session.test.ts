@@ -401,6 +401,25 @@ describe("AlertEditorSession", () => {
       expect(isEditorDirty(editor)).toBe(true);
     });
 
+    it("sends the draft as it was when Save was pressed, and keeps an edit made during the status check unsaved", async () => {
+      const check = deferred<AlertSetDetail>();
+      const { api, session } = setup();
+      await open(session);
+      api.getAlertSet.mockReturnValueOnce(check.promise);
+      editTemplate(session, "Pressed");
+      session.requestSave();
+      editTemplate(session, "During check");
+      check.resolve(alertSetDetail(false));
+      await vi.waitFor(() => expect(api.saveAlertEditorDocument).toHaveBeenCalledOnce());
+      await untilPhase(session, "idle");
+
+      expect(templateOf(api.saveAlertEditorDocument.mock.calls[0]![1])).toBe("Pressed");
+      const editor = session.getSnapshot().editor!;
+      expect(templateOf(editor.document)).toBe("During check");
+      expect(templateOf(editor.savedDocument)).toBe("Pressed");
+      expect(isEditorDirty(editor)).toBe(true);
+    });
+
     it("sends the active TTS provider and changed priority groups", async () => {
       const selected: AlertEditorDocument = {
         ...raidVariationDocument({ id: "variant-high", name: "High" }),
@@ -581,6 +600,20 @@ describe("AlertEditorSession", () => {
       await expect(session.saveForNavigation()).resolves.toEqual({ saved: false, error: expect.objectContaining({ summary: "The alert was not saved", cause: "Minimum viewers must be a whole number." }) });
       expect(api.saveAlertEditorDocument).not.toHaveBeenCalled();
       expect(session.getSnapshot().savePhase).toBe("idle");
+    });
+
+    it("closes the review and returns the reason when the draft became invalid before it was confirmed", async () => {
+      const { api, seen, session } = setup();
+      await open(session);
+      editTemplate(session, "Leaving live");
+      const leaving = session.saveForNavigation();
+      await untilPhase(session, "reviewing");
+      seen.draftError = "Message has invalid typography.";
+      session.confirmReview();
+
+      await expect(leaving).resolves.toEqual({ saved: false, error: expect.objectContaining({ summary: "The alert was not saved", cause: "Message has invalid typography." }) });
+      expect(session.getSnapshot()).toMatchObject({ savePhase: "idle", review: null });
+      expect(api.saveAlertEditorDocument).not.toHaveBeenCalled();
     });
 
     it("settles a pending leave when the alert is closed", async () => {
