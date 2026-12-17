@@ -18,5 +18,5 @@
 
 ## 3. Verification
 
-- [ ] 3.1 Lint, typecheck, unit tests, build with the bundle check, Storybook gates and the Playwright alert editor specs.
-- [ ] 3.2 Live check on a dev instance with a throwaway home.
+- [x] 3.1 Lint, typecheck, unit tests, build with the bundle check, Storybook gates and the Playwright alert editor specs.
+- [x] 3.2 Live check on a dev instance with a throwaway home.
