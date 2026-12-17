@@ -163,6 +163,31 @@ describe("ScreenEffectEditor", () => {
       expect(screen.getAllByRole("alert")).toHaveLength(1);
       expect(screen.queryByRole("dialog", { name: "Save live Screen Effect changes?" })).not.toBeInTheDocument();
       expect(window.location.pathname).toBe(`/manage/modules/screen-effects/editor/${saved.id}`);
+      await user.click(within(guard).getByRole("button", { name: "Cancel" }));
+      expect(screen.getByLabelText("Effect name")).toHaveValue("Kept draft");
+      expect(screen.getByText("Unsaved changes")).toBeVisible();
+    });
+
+    it("refuses Save and leave while the live review is open, and lets that review finish", async () => {
+      const user = userEvent.setup();
+      const saved = enabledEffect();
+      const api = effectApi(saved);
+      renderWithGuard(api, saved);
+      await rename(user, "Reviewed draft");
+      await user.click(screen.getByRole("button", { name: /^Save$/u }));
+      const review = await screen.findByRole("dialog", { name: "Save live Screen Effect changes?" });
+      // The review covers the page, so the leave request comes from outside it, as the browser's Back would.
+      fireEvent.click(screen.getByRole("button", { name: "Open second effect", hidden: true }));
+      const guard = await screen.findByRole("dialog", { name: "Leave with unsaved changes?" });
+      fireEvent.click(within(guard).getByRole("button", { name: "Save and leave", hidden: true }));
+
+      expect(await within(guard).findByText(saveInProgress)).toBeInTheDocument();
+      expect(api.update).not.toHaveBeenCalled();
+      fireEvent.click(within(guard).getByRole("button", { name: "Cancel", hidden: true }));
+      await user.click(within(review).getByRole("button", { name: "Save live changes" }));
+      expect(await screen.findByRole("status")).toHaveTextContent("Screen Effect saved");
+      expect(api.update).toHaveBeenCalledExactlyOnceWith(saved.id, expect.objectContaining({ name: "Reviewed draft" }), true);
+      expect(window.location.pathname).toBe(`/manage/modules/screen-effects/editor/${saved.id}`);
     });
 
     it("refuses Save and leave while a save is running, with the real reason", async () => {
