@@ -1229,7 +1229,8 @@ The focused editor SHALL show a draft as Unsaved only when its content or its pr
 #### Scenario: Draft edited during a save
 - **WHEN** a save completes and the draft was edited while it ran
 - **THEN** the editor shows Unsaved with the later edit
-- **AND** Undo returns to the saved content as Saved, and further Undo returns the steps from before the save
+- **AND** Undo returns to the draft that was submitted, and further Undo returns the steps from before the save
+- **AND** the submitted draft shows Saved when the server stored it unchanged, and Unsaved when the server filled in a value such as the active TTS provider
 
 #### Scenario: Draft edited during a save and put back
 - **WHEN** a save completes and the draft was edited while it ran but again matches what was submitted

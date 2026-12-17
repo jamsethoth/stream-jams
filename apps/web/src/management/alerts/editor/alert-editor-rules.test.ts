@@ -197,6 +197,8 @@ describe("alert editor rules", () => {
     expect(completed.past).toBe(pending.past);
     expect(isEditorDirty(completed)).toBe(true);
     expect(undoEditorUpdate(completed).document).toBe(submitted.document);
+    // The server's answer differs from what was submitted here, so the submitted step is Unsaved.
+    expect(isEditorDirty(undoEditorUpdate(completed))).toBe(true);
     expect(undoEditorUpdate(undoEditorUpdate(completed)).document).toBe(selected);
   });
 

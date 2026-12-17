@@ -422,7 +422,7 @@ describe("AlertEditorSession", () => {
       expect(session.undo()).toBe(false);
     });
 
-    it("does not save or ask to review a draft put back to the saved content", async () => {
+    it("skips the live check and review for a draft put back to the saved content", async () => {
       const { api, session } = setup();
       await open(session);
       const original = templateOf(session.getSnapshot().editor!.document)!;
@@ -433,7 +433,9 @@ describe("AlertEditorSession", () => {
       session.requestSave();
       await untilPhase(session, "idle");
 
+      // The page disables Save here; asked anyway, the session sends it unconfirmed and only refreshes the set.
       expect(session.getSnapshot().review).toBeNull();
+      expect(api.saveAlertEditorDocument).toHaveBeenCalledExactlyOnceWith("alert-follow", expect.anything(), false);
       expect(api.getAlertSet).toHaveBeenCalledTimes(1);
     });
 
