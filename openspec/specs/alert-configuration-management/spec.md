@@ -1176,7 +1176,12 @@ The focused editor SHALL run at most one save flow at a time, from the first sta
 #### Scenario: Server requires a review
 - **WHEN** a save without confirmation is refused because the server found live impact
 - **THEN** the review opens with the server's message and no error
-- **AND** confirming sends the same draft with live impact confirmed
+- **AND** confirming sends the draft in the editor with live impact confirmed
+
+#### Scenario: Draft is edited before the server requires a review
+- **WHEN** the draft is edited while a save without confirmation is running, and the server then refuses that save because it found live impact
+- **THEN** the review describes the edited draft
+- **AND** confirming sends the edited draft, not the one that was refused
 
 #### Scenario: Draft became invalid before the review was confirmed
 - **WHEN** the user confirms the review of a Save and the draft has an invalid condition or style
