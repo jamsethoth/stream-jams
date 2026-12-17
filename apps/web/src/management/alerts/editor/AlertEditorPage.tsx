@@ -4,10 +4,7 @@ import {
   assessAlertConfiguration,
   alertFontPresets,
   alertFontWeights,
-  alertTextBoxStyleSchema,
   alertTextStyleLimits,
-  alertTextStyleSchema,
-  buildAlertPriorityGroups,
   compatibilityAlertTextBoxStyle,
   compatibilityAlertTextStyle,
   createAlertTemplateContext,
@@ -20,14 +17,12 @@ import {
   collectAlertDurationAssetIds,
   resolveAlertLayerDurationMs,
   resolveMediaDuration,
-  rgbaColorSchema,
   validateAlertSamplePayload,
   type ActionableManagementError,
   type AlertEditorDocument,
   type AlertInventoryRow,
   type AlertLayer,
   type AlertSetDetail,
-  type AlertVariationAuthoringContext,
   type AssetMediaType,
   type AssetLibraryItem,
   type RegisteredProviderView,
@@ -66,38 +61,32 @@ import { useAlertPreview } from "./use-alert-preview.js";
 import {
   addLayer,
   addShapeLayer,
-  applyEditorUpdate,
   applyPriorityGroupUpdate,
   arePriorityGroupsDirty,
   copyAlertDesign,
   copyProfileLayout,
-  createEditorState,
   deleteLayer,
   duplicateLayer,
   isEditorDirty,
-  redoEditorUpdate,
   reorderLayer,
-  revertEditorChanges,
   toggleLayerVisible,
-  undoEditorUpdate,
   updateLayer,
   updateLayerGeometry,
-  type AlertEditorState,
   type CanvasViewState
 } from "./editor-state.js";
 import {
-  affectedProfileIds,
   affectedProfileLabelsForEditor,
-  assertValidVariationContext,
-  completeAlertEditorSave,
   evaluateAlertEditorDraftSample,
+  alertDocumentVisualStyleError,
+  applyActiveTtsProvider,
+  hasEnabledTts,
   hasAudioOutputImpact,
   hasLiveSaveImpact,
-  isLiveImpactConfirmationRequired,
-  priorityAssignmentsForEditor,
+  missingActiveTtsProviderError,
   profileLabel,
-  updateVariationContextAfterSave
+  type ReportableActionError
 } from "./alert-editor-rules.js";
+import { useAlertEditorSession, type AlertEditorSessionHandlers } from "./use-alert-editor-session.js";
 import "./alert-editor-page.css";
 
 const alertPreviewPreferencesKey = "stream-jams.alert-preview-media";
@@ -152,33 +141,21 @@ interface LiveReadinessView {
   readonly ready: boolean;
 }
 type PickerState = { readonly layerId: string | null; readonly type: "image" | "video" | "audio" };
-type ReportableActionError = ActionableManagementError & { readonly referenceId: string };
-type SaveWarningState = {
-  readonly serverMessage?: string;
-  readonly resolveNavigation?: (result: DirtyNavigationSaveResult) => void;
-};
-type AlertEditorSessionState = {
-  readonly editor: AlertEditorState | null;
-};
-
-const emptyAlertEditorSessionState: AlertEditorSessionState = {
-  editor: null
-};
-
 const geometryLabels = { x: "X", y: "Y", width: "Width", height: "Height" } as const;
 
 export function AlertEditorPage(props: AlertEditorPageProps) {
-  const [editorSession, setEditorSession] = useState<AlertEditorSessionState>(emptyAlertEditorSessionState);
-  const { editor } = editorSession;
-  const [variationContext, setVariationContext] = useState<AlertVariationAuthoringContext | null>(null);
-  const [setDetail, setSetDetail] = useState<AlertSetDetail | null>(null);
+  const sessionHandlers = useRef<AlertEditorSessionHandlers | null>(null);
+  const { session, snapshot } = useAlertEditorSession({
+    api: props.managementApi,
+    alertId: props.alertId,
+    targetProfileId: props.targetProfileId,
+    handlers: sessionHandlers
+  });
+  const { editor, variationContext, setDetail, loadedSetId, ttsProviders, ttsProvidersLoaded, ttsProviderError, busy, review } = snapshot;
+  const [openedDocument, setOpenedDocument] = useState<AlertEditorDocument | null>(null);
   const [visualAssetMediaTypes, setVisualAssetMediaTypes] = useState<Readonly<Record<string, "image" | "gif" | "video">> | null>(null);
   const [assets, setAssets] = useState<readonly AssetLibraryItem[]>([]);
   const [warpLayerId, setWarpLayerId] = useState<string | null>(null);
-  const [loadedSetId, setLoadedSetId] = useState<string | undefined>(undefined);
-  const [ttsProviders, setTtsProviders] = useState<readonly RegisteredProviderView[]>([]);
-  const [ttsProvidersLoaded, setTtsProvidersLoaded] = useState(false);
-  const [ttsProviderError, setTtsProviderError] = useState<ActionableManagementError | null>(null);
   const [profileId, setProfileId] = useState<TargetProfileId>(props.targetProfileId === "vertical" ? "vertical" : "landscape");
   const [selectedLayerId, setSelectedLayerId] = useState<string | null>(null);
   const [tab, setTab] = useState<InspectorTab>("layers");
@@ -207,15 +184,11 @@ export function AlertEditorPage(props: AlertEditorPageProps) {
   const previewIncludeTts = previewPreferences.tts;
   const [previewTextByLayerId, setPreviewTextByLayerId] = useState<Readonly<Record<string, string>>>({});
   const previewModerationRequestIdRef = useRef(0);
-  const [busy, setBusy] = useState(false);
-  const mutationInFlight = useRef(false);
-  const saveReviewInFlight = useRef(false);
   const editorHeadingRef = useRef<HTMLHeadingElement>(null);
   const [dialogError, setDialogError] = useState<ReportableActionError | null>(null);
   const [error, setError] = useState<ActionableManagementError | null>(null);
   const [notice, setNotice] = useState<ManagementToastNotice | null>(null);
   const [picker, setPicker] = useState<PickerState | null>(null);
-  const [saveWarning, setSaveWarning] = useState<SaveWarningState | null>(null);
   const [copyDesignOpen, setCopyDesignOpen] = useState(false);
   const [copyDesignSourceId, setCopyDesignSourceId] = useState("");
   const [profileCopy, setProfileCopy] = useState<{ readonly sourceId: TargetProfileId; readonly targetId: TargetProfileId } | null>(null);
@@ -280,66 +253,39 @@ export function AlertEditorPage(props: AlertEditorPageProps) {
     [props.managementApi]
   );
 
+  const conditionDraftErrorRef = useRef(conditionDraftError);
+  conditionDraftErrorRef.current = conditionDraftError;
+  sessionHandlers.current = {
+    getDraftError: (candidate) => conditionDraftErrorRef.current ?? alertDocumentConditionError(candidate) ?? alertDocumentVisualStyleError(candidate),
+    recordError: recordActionError,
+    onError: showActionError,
+    onNotice: setNotice,
+    onSaved: resetLocalPreview
+  };
+
+  // A newly opened alert starts from its own selection, profile and sample.
+  if (snapshot.loadedDocument !== null && snapshot.loadedDocument !== openedDocument) {
+    const opened = snapshot.loadedDocument;
+    setOpenedDocument(opened);
+    setProfileId(props.targetProfileId === "vertical" ? "vertical" : "landscape");
+    setCanvasViews({});
+    setSelectedLayerId(opened.layers[0]?.id ?? null);
+    const firstSample = opened.samplePayloads[0] ?? null;
+    setSampleId(firstSample?.id ?? null);
+    setSampleDraft(JSON.stringify(firstSample?.payload ?? {}, null, 2));
+    setSampleError(firstSample === null ? "No sample payload is available." : validateAlertSamplePayload(opened.eventType, firstSample.payload));
+  }
+
   useEffect(() => {
     let active = true;
-    setEditorSession(emptyAlertEditorSessionState);
-    setVariationContext(null);
-    setSetDetail(null);
     setVisualAssetMediaTypes(null);
     setAssets([]);
-    setLoadedSetId(undefined);
     setError(null);
+    setDialogError(null);
     setNotice(null);
-    setTtsProviders([]);
-    setTtsProvidersLoaded(false);
-    setTtsProviderError(null);
+    setCopyDesignOpen(false);
     resetLocalPreview();
     resetEventInspectorDraft();
-    const documentRequest = props.managementApi.getAlertEditorDocument(props.alertId);
-    void Promise.all([
-      documentRequest,
-      props.managementApi.getAlertVariationAuthoringContext(props.alertId)
-    ]).then(async ([document, context]) => {
-      if (!active) return;
-      setLoadedSetId(document.setId);
-      assertValidVariationContext(document, context);
-      const loadedSetDetail = await props.managementApi.getAlertSet(document.setId);
-      if (!active) return;
-      const priorityGroups = buildAlertPriorityGroups(context.candidates
-        .filter((candidate) => candidate.kind === "variation")
-        .map((candidate) => ({
-          id: candidate.editorId,
-          enabled: candidate.enabled,
-          conditions: candidate.conditions,
-          weight: candidate.weight,
-          priority: candidate.priority
-        })));
-      setEditorSession({ editor: createEditorState(document, priorityGroups) });
-      setVariationContext(context);
-      setProfileId(props.targetProfileId === "vertical" ? "vertical" : "landscape");
-      setCanvasViews({});
-      setSelectedLayerId(document.layers[0]?.id ?? null);
-      const firstSample = document.samplePayloads[0] ?? null;
-      setSampleId(firstSample?.id ?? null);
-      setSampleDraft(JSON.stringify(firstSample?.payload ?? {}, null, 2));
-      setSampleError(firstSample === null ? "No sample payload is available." : validateAlertSamplePayload(document.eventType, firstSample.payload));
-      setSetDetail(loadedSetDetail);
-    }).catch((cause: unknown) => {
-      if (active) setError(actionableError(cause, "The alert editor could not be opened", "Return to Alerts and choose the alert again."));
-    });
-    void props.managementApi.listRegisteredProviders("tts").then((providers) => {
-      if (!active) return;
-      setTtsProviders(providers);
-      setTtsProvidersLoaded(true);
-    }).catch((cause: unknown) => {
-      if (!active) return;
-      setTtsProviderError(actionableError(
-        cause,
-        "TTS providers could not be loaded",
-        "Open TTS providers to review the active connection, then reload the editor."
-      ));
-      setTtsProvidersLoaded(true);
-    });
     void props.managementApi.listAssetLibraryItems().then((items) => {
       if (active) setAssets(items);
     }).catch(
@@ -351,7 +297,7 @@ export function AlertEditorPage(props: AlertEditorPageProps) {
       active = false;
       previewModerationRequestIdRef.current += 1;
     };
-  }, [props.alertId, props.managementApi, props.targetProfileId, resetEventInspectorDraft, resetLocalPreview]);
+  }, [props.managementApi, resetEventInspectorDraft, resetLocalPreview, session]);
 
   const soundtrackAssetKey = editor?.document.outputs.deviceRouteIds.length
     && editor.document.targetProfiles.every((profile) => !profile.enabled)
@@ -378,116 +324,20 @@ export function AlertEditorPage(props: AlertEditorPageProps) {
     return () => { active = false; };
   }, [props.managementApi, soundtrackAssetKey]);
 
-  const save = useCallback(async (confirmLiveImpact = false, forNavigation = false) => {
-    if (mutationInFlight.current) return false;
-    if (editor === null || variationContext === null) return;
-    const conditionError = conditionDraftError ?? alertDocumentConditionError(editor.document);
-    if (conditionError !== null) throw new Error(conditionError);
-    const styleError = alertDocumentVisualStyleError(editor.document);
-    if (styleError !== null) throw new Error(styleError);
-    if (hasEnabledTts(editor.document) && activeTtsProvider === null) {
-      if (!forNavigation) showActionError(missingActiveTtsProviderError());
-      throw new Error("An active TTS provider is required before enabled TTS layers can be saved.");
-    }
-    mutationInFlight.current = true;
-    const sourceDocument = editor.document;
-    const sourcePriorityGroups = editor.priorityGroups;
-    const submittedDocument = applyActiveTtsProvider(sourceDocument, activeTtsProvider);
-    const priorityAssignments = priorityAssignmentsForEditor(editor, variationContext);
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const saved = priorityAssignments === undefined
-        ? await props.managementApi.saveAlertEditorDocument(
-            props.alertId,
-            submittedDocument,
-            confirmLiveImpact
-          )
-        : await props.managementApi.saveAlertEditorDocument(
-            props.alertId,
-            submittedDocument,
-            confirmLiveImpact,
-            priorityAssignments
-          );
-      setEditorSession((current) => {
-        if (current.editor === null) return current;
-        return { editor: completeAlertEditorSave(current.editor, sourceDocument, sourcePriorityGroups, saved) };
-      });
-      setVariationContext((current) => current === null
-        ? null
-        : updateVariationContextAfterSave(current, saved, priorityAssignments ?? []));
-      resetLocalPreview();
-      try {
-        setSetDetail(await props.managementApi.getAlertSet(saved.setId));
-        setNotice({ tone: "success", message: "Alert saved." });
-      } catch (cause) {
-        setSetDetail(null);
-        showActionError(actionableError(
-          cause,
-          "Alert saved, but readiness could not be refreshed",
-          "Reload the editor to confirm the latest set validation and activation status."
-        ));
-        setNotice({ tone: "warning", message: "Alert saved; readiness is unconfirmed." });
-      }
-    } catch (cause) {
-      if (!confirmLiveImpact && isLiveImpactConfirmationRequired(cause)) throw cause;
-      if (!forNavigation) {
-        const failure = actionableError(cause, "The alert was not saved", "Review the selected profile and highlighted fields, then try again.");
-        if (confirmLiveImpact) setDialogError(recordActionError(failure));
-        else showActionError(failure);
-      }
-      throw cause;
-    } finally {
-      mutationInFlight.current = false;
-      setBusy(false);
-    }
-  }, [activeTtsProvider, conditionDraftError, editor, props.alertId, props.managementApi, recordActionError, resetLocalPreview, showActionError, variationContext]);
-
-  const requiresLiveImpactConfirmation = useCallback(async (forNavigation = false) => {
-    if (editor === null || !isEditorDirty(editor) || (affectedProfileIds(editor, setDetail, variationContext).length === 0 && !hasAudioOutputImpact(editor))) return false;
-    try {
-      const latestSetDetail = await props.managementApi.getAlertSet(editor.document.setId);
-      setSetDetail(latestSetDetail);
-      return latestSetDetail.overview.active;
-    } catch (cause) {
-      if (!forNavigation) showActionError(actionableError(
-        cause,
-        "The alert set status could not be checked",
-        "Confirm the local service is running, then try saving again."
-      ));
-      throw cause;
-    }
-  }, [editor, props.managementApi, setDetail, showActionError, variationContext]);
-
   const discard = useCallback(() => {
-    setEditorSession((current) => ({
-      editor: current.editor === null ? null : revertEditorChanges(current.editor)
-    }));
+    session.discard();
     resetLocalPreview();
     resetEventInspectorDraft();
     setError(null);
     setNotice({ tone: "success", message: "Unsaved changes reverted." });
-  }, [resetEventInspectorDraft, resetLocalPreview]);
+  }, [resetEventInspectorDraft, resetLocalPreview, session]);
 
-  const saveForNavigation = useCallback(async (): Promise<DirtyNavigationSaveResult> => {
+  const saveForNavigation = useCallback((): Promise<DirtyNavigationSaveResult> => {
     setError(null);
     setDialogError(null);
-    try {
-      if (await requiresLiveImpactConfirmation(true)) {
-        return new Promise<DirtyNavigationSaveResult>((resolve) => setSaveWarning({ resolveNavigation: resolve }));
-      }
-      return await save(false, true) === false ? false : true;
-    } catch (cause) {
-      if (isLiveImpactConfirmationRequired(cause)) {
-        return new Promise<DirtyNavigationSaveResult>((resolve) => setSaveWarning({
-          serverMessage: cause instanceof Error ? cause.message : "The server requires live-impact confirmation.",
-          resolveNavigation: resolve
-        }));
-      }
-      return { saved: false, error: recordActionError(actionableError(cause, "The alert was not saved", "Review the selected profile and highlighted fields, then try Save and leave again.")) };
-    }
-  }, [recordActionError, requiresLiveImpactConfirmation, save]);
+    setNotice(null);
+    return session.saveForNavigation();
+  }, [session]);
 
   useDirtyNavigationSource({
     id: `alert-editor:${props.alertId}`,
@@ -580,42 +430,26 @@ export function AlertEditorPage(props: AlertEditorPageProps) {
   ), [profileId, props.alertId, setDetail]);
 
   function updateDocument(update: (document: AlertEditorDocument) => AlertEditorDocument) {
-    setEditorSession((current) => {
-      if (current.editor === null) return current;
-      const next = applyEditorUpdate(current.editor, update);
-      if (next === current.editor) return current;
-      return { editor: next };
-    });
+    session.update(update);
     resetLocalPreview();
     setNotice(null);
   }
 
   function updatePriorityGroups(update: Parameters<typeof applyPriorityGroupUpdate>[1]) {
-    setEditorSession((current) => {
-      if (current.editor === null) return current;
-      const next = applyPriorityGroupUpdate(current.editor, update);
-      if (next === current.editor) return current;
-      return { editor: next };
-    });
+    session.updatePriorityGroups(update);
     resetLocalPreview();
     setNotice(null);
   }
 
   function undo() {
-    if (editor === null) return;
-    const next = undoEditorUpdate(editor);
-    if (next === editor) return;
-    setEditorSession({ editor: next });
+    if (!session.undo()) return;
     resetLocalPreview();
     resetEventInspectorDraft();
     setNotice(null);
   }
 
   function redo() {
-    if (editor === null) return;
-    const next = redoEditorUpdate(editor);
-    if (next === editor) return;
-    setEditorSession({ editor: next });
+    if (!session.redo()) return;
     resetLocalPreview();
     resetEventInspectorDraft();
     setNotice(null);
@@ -719,76 +553,36 @@ export function AlertEditorPage(props: AlertEditorPageProps) {
   }
 
   async function sendTest() {
-    if (mutationInFlight.current) return;
     if (document === null || samplePayload === null || profile === null) return;
     if (alertDocumentVisualStyleError(document) !== null) return;
     if (sendIncludeTts && hasEnabledTts(document) && activeTtsProvider === null) {
-      showActionError(missingActiveTtsProviderError());
+      if (!busy) showActionError(missingActiveTtsProviderError());
       return;
     }
-    mutationInFlight.current = true;
-    setBusy(true);
+    await session.runExclusive(async () => {
+      setError(null);
+      setNotice(null);
+      try {
+        const result = await props.managementApi.sendAlertEditorTest(props.alertId, {
+          document: applyActiveTtsProvider(effectiveAlertDocument(document, assets), activeTtsProvider),
+          targetProfileId: !sendDeviceOnly && profile.enabled && profile.reviewState === "ready" ? profileId : null,
+          samplePayload,
+          includeAudio: sendIncludeAudio,
+          includeTts: sendIncludeTts
+        });
+        setNotice(alertTestNotice(result));
+      } catch (cause) {
+        showActionError(actionableError(cause, "The alert test was not sent", "Review selected Audio outputs in Settings, or connect and review the browser source, then try again."));
+      }
+    });
+  }
+
+  function requestSave() {
+    if (snapshot.savePhase !== "idle" || busy) return;
     setError(null);
+    setDialogError(null);
     setNotice(null);
-    try {
-      const result = await props.managementApi.sendAlertEditorTest(props.alertId, {
-        document: applyActiveTtsProvider(effectiveAlertDocument(document, assets), activeTtsProvider),
-        targetProfileId: !sendDeviceOnly && profile.enabled && profile.reviewState === "ready" ? profileId : null,
-        samplePayload,
-        includeAudio: sendIncludeAudio,
-        includeTts: sendIncludeTts
-      });
-      setNotice(alertTestNotice(result));
-    } catch (cause) {
-      showActionError(actionableError(cause, "The alert test was not sent", "Review selected Audio outputs in Settings, or connect and review the browser source, then try again."));
-    } finally {
-      mutationInFlight.current = false;
-      setBusy(false);
-    }
-  }
-
-  async function requestSave() {
-    if (mutationInFlight.current || saveReviewInFlight.current) return;
-    saveReviewInFlight.current = true;
-    setError(null);
-    setDialogError(null);
-    try {
-      if (await requiresLiveImpactConfirmation()) {
-        setSaveWarning({});
-        return;
-      }
-      await save(false);
-    } catch (cause) {
-      if (isLiveImpactConfirmationRequired(cause)) setSaveWarning({
-        serverMessage: cause instanceof Error ? cause.message : "The server requires live-impact confirmation."
-      });
-      // Save and status-check failures retain their workflow-owned feedback.
-    } finally {
-      saveReviewInFlight.current = false;
-    }
-  }
-
-  function cancelSaveWarning() {
-    if (mutationInFlight.current) return;
-    setDialogError(null);
-    saveWarning?.resolveNavigation?.(false);
-    setSaveWarning(null);
-  }
-
-  async function confirmSaveWarning() {
-    if (mutationInFlight.current) return;
-    const pendingWarning = saveWarning;
-    setDialogError(null);
-    try {
-      await save(true, pendingWarning?.resolveNavigation !== undefined);
-      setSaveWarning(null);
-      pendingWarning?.resolveNavigation?.(true);
-    } catch (cause) {
-      if (pendingWarning?.resolveNavigation !== undefined) {
-        setSaveWarning(null);
-        pendingWarning.resolveNavigation({ saved: false, error: recordActionError(actionableError(cause, "The alert was not saved", "Review the selected profile and highlighted fields, then try Save and leave again.")) });
-      }
-    }
+    session.requestSave();
   }
 
   function addSimpleLayer(type: "text" | "tts") {
@@ -857,30 +651,30 @@ export function AlertEditorPage(props: AlertEditorPageProps) {
   }
 
   async function applyCopiedDesign() {
-    if (copyDesignSourceId === "" || mutationInFlight.current) return;
-    mutationInFlight.current = true;
-    setDialogError(null);
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const source = await props.managementApi.getAlertEditorDocument(copyDesignSourceId);
-      updateDocument((target) => copyAlertDesign(source, target));
-      setSelectedLayerId(source.layers[0]?.id ?? null);
-      setCopyDesignOpen(false);
-      setNotice({ tone: "warning", message: "Design copied.", detail: "Review the result, then Save to keep it." });
-    } catch (cause) {
-      setDialogError(recordActionError(actionableError(cause, "The alert design was not copied", "Choose another alert or return to Alerts and review the source.")));
-    } finally {
-      mutationInFlight.current = false;
-      setBusy(false);
-    }
+    if (copyDesignSourceId === "") return;
+    await session.runExclusive(async () => {
+      setDialogError(null);
+      setError(null);
+      setNotice(null);
+      try {
+        const source = await props.managementApi.getAlertEditorDocument(copyDesignSourceId);
+        // The copy was for the alert that was open when it started.
+        if (!session.active) return;
+        updateDocument((target) => copyAlertDesign(source, target));
+        setSelectedLayerId(source.layers[0]?.id ?? null);
+        setCopyDesignOpen(false);
+        setNotice({ tone: "warning", message: "Design copied.", detail: "Review the result, then Save to keep it." });
+      } catch (cause) {
+        if (session.active) setDialogError(recordActionError(actionableError(cause, "The alert design was not copied", "Choose another alert or return to Alerts and review the source.")));
+      }
+    });
   }
 
   if (document === null || editor === null || profile === null || variationContext === null) {
-    return error === null
+    const openFailure = error ?? snapshot.loadError;
+    return openFailure === null
       ? <p className="management-empty" role="status">Loading alert editor...</p>
-      : <div className="alert-editor-page alert-editor-page--load-error"><Button variant="default" className="alert-editor-page__back" onClick={() => props.onBack(loadedSetId)} type="button">Back to alerts</Button><ManagementErrorBanner error={error} /></div>;
+      : <div className="alert-editor-page alert-editor-page--load-error"><Button variant="default" className="alert-editor-page__back" onClick={() => props.onBack(loadedSetId)} type="button">Back to alerts</Button><ManagementErrorBanner error={openFailure} /></div>;
   }
 
   const ttsLiveBlocked = hasEnabledTts(document) && activeTtsProvider === null;
@@ -941,7 +735,7 @@ export function AlertEditorPage(props: AlertEditorPageProps) {
           {preview ? <Button variant="default" onClick={() => previewElapsedMs >= previewDocument!.durationMs ? previewLocally() : previewPlaying ? pausePreview() : playPreview()} type="button">{previewPlaying ? "Pause preview" : previewElapsedMs >= previewDocument!.durationMs ? "Replay preview" : "Resume preview"}</Button> : null}
           {preview ? <label className="alert-editor-page__preview-position"><span>{previewPlaying ? "Preview playing" : "Preview paused"}</span><input aria-label="Preview position" max={previewDocument!.durationMs} min="0" onChange={(event) => seekPreview(Number(event.currentTarget.value))} step="100" type="range" value={previewElapsedMs} /></label> : null}
           <Button variant="default" disabled={!canSend} onClick={() => void sendTest()} type="button">Test draft</Button>
-          <Button disabled={!isEditorDirty(editor) || documentConditionError !== null || documentStyleError !== null || ttsLiveBlocked || busy} onClick={() => void requestSave()} type="button">Save</Button>
+          <Button disabled={!isEditorDirty(editor) || documentConditionError !== null || documentStyleError !== null || ttsLiveBlocked || busy} onClick={requestSave} type="button">Save</Button>
           <p className="alert-editor-page__preview-help">Preview renders this draft locally. Audio and TTS follow the preview options. · Draft input · Browser {sendDeviceOnly ? "none" : profileLabel(profileId)} · Devices {testDeviceNames.join(", ") || "none"} · Audio {sendIncludeAudio ? "included" : "excluded"} · TTS {sendIncludeTts ? "included" : "excluded"}</p>
         </div>
       </header>
@@ -1203,25 +997,25 @@ export function AlertEditorPage(props: AlertEditorPageProps) {
           <div className="management-modal__actions"><Button variant="default" disabled={busy} onClick={() => { setDialogError(null); setCopyDesignOpen(false); }} type="button">Cancel</Button><Button disabled={busy || copyDesignSourceId === ""} onClick={() => void applyCopiedDesign()} type="button">Copy design</Button></div>
         </div>
       </ModalSurface>
-      <ModalSurface restoreFocusFallbackRef={editorHeadingRef} labelledBy="active-alert-save-warning-title" pending={busy} onCancel={cancelSaveWarning} open={saveWarning !== null}>
+      <ModalSurface restoreFocusFallbackRef={editorHeadingRef} labelledBy="active-alert-save-warning-title" pending={busy} onCancel={session.cancelReview} open={review !== null}>
         <div className="alert-editor-page__save-warning">
           <div>
-            {dialogError === null ? null : <ManagementErrorToast error={dialogError} onDismiss={() => setDialogError(null)} />}
+            {review?.error == null ? null : <ManagementErrorToast error={review.error} onDismiss={session.dismissReviewError} />}
             <ManagementModalTitle>Save changes to active alert?</ManagementModalTitle>
             <p>This alert belongs to the active set. Saving can change live output immediately.</p>
-            {saveWarning?.serverMessage ? <p>{saveWarning.serverMessage}</p> : null}
+            {review?.serverMessage ? <p>{review.serverMessage}</p> : null}
           </div>
           <dl>
             <div><dt>Event</dt><dd>{formatEventType(document.eventType)} events</dd></div>
-            <div><dt>Profiles</dt><dd>{affectedProfileLabelsForEditor(editor, setDetail, variationContext).join(", ") || "None"}</dd></div>
-            {hasAudioOutputImpact(editor) ? <div><dt>Audio outputs</dt><dd>{[...new Set([editor.savedDocument.outputs, document.outputs].flatMap((outputs) => [
+            <div><dt>Profiles</dt><dd>{review?.profileLabels.join(", ") || "None"}</dd></div>
+            {review?.audioOutputs == null ? null : <div><dt>Audio outputs</dt><dd>{[...new Set(review.audioOutputs.flatMap((outputs) => [
               ...(outputs.browserSource ? ["Browser Source"] : []),
               ...outputs.deviceRouteIds.map((id) => audioStatus.status?.routes.find(({ route }) => route.id === id)?.route.name ?? id)
-            ]))].join(", ") || "None (explicit audio is silent)"}. Changes apply to future playback starts.</dd></div> : null}
+            ]))].join(", ") || "None (explicit audio is silent)"}. Changes apply to future playback starts.</dd></div>}
           </dl>
           <div className="management-modal__actions">
-            <Button variant="default" disabled={busy} onClick={cancelSaveWarning} type="button">Cancel</Button>
-            <Button disabled={busy} onClick={() => void confirmSaveWarning()} type="button">Save changes</Button>
+            <Button variant="default" disabled={busy} onClick={session.cancelReview} type="button">Cancel</Button>
+            <Button disabled={busy} onClick={session.confirmReview} type="button">Save changes</Button>
           </div>
         </div>
       </ModalSurface>
@@ -1722,22 +1516,6 @@ function effectiveAlertDocument(document: AlertEditorDocument, assets: readonly 
   };
 }
 
-function alertDocumentVisualStyleError(document: AlertEditorDocument): string | null {
-  for (const layer of document.layers) {
-    if (layer.type === "shape" && !rgbaColorSchema.safeParse(layer.fill).success) {
-      return `${layer.name} has an invalid solid fill.`;
-    }
-    if (layer.type !== "text") continue;
-    if (!alertTextStyleSchema.safeParse(layer.textStyle).success) {
-      return `${layer.name} has invalid typography.`;
-    }
-    if (!alertTextBoxStyleSchema.safeParse(layer.boxStyle).success) {
-      return `${layer.name} has invalid text box styling.`;
-    }
-  }
-  return null;
-}
-
 function deriveLiveReadiness(
   document: AlertEditorDocument,
   setDetail: AlertSetDetail | null,
@@ -1877,37 +1655,10 @@ function capitalize(value: string): string {
   return value.charAt(0).toUpperCase() + value.slice(1);
 }
 
-function hasEnabledTts(document: AlertEditorDocument): boolean {
-  return document.layers.some((layer) => layer.type === "tts" && layer.enabled);
-}
-
-function applyActiveTtsProvider(
-  document: AlertEditorDocument,
-  activeProvider: RegisteredProviderView | null
-): AlertEditorDocument {
-  if (activeProvider === null) return document;
-  return {
-    ...document,
-    layers: document.layers.map((layer) => layer.type === "tts" && layer.enabled
-      ? { ...layer, providerId: activeProvider.kind }
-      : layer)
-  };
-}
-
 function formatTtsProviderKind(kind: RegisteredProviderView["kind"]): string {
   return kind === "speakerbot" ? "Speaker.bot" : kind === "browser-speech" ? "Browser Speech" : capitalize(kind);
 }
 
-function missingActiveTtsProviderError(): ReportableActionError {
-  return {
-    ...actionableError(
-      new Error("No active TTS provider is registered."),
-      "Enabled TTS has no active provider",
-      "Open TTS providers, validate a provider, and set it active before saving or sending TTS."
-    ),
-    correction: { label: "Open TTS providers", route: "/manage/tts-providers" }
-  };
-}
 function moderationPreviewError(cause: unknown): ReportableActionError {
   const referenceId = cause instanceof ManagementHttpError && cause.referenceId !== null
     ? cause.referenceId

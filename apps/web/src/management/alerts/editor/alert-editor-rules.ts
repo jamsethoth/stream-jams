@@ -1,16 +1,22 @@
 import {
+  alertTextBoxStyleSchema,
+  alertTextStyleSchema,
   createNormalizedAlertSampleEvent,
   evaluateAlertVariationSample,
   getAlertEditorAffectedProfileIds,
   normalizeAlertPriorityGroups,
   resolveAlertAudio,
+  rgbaColorSchema,
+  type ActionableManagementError,
   type AlertEditorDocument,
   type AlertSetDetail,
   type AlertVariationAuthoringContext,
   type AlertVariationPriorityAssignment,
   type AlertVariationSampleEvaluation,
+  type RegisteredProviderView,
   type TargetProfileId
 } from "@stream-jams/core";
+import { actionableError } from "../../foundation/actionable-error.js";
 import { ManagementHttpError } from "../../management-http-client.js";
 import { arePriorityGroupsDirty, isEditorDirty, markEditorSaved, type AlertEditorState } from "./editor-state.js";
 
@@ -202,4 +208,50 @@ export function affectedProfileLabelsForEditor(
 
 export function profileLabel(profileId: TargetProfileId): string {
   return profileId === "landscape" ? "Landscape" : "Vertical";
+}
+
+export type ReportableActionError = ActionableManagementError & { readonly referenceId: string };
+
+export function alertDocumentVisualStyleError(document: AlertEditorDocument): string | null {
+  for (const layer of document.layers) {
+    if (layer.type === "shape" && !rgbaColorSchema.safeParse(layer.fill).success) {
+      return `${layer.name} has an invalid solid fill.`;
+    }
+    if (layer.type !== "text") continue;
+    if (!alertTextStyleSchema.safeParse(layer.textStyle).success) {
+      return `${layer.name} has invalid typography.`;
+    }
+    if (!alertTextBoxStyleSchema.safeParse(layer.boxStyle).success) {
+      return `${layer.name} has invalid text box styling.`;
+    }
+  }
+  return null;
+}
+
+export function hasEnabledTts(document: AlertEditorDocument): boolean {
+  return document.layers.some((layer) => layer.type === "tts" && layer.enabled);
+}
+
+export function applyActiveTtsProvider(
+  document: AlertEditorDocument,
+  activeProvider: RegisteredProviderView | null
+): AlertEditorDocument {
+  if (activeProvider === null) return document;
+  return {
+    ...document,
+    layers: document.layers.map((layer) => layer.type === "tts" && layer.enabled
+      ? { ...layer, providerId: activeProvider.kind }
+      : layer)
+  };
+}
+
+export function missingActiveTtsProviderError(): ReportableActionError {
+  return {
+    ...actionableError(
+      new Error("No active TTS provider is registered."),
+      "Enabled TTS has no active provider",
+      "Open TTS providers, validate a provider, and set it active before saving or sending TTS."
+    ),
+    correction: { label: "Open TTS providers", route: "/manage/tts-providers" }
+  };
 }
