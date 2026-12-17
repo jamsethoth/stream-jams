@@ -77,6 +77,204 @@ describe("ScreenEffectEditor", () => {
     expect(window.location.pathname).toBe("/manage/modules/screen-effects");
   });
 
+  describe("save flow", () => {
+    const saveInProgress = "Another save is in progress. Finish or cancel it, then choose Save and leave again.";
+    const reviewCancelled = "The live review was cancelled, so nothing was saved. Choose Save and leave to review again, or Cancel to keep editing.";
+
+    // Stable API identities preserve the editor load across guard renders.
+    function renderWithGuard(api: ScreenEffectsApi, saved: ScreenEffectDocument) {
+      const management = managementApi();
+      const audio = audioApi();
+      const assets = assetApi();
+      window.history.replaceState(null, "", `/manage/modules/screen-effects/editor/${saved.id}`);
+      function Harness() {
+        const navigation = useManagementNavigation();
+        const route = navigation.route;
+        const effectId = route.id === "screen-effect-editor" ? route.effectId : null;
+        return <>{navigation.guard}
+          {effectId === null ? <p>Left the editor</p> : <ScreenEffectEditor api={api} assetApi={assets} audioApi={audio} create={false} effectId={effectId} managementApi={management} onBack={() => navigation.requestNavigation({ id: "modules-screen-effects" })} />}
+          <button onClick={() => navigation.requestNavigation({ id: "screen-effect-editor", effectId: "effect-two" })} type="button">Open second effect</button>
+        </>;
+      }
+      render(<DirtyNavigationProvider><Harness /></DirtyNavigationProvider>);
+    }
+
+    async function rename(user: ReturnType<typeof userEvent.setup>, name: string) {
+      await user.click(await screen.findByRole("tab", { name: "Effect" }));
+      fireEvent.change(screen.getByLabelText("Effect name"), { target: { value: name } });
+    }
+
+    async function saveAndLeave(user: ReturnType<typeof userEvent.setup>) {
+      await user.click(screen.getByRole("button", { name: "Back to Screen Effects" }));
+      const guard = await screen.findByRole("dialog", { name: "Leave with unsaved changes?" });
+      await user.click(within(guard).getByRole("button", { name: "Save and leave" }));
+      return guard;
+    }
+
+    it("reviews a live effect when leaving, then saves confirmed and leaves", async () => {
+      const user = userEvent.setup();
+      const saved = enabledEffect();
+      const api = effectApi(saved);
+      renderWithGuard(api, saved);
+      await rename(user, "Live leaving draft");
+      await saveAndLeave(user);
+
+      const review = await screen.findByRole("dialog", { name: "Save live Screen Effect changes?" });
+      expect(api.update).not.toHaveBeenCalled();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      await user.click(within(review).getByRole("button", { name: "Save live changes" }));
+
+      expect(await screen.findByText("Left the editor")).toBeVisible();
+      expect(api.update).toHaveBeenCalledExactlyOnceWith(saved.id, expect.objectContaining({ name: "Live leaving draft" }), true);
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(window.location.pathname).toBe("/manage/modules/screen-effects");
+    });
+
+    it("stays with the draft and says the review was cancelled when leaving", async () => {
+      const user = userEvent.setup();
+      const saved = enabledEffect();
+      const api = effectApi(saved);
+      renderWithGuard(api, saved);
+      await rename(user, "Kept draft");
+      const guard = await saveAndLeave(user);
+      await user.click(within(await screen.findByRole("dialog", { name: "Save live Screen Effect changes?" })).getByRole("button", { name: "Cancel" }));
+
+      expect(await within(guard).findByRole("alert")).toHaveTextContent(reviewCancelled);
+      expect(screen.queryByRole("dialog", { name: "Save live Screen Effect changes?" })).not.toBeInTheDocument();
+      expect(api.update).not.toHaveBeenCalled();
+      await user.click(within(guard).getByRole("button", { name: "Cancel" }));
+      expect(screen.getByLabelText("Effect name")).toHaveValue("Kept draft");
+      expect(screen.getByText("Unsaved changes")).toBeVisible();
+    });
+
+    it("returns a failed reviewed save to the leave dialog and keeps the draft", async () => {
+      const user = userEvent.setup();
+      const saved = enabledEffect();
+      const api = effectApi(saved);
+      api.update = vi.fn(async () => { throw new ManagementHttpError("Storage unavailable", "UNAVAILABLE", "leave-ref"); });
+      renderWithGuard(api, saved);
+      await rename(user, "Kept draft");
+      const guard = await saveAndLeave(user);
+      await user.click(within(await screen.findByRole("dialog", { name: "Save live Screen Effect changes?" })).getByRole("button", { name: "Save live changes" }));
+
+      const alert = await within(guard).findByRole("alert");
+      expect(alert).toHaveTextContent("The Screen Effect was not saved. The draft is still here.");
+      expect(alert).toHaveTextContent("Storage unavailable");
+      expect(screen.getAllByRole("alert")).toHaveLength(1);
+      expect(screen.queryByRole("dialog", { name: "Save live Screen Effect changes?" })).not.toBeInTheDocument();
+      expect(window.location.pathname).toBe(`/manage/modules/screen-effects/editor/${saved.id}`);
+      await user.click(within(guard).getByRole("button", { name: "Cancel" }));
+      expect(screen.getByLabelText("Effect name")).toHaveValue("Kept draft");
+      expect(screen.getByText("Unsaved changes")).toBeVisible();
+    });
+
+    it("refuses Save and leave while the live review is open, and lets that review finish", async () => {
+      const user = userEvent.setup();
+      const saved = enabledEffect();
+      const api = effectApi(saved);
+      renderWithGuard(api, saved);
+      await rename(user, "Reviewed draft");
+      await user.click(screen.getByRole("button", { name: /^Save$/u }));
+      const review = await screen.findByRole("dialog", { name: "Save live Screen Effect changes?" });
+      // The review covers the page, so the leave request comes from outside it, as the browser's Back would.
+      fireEvent.click(screen.getByRole("button", { name: "Open second effect", hidden: true }));
+      const guard = await screen.findByRole("dialog", { name: "Leave with unsaved changes?" });
+      fireEvent.click(within(guard).getByRole("button", { name: "Save and leave", hidden: true }));
+
+      expect(await within(guard).findByText(saveInProgress)).toBeInTheDocument();
+      expect(api.update).not.toHaveBeenCalled();
+      fireEvent.click(within(guard).getByRole("button", { name: "Cancel", hidden: true }));
+      await user.click(within(review).getByRole("button", { name: "Save live changes" }));
+      expect(await screen.findByRole("status")).toHaveTextContent("Screen Effect saved");
+      expect(api.update).toHaveBeenCalledExactlyOnceWith(saved.id, expect.objectContaining({ name: "Reviewed draft" }), true);
+      expect(window.location.pathname).toBe(`/manage/modules/screen-effects/editor/${saved.id}`);
+    });
+
+    it("refuses Save and leave while a save is running, with the real reason", async () => {
+      const user = userEvent.setup();
+      const saved = enabledEffect(false);
+      const api = effectApi(saved);
+      let finish!: (document: ScreenEffectDocument) => void;
+      api.update = vi.fn(() => new Promise<ScreenEffectDocument>((resolve) => { finish = resolve; }));
+      renderWithGuard(api, saved);
+      await rename(user, "Running save");
+      await user.click(screen.getByRole("button", { name: /^Save$/u }));
+      expect(api.update).toHaveBeenCalledOnce();
+      const guard = await saveAndLeave(user);
+
+      expect(await within(guard).findByRole("alert")).toHaveTextContent(saveInProgress);
+      expect(api.update).toHaveBeenCalledOnce();
+      expect(window.location.pathname).toBe(`/manage/modules/screen-effects/editor/${saved.id}`);
+      await act(async () => finish(vi.mocked(api.update).mock.calls[0]![1]));
+      expect(await screen.findByText("All changes saved")).toBeVisible();
+    });
+
+    it("opens the review without an error when the set went live after the editor opened", async () => {
+      const user = userEvent.setup();
+      const saved = enabledEffect();
+      const api = effectApi(saved);
+      api.listSets = async () => [{ id: "inactive", name: "Gaming", active: false, effectIds: [saved.id] }];
+      api.update = vi.fn(async (_id, candidate, confirmed) => {
+        if (!confirmed) throw new ManagementHttpError("This set is now live", "SCREEN_EFFECT_LIVE_IMPACT_CONFIRMATION_REQUIRED", null);
+        return candidate;
+      });
+      renderWithGuard(api, saved);
+      await rename(user, "Went live");
+      await user.click(screen.getByRole("button", { name: /^Save$/u }));
+
+      const review = await screen.findByRole("dialog", { name: "Save live Screen Effect changes?" });
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.queryByText(/was not saved/u)).not.toBeInTheDocument();
+      await user.click(within(review).getByRole("button", { name: "Save live changes" }));
+      expect(await screen.findByRole("status")).toHaveTextContent("Screen Effect saved");
+      expect(api.update).toHaveBeenLastCalledWith(saved.id, expect.objectContaining({ name: "Went live" }), true);
+    });
+
+    it("reviews and leaves when the server asks for confirmation during Save and leave", async () => {
+      const user = userEvent.setup();
+      const saved = enabledEffect();
+      const api = effectApi(saved);
+      api.listSets = async () => [{ id: "inactive", name: "Gaming", active: false, effectIds: [saved.id] }];
+      api.update = vi.fn(async (_id, candidate, confirmed) => {
+        if (!confirmed) throw new ManagementHttpError("This set is now live", "SCREEN_EFFECT_LIVE_IMPACT_CONFIRMATION_REQUIRED", null);
+        return candidate;
+      });
+      renderWithGuard(api, saved);
+      await rename(user, "Went live while leaving");
+      await saveAndLeave(user);
+
+      const review = await screen.findByRole("dialog", { name: "Save live Screen Effect changes?" });
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      await user.click(within(review).getByRole("button", { name: "Save live changes" }));
+      expect(await screen.findByText("Left the editor")).toBeVisible();
+      expect(vi.mocked(api.update).mock.calls.map((call) => call[2])).toEqual([false, true]);
+    });
+
+    it("keeps a save that answers late away from the effect opened after it", async () => {
+      const user = userEvent.setup();
+      const first = enabledEffect(false);
+      const second = screenEffectDocumentSchema.parse({ ...first, id: "effect-two", name: "Effect two" });
+      const api = effectApi(first);
+      api.get = vi.fn(async (id) => id === second.id ? second : first);
+      let finish!: (document: ScreenEffectDocument) => void;
+      api.update = vi.fn(() => new Promise<ScreenEffectDocument>((resolve) => { finish = resolve; }));
+      renderWithGuard(api, first);
+      await rename(user, "First effect edit");
+      await user.click(screen.getByRole("button", { name: /^Save$/u }));
+      expect(api.update).toHaveBeenCalledOnce();
+      await user.click(screen.getByRole("button", { name: "Open second effect" }));
+      await user.click(within(await screen.findByRole("dialog", { name: "Leave with unsaved changes?" })).getByRole("button", { name: "Discard" }));
+      expect(await screen.findByRole("heading", { name: "Effect two", level: 1 })).toBeVisible();
+
+      await act(async () => finish(vi.mocked(api.update).mock.calls[0]![1]));
+      expect(screen.getByRole("heading", { name: "Effect two", level: 1 })).toBeVisible();
+      expect(screen.getByText("All changes saved")).toBeVisible();
+      expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument();
+      expect(screen.queryByText("Screen Effect saved.")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /^Save$/u })).toBeDisabled();
+    });
+  });
+
   it("does not offer animation controls for Screen Effects", async () => {
     renderEditor({ api: effectApi(enabledEffect(false)), create: false, document: enabledEffect(false) });
     expect(await screen.findByRole("heading", { name: "Variant settings" })).toBeVisible();

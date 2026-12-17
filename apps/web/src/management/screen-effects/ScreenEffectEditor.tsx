@@ -106,7 +106,15 @@ const soundMediaTypes = ["audio"] as const;
 
 const geometryLabels = { x: "X", y: "Y", width: "Width", height: "Height" } as const;
 
+const saveInProgress = "Another save is in progress. Finish or cancel it, then choose Save and leave again.";
+const reviewCancelled = "The live review was cancelled, so nothing was saved. Choose Save and leave to review again, or Cancel to keep editing.";
+
+// Keyed by effect, so an answer for one effect can never reach the next one opened.
 export function ScreenEffectEditor(props: ScreenEffectEditorProps) {
+  return <ScreenEffectEditorSession key={props.effectId} {...props} />;
+}
+
+function ScreenEffectEditorSession(props: ScreenEffectEditorProps) {
   const generateIdRef = useRef(props.generateId ?? defaultId);
   const generateId = generateIdRef.current;
   const [state, setState] = useState<ScreenEffectAuthoringState | null>(null);
@@ -116,6 +124,13 @@ export function ScreenEffectEditor(props: ScreenEffectEditorProps) {
   const [contextRetrying, setContextRetrying] = useState(false);
   const [busy, setBusy] = useState(false);
   const saveInFlight = useRef(false);
+  // Set while Save and leave waits for the live review.
+  const leave = useRef<((result: DirtyNavigationSaveResult) => void) | null>(null);
+  const settleLeave = useCallback((result: DirtyNavigationSaveResult) => {
+    leave.current?.(result);
+    leave.current = null;
+  }, []);
+  useEffect(() => () => settleLeave({ saved: false, error: saveInProgress }), [settleLeave]);
   const editorHeadingRef = useRef<HTMLHeadingElement>(null);
   const [error, setError] = useState<ActionableManagementError | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -197,19 +212,30 @@ export function ScreenEffectEditor(props: ScreenEffectEditorProps) {
     }
   }, [context, props.audioApi, props.managementApi]);
 
+  const reviewForNavigation = useCallback((forNavigation: boolean): DirtyNavigationSaveResult | Promise<DirtyNavigationSaveResult> => {
+    setSaveConfirmationOpen(true);
+    // Save and leave goes through the same review as Save, and leaves once it is confirmed.
+    return forNavigation ? new Promise<DirtyNavigationSaveResult>((resolve) => { leave.current = resolve; }) : false;
+  }, []);
+
   const save = useCallback(async (confirmLiveImpact = false, forNavigation = false): Promise<DirtyNavigationSaveResult> => {
-    if (state === null || saveInFlight.current) return false;
+    if (state === null) return false;
+    if (saveInFlight.current || (forNavigation && saveConfirmationOpen)) return forNavigation ? { saved: false, error: saveInProgress } : false;
+    const leaving = forNavigation || leave.current !== null;
     setError(null);
     setNotice(null);
     const parsed = screenEffectDocumentSchema.safeParse(state.document);
     if (!parsed.success) {
       const error = firstValidationMessage(parsed.error);
       setValidationError(error);
+      if (leave.current !== null) {
+        setSaveConfirmationOpen(false);
+        settleLeave({ saved: false, error });
+      }
       return forNavigation ? { saved: false, error } : false;
     }
     if (!confirmLiveImpact && currentSet?.active !== false && (state.savedDocument.enabled || parsed.data.enabled)) {
-      if (!forNavigation) setSaveConfirmationOpen(true);
-      return forNavigation ? { saved: false, error: "Cancel to continue editing, then choose Save to review the live Screen Effect changes." } : false;
+      return reviewForNavigation(forNavigation);
     }
     saveInFlight.current = true;
     setBusy(true);
@@ -227,21 +253,35 @@ export function ScreenEffectEditor(props: ScreenEffectEditorProps) {
       setNotice({ tone: "success", message: "Screen Effect saved." });
       setError(null);
       setSaveConfirmationOpen(false);
+      settleLeave(true);
       return true;
     } catch (saveError) {
-      if (!forNavigation && saveError instanceof ManagementHttpError && saveError.code === "SCREEN_EFFECT_LIVE_IMPACT_CONFIRMATION_REQUIRED") {
-        setSaveConfirmationOpen(true);
-      }
       setNotice(null);
+      // The set went live after the editor opened: the server asks for the review, and nothing has failed.
+      if (!confirmLiveImpact && saveError instanceof ManagementHttpError && saveError.code === "SCREEN_EFFECT_LIVE_IMPACT_CONFIRMATION_REQUIRED") {
+        return reviewForNavigation(forNavigation);
+      }
       const error = actionableError(saveError, "The Screen Effect was not saved. The draft is still here.", "Review the draft and local service, then save again.");
-      if (forNavigation) return { saved: false, error };
+      if (leaving) {
+        setSaveConfirmationOpen(false);
+        settleLeave({ saved: false, error });
+        return { saved: false, error };
+      }
       setError(error);
       return false;
     } finally {
       saveInFlight.current = false;
       setBusy(false);
     }
-  }, [currentSet, persisted, props.api, props.effectId, state]);
+  }, [currentSet, persisted, props.api, props.effectId, reviewForNavigation, saveConfirmationOpen, settleLeave, state]);
+
+  const cancelSaveReview = useCallback(() => {
+    if (saveInFlight.current) return;
+    setError(null);
+    setNotice(null);
+    setSaveConfirmationOpen(false);
+    settleLeave({ saved: false, error: reviewCancelled });
+  }, [settleLeave]);
 
   const discard = useCallback(() => {
     setState((current) => current === null ? null : revertScreenEffectEdits(current));
@@ -458,8 +498,8 @@ export function ScreenEffectEditor(props: ScreenEffectEditorProps) {
       routeNames={context.routeNames}
       variant={selectedVariant}
     />
-    <ModalSurface labelledBy="screen-effect-save-impact-title" onCancel={() => { if (saveInFlight.current) return; setError(null); setNotice(null); setSaveConfirmationOpen(false); }} open={saveConfirmationOpen} pending={busy} restoreFocusFallbackRef={editorHeadingRef}>
-      <div>{feedbackOwner === "save" ? feedback : null}<ManagementModalTitle>Save live Screen Effect changes?</ManagementModalTitle><p>Saving changes live admission. Current and queued occurrences keep their exact saved snapshot.</p><div className="management-modal__actions"><Button variant="default" disabled={busy} onClick={() => { if (saveInFlight.current) return; setError(null); setNotice(null); setSaveConfirmationOpen(false); }} type="button">Cancel</Button><Button disabled={busy} onClick={() => void save(true)} type="button">Save live changes</Button></div></div>
+    <ModalSurface labelledBy="screen-effect-save-impact-title" onCancel={cancelSaveReview} open={saveConfirmationOpen} pending={busy} restoreFocusFallbackRef={editorHeadingRef}>
+      <div>{feedbackOwner === "save" ? feedback : null}<ManagementModalTitle>Save live Screen Effect changes?</ManagementModalTitle><p>Saving changes live admission. Current and queued occurrences keep their exact saved snapshot.</p><div className="management-modal__actions"><Button variant="default" disabled={busy} onClick={cancelSaveReview} type="button">Cancel</Button><Button disabled={busy} onClick={() => void save(true)} type="button">Save live changes</Button></div></div>
     </ModalSurface>
     <ModalSurface labelledBy="screen-effect-remove-variant-title" onCancel={() => setVariantRemoval(null)} open={variantRemoval !== null} restoreFocusFallbackRef={variantRemovalFocusFallbackRef}>
       <div>
