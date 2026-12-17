@@ -3885,7 +3885,8 @@ describe("AlertEditorPage", () => {
     ]);
   });
   describe("save flow", () => {
-    const unresolvedLeaveMessage = "Unable to save changes before leaving. Resolve the validation errors or cancel to continue editing.";
+    const reviewCancelledMessage = "The live review was cancelled, so nothing was saved. Choose Save and leave to review again, or Cancel to keep editing.";
+    const saveInProgressMessage = "Another save is in progress. Finish or cancel it, then choose Save and leave again.";
 
     function renderSaveFlow(overrides: Partial<AlertEditorPageApi> = {}) {
       const saveAlertEditorDocument = vi.fn<AlertEditorPageApi["saveAlertEditorDocument"]>(async (_alertId, document) => document);
@@ -3940,7 +3941,7 @@ describe("AlertEditorPage", () => {
       fireEvent.click(within(review).getByRole("button", { name: "Cancel" }));
 
       const guard = await screen.findByRole("dialog", { name: "Leave with unsaved changes?" });
-      expect(await within(guard).findByRole("alert")).toHaveTextContent(unresolvedLeaveMessage);
+      expect(await within(guard).findByRole("alert")).toHaveTextContent(reviewCancelledMessage);
       expect(screen.queryByRole("dialog", { name: "Save changes to active alert?" })).not.toBeInTheDocument();
       expect(saveAlertEditorDocument).not.toHaveBeenCalled();
       expect(window.location.pathname).toBe("/manage/modules/alerts/editor/alert-follow");
@@ -3977,7 +3978,7 @@ describe("AlertEditorPage", () => {
       saveAndLeave();
 
       const guard = await screen.findByRole("dialog", { name: "Leave with unsaved changes?" });
-      expect(await within(guard).findByRole("alert")).toHaveTextContent(unresolvedLeaveMessage);
+      expect(await within(guard).findByRole("alert")).toHaveTextContent(saveInProgressMessage);
       expect(saveAlertEditorDocument).toHaveBeenCalledOnce();
       expect(window.location.pathname).toBe("/manage/modules/alerts/editor/alert-follow");
       await act(async () => finish(saveAlertEditorDocument.mock.calls[0]![1]));
@@ -4061,6 +4062,149 @@ describe("AlertEditorPage", () => {
       expect(saveAlertEditorDocument.mock.calls.map((call) => call[2])).toEqual([false, true]);
       expect(saveAlertEditorDocument.mock.calls[1]![1]).toBe(saveAlertEditorDocument.mock.calls[0]![1]);
       expect(saveAlertEditorDocument.mock.calls[1]![1].layers).toContainEqual(expect.objectContaining({ template: "Server review draft" }));
+    });
+
+    it("lets a Save finish when Save and leave is chosen before its live check answers", async () => {
+      let answerCheck!: (detail: AlertSetDetail) => void;
+      const getAlertSet = vi.fn<AlertEditorPageApi["getAlertSet"]>()
+        .mockResolvedValueOnce(alertSetDetail(true))
+        .mockReturnValueOnce(new Promise((resolve) => { answerCheck = resolve; }))
+        .mockResolvedValue(alertSetDetail(true));
+      const { saveAlertEditorDocument } = renderSaveFlow({ getAlertSet });
+      await editTemplate("Overlapping flows");
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      saveAndLeave();
+
+      const guard = await screen.findByRole("dialog", { name: "Leave with unsaved changes?" });
+      expect(await within(guard).findByRole("alert")).toHaveTextContent(saveInProgressMessage);
+      expect(within(guard).getByRole("button", { name: "Cancel" })).toBeEnabled();
+      expect(getAlertSet).toHaveBeenCalledTimes(2);
+      fireEvent.click(within(guard).getByRole("button", { name: "Cancel" }));
+
+      await act(async () => answerCheck(alertSetDetail(true)));
+      const review = await screen.findByRole("dialog", { name: "Save changes to active alert?" });
+      fireEvent.click(within(review).getByRole("button", { name: "Save changes" }));
+      expect(await screen.findByText("Alert saved.")).toBeInTheDocument();
+      expect(saveAlertEditorDocument).toHaveBeenCalledOnce();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(screen.getByText("Saved")).toBeInTheDocument();
+    });
+
+    it("shows why Save changes cannot save when the draft became invalid during the live check", async () => {
+      let answerCheck!: (detail: AlertSetDetail) => void;
+      const getAlertSet = vi.fn<AlertEditorPageApi["getAlertSet"]>()
+        .mockResolvedValueOnce(alertSetDetail(true))
+        .mockReturnValueOnce(new Promise((resolve) => { answerCheck = resolve; }))
+        .mockResolvedValue(alertSetDetail(true));
+      const { saveAlertEditorDocument } = renderSaveFlow({ getAlertSet });
+      await editTemplate("Invalid during check");
+      fireEvent.click(screen.getByText("Typography", { selector: "summary" }));
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      fireEvent.change(within(screen.getByRole("group", { name: "Typography" })).getByLabelText("Font size"), { target: { value: "513" } });
+      await act(async () => answerCheck(alertSetDetail(true)));
+
+      const review = await screen.findByRole("dialog", { name: "Save changes to active alert?" });
+      fireEvent.click(within(review).getByRole("button", { name: "Save changes" }));
+      const reason = await within(review).findByRole("alert");
+      expect(reason).toHaveTextContent("The alert was not saved");
+      expect(reason).toHaveTextContent("Message has invalid typography.");
+      expect(reason).toHaveTextContent("Cancel, correct the highlighted field, then save again.");
+      expect(saveAlertEditorDocument).not.toHaveBeenCalled();
+      expect(within(review).getByRole("button", { name: "Cancel" })).toBeEnabled();
+    });
+
+    it("keeps the review's affected profiles while the set status refreshes after the save", async () => {
+      let answerRefresh!: (detail: AlertSetDetail) => void;
+      const getAlertSet = vi.fn<AlertEditorPageApi["getAlertSet"]>()
+        .mockResolvedValueOnce(alertSetDetail(true))
+        .mockResolvedValueOnce(alertSetDetail(true))
+        .mockReturnValueOnce(new Promise((resolve) => { answerRefresh = resolve; }));
+      const { saveAlertEditorDocument } = renderSaveFlow({ getAlertSet });
+      await editTemplate("Refreshing");
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      const review = await screen.findByRole("dialog", { name: "Save changes to active alert?" });
+      const profiles = () => within(review).getByText("Profiles").nextElementSibling;
+      expect(profiles()).toHaveTextContent("Landscape");
+      fireEvent.click(within(review).getByRole("button", { name: "Save changes" }));
+      await waitFor(() => expect(getAlertSet).toHaveBeenCalledTimes(3));
+
+      expect(saveAlertEditorDocument).toHaveBeenCalledOnce();
+      expect(review).toBeVisible();
+      expect(profiles()).toHaveTextContent("Landscape");
+      await act(async () => answerRefresh(alertSetDetail(true)));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    });
+
+    function RoutedEditor({ managementApi }: { readonly managementApi: AlertEditorPageApi }) {
+      const navigation = useManagementNavigation();
+      const route = navigation.route;
+      return <>
+        {route.id === "alert-editor" ? <ProductionAlertEditorPage alertId={route.alertId} assetApi={assetApi} audioApi={testAudioApi} managementApi={managementApi} onBack={() => undefined} onOpenAlert={() => undefined} /> : null}
+        <button onClick={() => navigation.requestNavigation({ id: "alert-editor", alertId: "alert-second" })} type="button">Open second alert</button>
+        {navigation.guard}
+      </>;
+    }
+
+    function renderRouted(overrides: Partial<AlertEditorPageApi>) {
+      const second: AlertEditorDocument = { ...editorDocument(), id: "alert-second", name: "Second alert" };
+      // One API object for every render: a new one would reopen the alert.
+      const managementApi: AlertEditorPageApi = {
+        getAlertEditorDocument: vi.fn(async (alertId) => alertId === "alert-second" ? second : editorDocument()),
+        getAlertVariationAuthoringContext: vi.fn(async (alertId) => variationContext(alertId === "alert-second" ? second : editorDocument())),
+        getTwitchCustomRewards: vi.fn(async () => ({ rewards: [] })),
+        previewModeration: vi.fn(),
+        getAlertSet: vi.fn(async () => alertSetDetail(false)), listRegisteredProviders: vi.fn(async () => []), getAssetChangeImpact: vi.fn(), listAssetLibraryItems: vi.fn(async () => []),
+        deleteAsset: vi.fn(), updateAssetMetadata: vi.fn(), saveAlertEditorDocument: vi.fn(async (_alertId, document) => document), sendAlertEditorTest: vi.fn(), ...overrides
+      };
+      window.history.replaceState(null, "", "/manage/modules/alerts/editor/alert-follow");
+      render(<DirtyNavigationProvider><RoutedEditor managementApi={managementApi} /></DirtyNavigationProvider>);
+    }
+
+    it("keeps a save that answers late away from the alert opened after it", async () => {
+      let finish!: (document: AlertEditorDocument) => void;
+      const saveAlertEditorDocument = vi.fn<AlertEditorPageApi["saveAlertEditorDocument"]>(() => new Promise((resolve) => { finish = resolve; }));
+      renderRouted({ saveAlertEditorDocument });
+      await editTemplate("First alert edit");
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(saveAlertEditorDocument).toHaveBeenCalledOnce());
+      fireEvent.click(screen.getByRole("button", { name: "Open second alert" }));
+      fireEvent.click(within(await screen.findByRole("dialog", { name: "Leave with unsaved changes?" })).getByRole("button", { name: "Discard" }));
+      expect(await screen.findByRole("heading", { name: "Second alert" })).toBeInTheDocument();
+      const template = await screen.findByRole("textbox", { name: "Message template" });
+      const original = (template as HTMLTextAreaElement).value;
+
+      await act(async () => finish(saveAlertEditorDocument.mock.calls[0]![1]));
+      expect(screen.getByText("Saved")).toBeInTheDocument();
+      expect(screen.queryByText("Unsaved")).not.toBeInTheDocument();
+      expect(screen.queryByText("Alert saved.")).not.toBeInTheDocument();
+      expect(template).toHaveValue(original);
+      expect(screen.getByRole("button", { name: "Revert" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Undo" })).toBeDisabled();
+    });
+
+    it("keeps a design copy that answers late away from the alert opened after it", async () => {
+      const user = userEvent.setup();
+      let finishCopy!: (document: AlertEditorDocument) => void;
+      const second: AlertEditorDocument = { ...editorDocument(), id: "alert-second", name: "Second alert" };
+      const getAlertEditorDocument = vi.fn<AlertEditorPageApi["getAlertEditorDocument"]>(async (alertId) => alertId === "alert-second" ? second : editorDocument());
+      renderRouted({ getAlertEditorDocument });
+      await screen.findByRole("textbox", { name: "Message template" });
+      await user.click(screen.getByRole("tab", { name: "Alert" }));
+      await user.click(screen.getByRole("button", { name: "Copy design from..." }));
+      getAlertEditorDocument.mockReturnValueOnce(new Promise((resolve) => { finishCopy = resolve; }));
+      await user.click(within(screen.getByRole("dialog", { name: "Copy design from another alert?" })).getByRole("button", { name: "Copy design" }));
+      act(() => {
+        window.history.pushState(null, "", "/manage/modules/alerts/editor/alert-second");
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+      expect(await screen.findByRole("heading", { name: "Second alert" })).toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+      await act(async () => finishCopy({ ...editorDocument(), id: "alert-source", layers: [] }));
+      expect(screen.getByText("Saved")).toBeInTheDocument();
+      expect(screen.queryByText("Unsaved")).not.toBeInTheDocument();
+      expect(screen.queryByText("Design copied.")).not.toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     });
   });
 });
