@@ -283,6 +283,28 @@ describe("AlertEditorSession", () => {
       expect(api.saveAlertEditorDocument.mock.calls[1]![1]).toBe(api.saveAlertEditorDocument.mock.calls[0]![1]);
     });
 
+    it("reviews and sends the newer draft when it was edited before the server asked for a review", async () => {
+      const refused = deferred<AlertEditorDocument>();
+      const { api, session } = setup({ getAlertSet: vi.fn(async () => alertSetDetail(false)) });
+      await open(session);
+      api.saveAlertEditorDocument.mockReturnValueOnce(refused.promise);
+      editTemplate(session, "Sent first");
+      session.requestSave();
+      await untilPhase(session, "saving");
+      editTemplate(session, "Edited later");
+      session.update((document) => ({ ...document, outputs: { browserSource: false, deviceRouteIds: ["route-one"] } }));
+      refused.reject(new ManagementHttpError("Saving can change active live output for Stream mix.", "ALERT_EDITOR_LIVE_IMPACT_CONFIRMATION_REQUIRED", null));
+      await untilPhase(session, "reviewing");
+
+      expect(session.getSnapshot().review?.audioOutputs?.[1]).toEqual({ browserSource: false, deviceRouteIds: ["route-one"] });
+
+      session.confirmReview();
+      await untilPhase(session, "idle");
+      expect(api.saveAlertEditorDocument.mock.calls.map((call) => [templateOf(call[1]), call[2]])).toEqual([["Sent first", false], ["Edited later", true]]);
+      expect(api.saveAlertEditorDocument.mock.calls[1]![1].outputs).toEqual({ browserSource: false, deviceRouteIds: ["route-one"] });
+      expect(isEditorDirty(session.getSnapshot().editor!)).toBe(false);
+    });
+
     it("ignores a second Save while the status check or the save is running", async () => {
       const check = deferred<AlertSetDetail>();
       const save = deferred<AlertEditorDocument>();
