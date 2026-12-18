@@ -39,7 +39,6 @@
   },
   "devDependencies": {
     "@stream-jams/test-support": "workspace:0.0.0",
-    "@types/fresh": "0.5.3",
     "@types/range-parser": "1.2.7",
     "tsx": "4.23.16",
     "typescript": "6.0.3"

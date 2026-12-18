@@ -159,9 +159,6 @@ importers:
       '@stream-jams/test-support':
         specifier: workspace:0.0.0
         version: link:../../packages/test-support
-      '@types/fresh':
-        specifier: 0.5.3
-        version: 0.5.3
       '@types/range-parser':
         specifier: 1.2.7
         version: 1.2.7
@@ -2248,9 +2245,6 @@ packages:
 
   '@types/estree@1.0.11':
     resolution: {integrity: sha512-YBdNe5JcjYR0sPhJW1QIeRCmI11YhYvaRuGCs9+WCeTTb+Yhb2BE2XMe5/wAqF10FK5g3+q1PDhQABfT7aX0gg==}
-
-  '@types/fresh@0.5.3':
-    resolution: {integrity: sha512-eZBbataAbl5t/G/klkfp/dyjOD8LlEC5L1zBrSerj500xJZS2SRxG2dsdlaWMADTm4pT7e0CxAU+8S3PfMuZpw==}
 
   '@types/fs-extra@9.0.13':
     resolution: {integrity: sha512-nEnwB++1u5lVDM2UI4c1+5R+FYaKfaAzS4OococimjVm3nQw3TuzH5UNsocrcTBbhnerblyHj4A49qXbIiZdpA==}
@@ -7823,8 +7817,6 @@ snapshots:
       earcut: 3.2.4
 
   '@types/estree@1.0.11': {}
-
-  '@types/fresh@0.5.3': {}
 
   '@types/fs-extra@9.0.13':
     dependencies:

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 import { finished } from "node:stream/promises";
-import fresh from "fresh";
+import { fresh } from "fresh";
 import parseRange from "range-parser";
 import type { AssetRecord } from "@stream-jams/core";
 import type { FastifyReply, FastifyRequest } from "fastify";
@@ -23,7 +23,7 @@ export async function sendMediaFile(request: FastifyRequest, reply: FastifyReply
       return await settled(reply.code(412).header("content-length", "0").send());
     }
     const ifNoneMatch = request.headers["if-none-match"];
-    if (ifNoneMatch !== undefined && fresh({ "if-none-match": ifNoneMatch }, { etag })) {
+    if (ifNoneMatch !== undefined && fresh({ "if-none-match": ifNoneMatch }, reply)) {
       await opened.close();
       return await settled(reply.code(304).send());
     }
