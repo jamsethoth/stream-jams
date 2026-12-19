@@ -20,8 +20,11 @@ const defaultBudgets = {
   // 2026-12-15: giving every management page its own chunk splits shared code into smaller chunks that
   // compress less. With the same modules, operator measures 191.99 KiB and overlay 151.68 KiB, so their budgets
   // move to 194 and 153 KiB (maintainer approved).
+  // 2026-12-19: vite 8.4.4's Rolldown update splits shared UI components into more, smaller chunks
+  // (94 to 115) with the same modules: operator 189.34 to 194.05 KiB, overlay 149.94 to 150.63 KiB.
+  // The operator budget moves to 196 KiB (maintainer approved).
   overlay: 153 * 1024,
-  operator: 194 * 1024,
+  operator: 196 * 1024,
   management: 250 * 1024
 };
 const routeSources = {
