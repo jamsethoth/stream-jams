@@ -18,13 +18,13 @@ describe("MusicMetadataProbe", () => {
     expect(result.durationMs).toBe(9941);
   });
 
-  it("returns null when a valid WebM omits container duration metadata", async () => {
+  it("reads the duration from WebM blocks when the container omits it", async () => {
     const bytes = await readFile(resolve("tests/fixtures/media", "neutral-with-audio.webm"));
     await expect(new MusicMetadataProbe().inspect({
       mediaType: "video",
       mimeType: "video/webm",
       sizeBytes: bytes.byteLength,
       bytes
-    })).resolves.toEqual({ durationMs: null });
+    })).resolves.toEqual({ durationMs: 10014 });
   });
 });
