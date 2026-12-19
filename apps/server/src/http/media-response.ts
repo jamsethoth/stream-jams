@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 import { finished } from "node:stream/promises";
 import { fresh } from "fresh";
-import parseRange from "range-parser";
+import { parse as parseRange, type Range } from "range-parser";
 import type { AssetRecord } from "@stream-jams/core";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { LocalAssetStore } from "../modules/assets/local-asset-store.js";
@@ -61,7 +61,7 @@ function strongMatch(header: string, etag: string): boolean {
   return tags.some(tag => tag === etag);
 }
 
-function singleRange(header: string | undefined, length: number): parseRange.Range | -1 | null {
+function singleRange(header: string | undefined, length: number): Range | -1 | null {
   // Restrict syntax before the deliberately permissive library parser; arithmetic remains library-owned.
   const match = header?.trim().match(/^bytes=(\d*)-(\d*)$/i);
   if (match === undefined || match === null || (match[1] === "" && match[2] === "")) return null;
@@ -72,5 +72,6 @@ function singleRange(header: string | undefined, length: number): parseRange.Ran
   // Clamp oversized endpoints/suffixes before converting to JS numbers.
   const last = end === null ? "" : String(end > BigInt(length) ? length : Number(end));
   const parsed = parseRange(length, `bytes=${start ?? ""}-${last}`);
-  return typeof parsed === "number" ? (parsed === -1 ? -1 : null) : parsed[0] ?? null;
+  // One range only: code 2 is unsatisfiable (416), code 1 is malformed (ignore the header).
+  return parsed.code === 2 ? -1 : parsed.code === 0 ? parsed.ranges[0] ?? null : null;
 }
