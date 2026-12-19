@@ -8,6 +8,14 @@ updates:
       # BL-110: axe-core 4.14's label-content-name-mismatch fails Storybook until the Label in Name fixes land.
       - dependency-name: "@axe-core/playwright"
         versions: [">=4.14.0"]
+      # BL-129: Storybook 11 drops @storybook/test-runner; upgrade with the Vitest addon migration.
+      - dependency-name: "storybook"
+        versions: [">=11.0.0"]
+      - dependency-name: "@storybook/*"
+        versions: [">=11.0.0"]
+      # BL-130: jsdom 31 changes computed-style output that web tests assert on.
+      - dependency-name: "jsdom"
+        versions: [">=30.0.0"]
     groups:
       npm-production-minor-patch:
         applies-to: "version-updates"
