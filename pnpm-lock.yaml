@@ -159,9 +159,6 @@ importers:
       '@stream-jams/test-support':
         specifier: workspace:0.0.0
         version: link:../../packages/test-support
-      '@types/range-parser':
-        specifier: 1.2.7
-        version: 1.2.7
       tsx:
         specifier: 4.23.16
         version: 4.23.16
@@ -2278,9 +2275,6 @@ packages:
 
   '@types/node@25.9.13':
     resolution: {integrity: sha512-vzPPlEs2Veumo9M6+khDmALe3ToEonwvctSNFye/nwEFS3KhUzyxCKfZkbZLnDi03qF4PfUiB81X7thgjAbntg==}
-
-  '@types/range-parser@1.2.7':
-    resolution: {integrity: sha512-hKormJbkJqzQGhziax5PItDUTMAM9uE2XXQmM37dyd4hVM+5aVl7oVxMVUiVQn2oCQFN/LKCZdvSM0pFRqbSmQ==}
 
   '@types/react-dom@19.3.0':
     resolution: {integrity: sha512-ZI7bU42mZXXKHn/qNLEw2IrbiINU7X5+vfgdixBHkCNpYWXjKgfQ/P+uyGb5CjOLB9UcnTeg3rylQtV2hym44Q==}
@@ -7851,8 +7845,6 @@ snapshots:
   '@types/node@25.9.13':
     dependencies:
       undici-types: 7.24.6
-
-  '@types/range-parser@1.2.7': {}
 
   '@types/react-dom@19.3.0(@types/react@19.3.4)':
     dependencies:
