@@ -336,6 +336,37 @@ describe("RuntimeJsonlLogger", () => {
     expect(recent.entries[0]?.exception).toBeNull();
     expect(recent.truncated).toBe(true);
   });
+
+  it("waits for a write in flight on close and ignores writes after it", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const calls: string[] = [];
+    const logger = new RuntimeJsonlLogger({
+      logDirectory: "C:/logs", settings: defaultLogSettings, redactor: createRedactor(),
+      retentionService: { async cleanupExpiredLogs() { calls.push("cleanup"); return { deletedFilePaths: [], retainedFilePaths: [] }; } },
+      emergencyWriter: { write() { calls.push("emergency"); } },
+      fileSystem: {
+        async mkdir() { calls.push("mkdir"); },
+        async appendFile(_path, data) { await gate; calls.push(`append ${(JSON.parse(data) as { message: string }).message}`); },
+        async readdir() { return []; },
+        async readFile() { return ""; }
+      },
+      now: () => new Date("2026-05-31T02:15:30.000Z")
+    });
+
+    const inFlight = logger.warn("before close", baseContext);
+    let closed = false;
+    const closing = logger.close().then(() => { closed = true; });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(closed).toBe(false);
+
+    release();
+    await closing;
+    await inFlight;
+    await logger.error("after close", baseContext, new Error("late"));
+
+    expect(calls).toEqual(["mkdir", "append before close", "cleanup"]);
+  });
 });
 
 async function createTemporaryDirectory(): Promise<string> {

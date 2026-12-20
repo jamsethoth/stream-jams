@@ -344,8 +344,19 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
   const desktopConfigService = new DesktopConfigService(configStore, options.desktopHost?.onConfigChanged);
   const logConfigService = new LogConfigService(configStore);
   const logSettings = await logConfigService.getSettings();
+  const redactor = createRedactor();
+  const logDirectory = join(initialConfig.storage.dataDirectory, "logs");
+  const logRetentionService = new LogRetentionService();
+  const runtimeLogger = new RuntimeJsonlLogger({
+    logDirectory,
+    settings: logSettings,
+    redactor,
+    retentionService: logRetentionService,
+    now
+  });
   const database = openStreamJamsDatabase(join(initialConfig.storage.dataDirectory, "stream-jams.sqlite"));
-  const lifecycle = createRuntimeLifecycle(() => database.close());
+  // The logger closes last: shutdown and tracked-work failures still log, and no write outlives close.
+  const lifecycle = createRuntimeLifecycle(async () => { try { database.close(); } finally { await runtimeLogger.close(); } });
   try {
   const moderationSettingsRepository = new SqliteModerationSettingsRepository(database.connection);
   const moderationService = new DefaultModerationService({ repository: moderationSettingsRepository });
@@ -442,16 +453,6 @@ export async function createRuntimeAppComposition(options: RuntimeAppComposition
     now
   });
   const secretStore = runtimeSecretStore.secretStore;
-  const redactor = createRedactor();
-  const logDirectory = join(initialConfig.storage.dataDirectory, "logs");
-  const logRetentionService = new LogRetentionService();
-  const runtimeLogger = new RuntimeJsonlLogger({
-    logDirectory,
-    settings: logSettings,
-    redactor,
-    retentionService: logRetentionService,
-    now
-  });
   await localMediaService.reconcile();
   const localMaintenanceService = new LocalMaintenanceService({
     dataDirectory: initialConfig.storage.dataDirectory,
