@@ -78,6 +78,8 @@ export class RuntimeJsonlLogger implements Logger {
   readonly #emergencyWriter: Pick<EmergencyLogWriter, "write">;
   readonly #fileSystem: RuntimeLogFileSystem;
   readonly #serialize: (value: unknown) => SerializedException;
+  readonly #writes = new Set<Promise<void>>();
+  #closed = false;
 
   constructor(options: RuntimeJsonlLoggerOptions) {
     this.#logDirectory = options.logDirectory;
@@ -162,11 +164,22 @@ export class RuntimeJsonlLogger implements Logger {
     return { entries: entries.slice(0, options.limit), truncated: scanned + (skippedCorruptRecords > 0 ? 1 : 0) > options.limit, skippedCorruptRecords };
   }
 
+  /** Waits for writes in flight and ignores later ones, so no log write outlives the runtime's storage. */
+  async close(): Promise<void> {
+    this.#closed = true;
+    await Promise.allSettled(this.#writes);
+  }
+
   async #write(level: LogLevel, message: string, context: LogContext, originalException?: unknown): Promise<void> {
-    if (levelPriority[level] < levelPriority[this.#settings.level]) {
+    if (this.#closed || levelPriority[level] < levelPriority[this.#settings.level]) {
       return;
     }
+    const write = this.#append(level, message, context, originalException);
+    this.#writes.add(write);
+    try { await write; } finally { this.#writes.delete(write); }
+  }
 
+  async #append(level: LogLevel, message: string, context: LogContext, originalException?: unknown): Promise<void> {
     const timestamp = this.#now();
     try {
       const exception = originalException === undefined ? null : this.#serialize(originalException);
