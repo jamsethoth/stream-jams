@@ -32,10 +32,10 @@
     "@stream-jams/core": "workspace:0.0.0",
     "fastify": "5.12.10",
     "fresh": "3.0.0",
-    "music-metadata": "13.6.0",
+    "music-metadata": "13.6.4",
     "range-parser": "2.0.0",
     "sharp": "0.35.6",
-    "ws": "8.23.2"
+    "ws": "8.23.4"
   },
   "devDependencies": {
     "@stream-jams/test-support": "workspace:0.0.0",
